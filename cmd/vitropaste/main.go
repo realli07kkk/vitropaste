@@ -5,12 +5,15 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"gopkg.in/natefinch/lumberjack.v2"
 	"log"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 
 	"github.com/realli07kkk/vitropaste/internal/core/paths"
 	"github.com/realli07kkk/vitropaste/internal/desktop"
@@ -21,7 +24,12 @@ import (
 
 func init() { runtime.LockOSThread() }
 func main() {
+	if slices.Contains(os.Args[1:], "--version") {
+		fmt.Println("VitroPaste " + desktop.Version)
+		return
+	}
 	if err := launch(os.Args[1:]); err != nil {
+		reportStartup(err)
 		log.Fatal(err)
 	}
 }
@@ -38,12 +46,10 @@ func launch(args []string) error {
 	if err = os.MkdirAll(logDir, 0700); err != nil {
 		return err
 	}
-	file, err := os.OpenFile(filepath.Join(logDir, "vitropaste.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	slog.SetDefault(slog.New(slog.NewTextHandler(file, nil)))
+	logPath := filepath.Join(logDir, "vitropaste.log")
+	logFile := &lumberjack.Logger{Filename: logPath, MaxSize: 5, MaxBackups: 3, MaxAge: 14}
+	defer logFile.Close()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logFile, nil)))
 	request, err := instance.Arguments(args)
 	if err != nil {
 		return err
@@ -68,6 +74,6 @@ func launch(args []string) error {
 			return nil, nil, err
 		}
 		session := desktop.NewSession(lib, primary, request)
-		return session, ui.NewRouter(), nil
+		return session, ui.NewRouter(session), nil
 	})
 }

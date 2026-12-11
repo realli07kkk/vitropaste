@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/ncruces/go-sqlite3/driver"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/realli07kkk/vitropaste/internal/core/backup"
@@ -202,5 +204,56 @@ func TestMoveAndRecover(t *testing.T) {
 	restored, err := os.ReadFile(next.Settings())
 	if err != nil || !bytes.Equal(original, restored) {
 		t.Fatal("settings not recovered", err)
+	}
+}
+
+func TestLegacyImportOnlyOnRequest(t *testing.T) {
+	b, _ := newLibrary(t)
+	file := filepath.Join(t.TempDir(), "previous.db")
+	db, err := driver.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE history(id INTEGER,type TEXT,value TEXT,favorite INTEGER,createTime TEXT,note TEXT,width INTEGER,height INTEGER);
+	INSERT INTO history VALUES(1,'text','普通记录',0,'2020-02-03 14:15:16','note',0,0),(2,'text','重庆现场记录',1,'2020-02-04 14:15:16','important',0,0)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	original, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := b.ImportLegacy(t.Context(), file, "favorite")
+	if err != nil || r.Imported != 1 {
+		t.Fatal(r, err)
+	}
+	r, err = b.ImportLegacy(t.Context(), file, "all")
+	if err != nil || r.Imported != 1 || r.Skipped != 1 {
+		t.Fatal(r, err)
+	}
+	err = b.With(func(d *Data) error {
+		p, err := d.Store.Query(t.Context(), storage.ListQuery{Tab: "favorite", Limit: 20})
+		if err != nil {
+			return err
+		}
+		if len(p.Items) != 1 || *p.Items[0].Note != "important" {
+			t.Fatal(p)
+		}
+		i, err := d.Store.Item(t.Context(), p.Items[0].ID)
+		if err != nil {
+			return err
+		}
+		if !strings.HasPrefix(i.CreatedAt, "2020-02-04") || !i.Favorite {
+			t.Fatal(i)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(file)
+	if err != nil || !bytes.Equal(original, after) {
+		t.Fatal("source changed", err)
 	}
 }

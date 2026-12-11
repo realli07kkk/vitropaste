@@ -1,10 +1,26 @@
 package ui
 
 import (
+	"context"
+	"database/sql"
 	"embed"
+	"errors"
+	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/a-h/templ"
+	"github.com/realli07kkk/vitropaste/internal/core/clipboard"
+	"github.com/realli07kkk/vitropaste/internal/core/i18n"
+	"github.com/realli07kkk/vitropaste/internal/core/richtext"
+	"github.com/realli07kkk/vitropaste/internal/desktop"
+	"github.com/realli07kkk/vitropaste/internal/library"
+	"github.com/realli07kkk/vitropaste/internal/shell"
+	"github.com/realli07kkk/vitropaste/internal/storage"
 	"github.com/realli07kkk/vitropaste/internal/ui/pages"
 )
 
@@ -13,21 +29,224 @@ import (
 //go:embed assets/*.css assets/*.js
 var files embed.FS
 
-type Router struct{ mux *http.ServeMux }
+type Router struct {
+	mux     *http.ServeMux
+	session *desktop.Session
+}
 
-func NewRouter() *Router {
-	m := http.NewServeMux()
-	m.Handle("GET /{$}", templ.Handler(pages.Demo(false)))
-	m.Handle("GET /preview", templ.Handler(pages.Demo(true)))
-	m.Handle("GET /fragments/preview", templ.Handler(pages.PreviewContent()))
+func NewRouter(session *desktop.Session) *Router {
+	r := &Router{http.NewServeMux(), session}
+	for _, spec := range shell.Windows {
+		path := spec.Path
+		if path == "/" {
+			path = "/{$}"
+		}
+		r.mux.HandleFunc("GET "+path, func(w http.ResponseWriter, q *http.Request) {
+			r.render(w, q, spec.Label, func(s pages.Screen, d *library.Data) (templ.Component, error) { return pages.Page(s), nil })
+		})
+	}
+	r.mux.HandleFunc("GET /fragments/list", r.list)
+	for _, label := range []shell.WindowLabel{shell.Preview, shell.ContextMenu, shell.ContextSubmenu} {
+		spec, _ := shell.Spec(label)
+		r.mux.HandleFunc("GET /fragments"+spec.Path, func(w http.ResponseWriter, q *http.Request) { r.detail(w, q, label) })
+	}
+	r.mux.HandleFunc("GET /image/{id}", r.image)
+	r.mux.HandleFunc("GET /icon/{id}", r.icon)
 	for _, name := range []string{"glass.css", "app.js", "htmx.min.js"} {
 		path := "assets/" + name
-		m.HandleFunc("GET /"+path, func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, path) })
+		r.mux.HandleFunc("GET /"+path, func(w http.ResponseWriter, q *http.Request) { http.ServeFileFS(w, q, files, path) })
 	}
-	return &Router{m}
+	return r
 }
 func (r *Router) ServeHTTP(w http.ResponseWriter, q *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
 	r.mux.ServeHTTP(w, q)
+}
+func (r *Router) render(w http.ResponseWriter, q *http.Request, label shell.WindowLabel, fn func(pages.Screen, *library.Data) (templ.Component, error)) {
+	var component templ.Component
+	err := r.session.Library.With(func(d *library.Data) error {
+		cfg := d.Settings.Snapshot()
+		groups, err := d.Store.Groups(q.Context())
+		if err != nil {
+			return err
+		}
+		s := pages.Screen{L: i18n.Language(cfg.Appearance.Language), Label: label, Config: cfg, Groups: groups, Root: d.Layout.Root, BackupPath: r.session.PendingBackup, Version: desktop.Version, Paused: r.session.Paused()}
+		component, err = fn(s, d)
+		return err
+	})
+	if err != nil {
+		http.Error(w, "Unable to load local history", 500)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err = component.Render(q.Context(), w); err != nil {
+		return
+	}
+}
+func (r *Router) list(w http.ResponseWriter, q *http.Request) {
+	v := q.URL.Query()
+	offset, _ := strconv.Atoi(v.Get("offset"))
+	limit, _ := strconv.Atoi(v.Get("limit"))
+	if limit <= 0 {
+		limit = 30
+	}
+	r.render(w, q, shell.Clipboard, func(s pages.Screen, d *library.Data) (templ.Component, error) {
+		query := storage.ListQuery{Keyword: v.Get("q"), Tab: v.Get("tab"), GroupID: v.Get("group"), Offset: max(0, offset), Limit: limit, Sort: s.Config.Clipboard.Content.Sort}
+		page, err := d.Store.Window(q.Context(), query)
+		if err != nil {
+			return nil, err
+		}
+		if page.Total > 0 && int64(query.Offset) >= page.Total {
+			query.Offset = max(0, int(page.Total)-limit)
+			page, err = d.Store.Window(q.Context(), query)
+			if err != nil {
+				return nil, err
+			}
+		}
+		m := pages.List{Screen: s, Total: page.Total, Offset: query.Offset, Height: max(100, 56+int(s.Config.Clipboard.Display.TextMaxLines)*18, 62+int(s.Config.Clipboard.Display.ImageMaxHeight))}
+		for _, i := range page.Items {
+			c := pages.Card{ID: i.ID, Kind: i.Kind, Meta: kindLabel(s, i.Kind), Pinned: i.Pinned, Favorite: i.Favorite, Sensitive: i.Sensitive}
+			if i.AppName != nil {
+				c.Meta += " · " + *i.AppName
+			}
+			if i.AppIcon != nil {
+				c.Icon = "/icon/" + i.ID
+			}
+			if tm, err := time.Parse(time.RFC3339Nano, i.UpdatedAt); err == nil {
+				c.Meta += " · " + tm.Local().Format("01-02 15:04")
+			}
+			if i.Sensitive && s.Config.Clipboard.Sensitive.RedactSecrets {
+				c.Summary = s.T("敏感内容已遮盖", "Sensitive content hidden")
+			} else {
+				if i.Note != nil {
+					c.Note = *i.Note
+				}
+				switch i.Kind {
+				case "image":
+					c.Image = "/image/" + i.ID + "?thumbnail=1"
+				case "files":
+					names := strings.Split(i.DisplayContent, "\n")
+					for j := range names {
+						names[j] = filepath.Base(names[j])
+					}
+					c.Summary = strings.Join(names[:min(len(names), max(1, int(s.Config.Clipboard.Display.FileMaxCount)))], " · ")
+				default:
+					if i.Summary != nil {
+						c.Summary = *i.Summary
+					}
+				}
+			}
+			c.SubKind = i.SubKind
+			c.Actions = s.Commands(c, query.Tab)
+			m.Cards = append(m.Cards, c)
+		}
+		return pages.Rows(m), nil
+	})
+}
+func kindLabel(s pages.Screen, k string) string {
+	switch k {
+	case "image":
+		return s.T("图片", "Image")
+	case "files":
+		return s.T("文件", "Files")
+	default:
+		return s.T("文本", "Text")
+	}
+}
+func (r *Router) detail(w http.ResponseWriter, q *http.Request, label shell.WindowLabel) {
+	r.render(w, q, label, func(s pages.Screen, d *library.Data) (templ.Component, error) {
+		m := pages.Detail{Screen: s, Tab: r.session.SelectionTab, Mode: q.URL.Query().Get("mode")}
+		id := r.session.Selected()
+		if id != "" {
+			i, err := d.Store.Item(q.Context(), id)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
+			if err == nil {
+				m.Card = pages.Card{ID: i.ID, Kind: string(i.Kind), Meta: kindLabel(s, string(i.Kind)), Pinned: i.Pinned, Favorite: i.Favorite, Sensitive: i.Sensitive}
+				m.Card.SubKind = i.SubKind
+				if i.Sensitive && s.Config.Clipboard.Sensitive.RedactSecrets {
+					m.Body = s.T("敏感内容已遮盖", "Sensitive content hidden")
+				} else {
+					if i.Note != nil {
+						m.Card.Note = *i.Note
+					}
+					if i.Kind == clipboard.Image {
+						m.Card.Image = "/image/" + i.ID
+					} else {
+						plain := i.Content
+						if i.SearchText != nil && i.Kind == clipboard.Text {
+							plain = *i.SearchText
+						}
+						m.Body = richtext.Preview(i.SubKind, i.Content, plain, m.Mode)
+					}
+				}
+			}
+		}
+		if label == shell.Preview {
+			return pages.PreviewContent(m), nil
+		}
+		return pages.Menu(m, label == shell.ContextSubmenu), nil
+	})
+}
+func (r *Router) image(w http.ResponseWriter, q *http.Request) {
+	r.servePNG(w, q, func(ctx context.Context, d *library.Data, i storage.Item) (string, error) {
+		if i.Kind != clipboard.Image {
+			return "", sql.ErrNoRows
+		}
+		if q.URL.Query().Get("thumbnail") == "1" {
+			return clipboard.Thumbnail(d.Layout.Resources(), i.Content)
+		}
+		return clipboard.ImagePath(d.Layout.Resources(), i.Content, false)
+	})
+}
+func (r *Router) icon(w http.ResponseWriter, q *http.Request) {
+	r.servePNG(w, q, func(ctx context.Context, d *library.Data, i storage.Item) (string, error) {
+		if i.SourceAppID == nil {
+			return "", sql.ErrNoRows
+		}
+		name, err := d.Store.AppIcon(ctx, *i.SourceAppID)
+		if err != nil {
+			return "", err
+		}
+		if name == nil || filepath.Base(*name) != *name || !strings.HasSuffix(*name, ".png") {
+			return "", sql.ErrNoRows
+		}
+		return filepath.Join(d.Layout.Resources(), "app-icons", *name), nil
+	})
+}
+func (r *Router) servePNG(w http.ResponseWriter, q *http.Request, locate func(context.Context, *library.Data, storage.Item) (string, error)) {
+	err := r.session.Library.With(func(d *library.Data) error {
+		i, err := d.Store.Item(q.Context(), q.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		if i.Sensitive && d.Settings.Snapshot().Clipboard.Sensitive.RedactSecrets {
+			return sql.ErrNoRows
+		}
+		path, err := locate(q.Context(), d, i)
+		if err != nil {
+			return err
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		stat, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		if !stat.Mode().IsRegular() {
+			return fmt.Errorf("invalid local image")
+		}
+		w.Header().Set("Content-Type", "image/png")
+		http.ServeContent(w, q, "image.png", stat.ModTime(), f)
+		return nil
+	})
+	if err != nil {
+		http.NotFound(w, q)
+	}
 }

@@ -4,6 +4,7 @@ package darwin
 
 import (
 	"github.com/go-macos/objc"
+	"github.com/realli07kkk/vitropaste/internal/core/i18n"
 	native "github.com/realli07kkk/vitropaste/internal/platform/darwin"
 	"github.com/realli07kkk/vitropaste/internal/shell"
 	"log/slog"
@@ -26,6 +27,7 @@ func (a *app) installSystem() error {
 	if err != nil {
 		return err
 	}
+	a.bindings = [2]string{cfg.Shortcuts.OpenClipboard, cfg.Shortcuts.OpenPreference}
 	for id, binding := range map[uint32]string{1: cfg.Shortcuts.OpenClipboard, 2: cfg.Shortcuts.OpenPreference} {
 		if err := a.keys.Bind(id, binding); err != nil {
 			slog.Warn("shortcut unavailable", "binding", binding, "error", err)
@@ -38,9 +40,9 @@ func (a *app) installSystem() error {
 			paused := !a.session.Paused()
 			a.session.Pause(paused)
 			if paused {
-				msg(item, "setTitle:", str("恢复记录"))
+				msg(item, "setTitle:", str(i18n.Language(a.session.Settings().Appearance.Language).Text("恢复记录", "Resume recording")))
 			} else {
-				msg(item, "setTitle:", str("暂停记录"))
+				msg(item, "setTitle:", str(i18n.Language(a.session.Settings().Appearance.Language).Text("暂停记录", "Pause recording")))
 			}
 		}},
 		{Cmd: sel("quit:"), Fn: func(_ id, _ objc.SEL, _ id) { a.quit() }},
@@ -65,9 +67,22 @@ func (a *app) installSystem() error {
 	msg(a.status, "setMenu:", menu)
 	msg(a.status, "setVisible:", cfg.General.TrayIcon)
 	msg(menu, "release")
+	a.localizeMenu()
 	a.last = a.board.Sequence()
 	if err := native.SetAutoStart(cfg.General.AutoStart); err != nil {
 		slog.Warn("login item sync", "error", err)
 	}
 	return nil
+}
+
+func (a *app) localizeMenu() {
+	lang := i18n.Language(a.session.Settings().Appearance.Language)
+	labels := []string{lang.Text("剪贴板", "Clipboard"), lang.Text("偏好设置", "Preferences"), lang.Text("暂停记录", "Pause recording"), lang.Text("退出 VitroPaste", "Quit VitroPaste")}
+	if a.session.Paused() {
+		labels[2] = lang.Text("恢复记录", "Resume recording")
+	}
+	menu := msg(a.status, "menu")
+	for i, label := range labels {
+		msg(msg(menu, "itemAtIndex:", i), "setTitle:", str(label))
+	}
 }

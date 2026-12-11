@@ -75,40 +75,35 @@ func (e *Engine) Capture(ctx context.Context, b platform.Board) (result storage.
 		if b.Sequence() != seq {
 			return nil
 		}
-		if p.Kind != "" {
-			cacheIcons(ctx, d, b, p, origin)
-		}
-		policy := cfg.TextPolicy()
+		var entry clipboard.Entry
+		var ok bool
 		switch p.Kind {
 		case clipboard.Text:
+			policy := cfg.TextPolicy()
 			if cfg.Clipboard.Content.CopyPlain {
 				if !cfg.Clipboard.Capture.Text {
 					return nil
 				}
 				policy.Order = []clipboard.TextFormat{clipboard.PlainText}
 			}
-			result, err = d.Store.RecordText(ctx, p.Text, policy, origin, &e.guard)
-			return err
+			entry, ok = clipboard.PrepareText(p.Text, policy)
 		case clipboard.Files:
-			entry, ok := clipboard.PrepareFiles(p.Files)
-			if !ok || e.guard.Consume(entry.Kind, entry.Content) {
-				return nil
-			}
-			result, err = d.Store.Record(ctx, entry, origin)
-			return err
+			entry, ok = clipboard.PrepareFiles(p.Files)
 		case clipboard.Image:
 			if max := uint64(cfg.Clipboard.Capture.MaxImageMB) << 20; max > 0 && uint64(len(p.PNG)) > max {
 				return nil
 			}
-			entry, storeErr := clipboard.StorePNG(d.Layout.Resources(), p.PNG)
-			if storeErr != nil {
-				return storeErr
+			entry, err = clipboard.StorePNG(d.Layout.Resources(), p.PNG)
+			if err != nil {
+				return err
 			}
-			if e.guard.Consume(entry.Kind, entry.Content) {
-				return nil
-			}
-			result, err = d.Store.Record(ctx, entry, origin)
+			ok = true
 		}
+		if !ok || e.guard.Consume(entry.Kind, entry.Content) {
+			return nil
+		}
+		cacheIcons(ctx, d, b, p, origin)
+		result, err = d.Store.Record(ctx, entry, origin)
 		return err
 	})
 	if err == nil && result.ID != "" && e.Settings().Clipboard.Feedback.CopySound {
@@ -183,18 +178,7 @@ func (e *Engine) Cleanup(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		for _, name := range r.ImageFiles {
-			for _, thumb := range []bool{false, true} {
-				file, err := clipboard.ImagePath(d.Layout.Resources(), name, thumb)
-				if err != nil {
-					continue
-				}
-				if err = os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
-					return err
-				}
-			}
-		}
-		return nil
+		return removeImages(d, r)
 	})
 }
 
@@ -258,4 +242,14 @@ func payloadFor(d *library.Data, item storage.Item, plain bool) (platform.Payloa
 		return platform.Payload{}, errors.New("unknown history format")
 	}
 	return p, nil
+}
+
+func (e *Engine) IsFile(ctx context.Context, id string) bool {
+	var files bool
+	e.Library.With(func(d *library.Data) error {
+		item, err := d.Store.Item(ctx, id)
+		files = item.Kind == clipboard.Files
+		return err
+	})
+	return files
 }

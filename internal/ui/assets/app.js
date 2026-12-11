@@ -1,25 +1,167 @@
 const root = document.documentElement;
-const preview = document.querySelector("#preview");
+const page = root.dataset.window;
+const en = root.lang === "en-US";
+const $ = s => document.querySelector(s);
+const panel = $("#panel");
+const filters = $("#filters");
+const scroller = $("#scroll");
+let hoverPreview = false;
+let selected = "", currentTab = "all", rangeHeight = 110, pendingKey = "", hoverTimer, debounce, noticeTimer;
+const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+let followSystem = root.dataset.theme === "auto";
+function theme(dark) { followSystem = dark == null; root.dataset.theme = (dark ?? systemTheme.matches) ? "dark" : "light"; }
+theme(followSystem ? null : root.dataset.theme === "dark");
+systemTheme.addEventListener("change", () => { if (followSystem) theme(null); });
 function send(message) {
   if (window.chrome?.webview) window.chrome.webview.postMessage(message);
   else window.webkit?.messageHandlers.vitropaste.postMessage(JSON.stringify(message));
 }
-function receive(event) {
-  if (event.name === "appearance") root.dataset.theme = event.payload ? "dark" : "light";
-  window.htmx?.trigger(document.body, event.name, {value: event.payload});
+function toast(text) {
+  clearTimeout(noticeTimer); $("#notice").textContent = text;
+  noticeTimer = setTimeout(() => $("#notice").textContent = "", 5000);
+}
+function receive({name,payload}) {
+  if (name === "appearance") theme(payload);
+  if (name === "notice") toast(String(payload));
+  if (name === "pastePermission") document.querySelectorAll(".permission-state").forEach(el=>el.textContent=payload?(en?"Targeted paste is allowed.":"已允许向目标应用粘贴。"):(en?"Allow keyboard events in System Settings to paste into other apps.":"要粘贴到其他应用，请在系统设置中允许发送键盘事件。"));
+  if (name === "navigation") navigate(payload);
+  if (name === "chosen") {
+    const input=document.getElementById(payload.field);
+    if (input) {input.value=payload.path;const group=input.closest("details");if (group) group.open=true;}
+  }
+  if (name === "release") {$("#release").textContent=payload.message;const b=$('[data-action="downloadUpdate"]');if(b)b.hidden=!payload.available;$('[data-action="installUpdate"]').hidden=!payload.path;$('[data-action="skipUpdate"]').hidden=!payload.available;}
+  if (name === "preferencesChanged" || (name === "changed" && page === "preference")) {
+    const open=[...document.querySelectorAll("details")].map((d,i)=>d.open?i:null).filter(i=>i!==null);
+    location.replace(location.pathname + "?open=" + open.join(",") + "&t=" + Date.now()); return;
+  }
+  if (name === "changed" && $("#menu")) send({action:"close"});
+  if (name === "visible" && panel) {if(panel.dataset.top==="true"){scroller.scrollTop=0;filters.offset.value="0";}
+    if(panel.dataset.category!=="preserve")filters.tab.value=panel.dataset.category;
+    if(panel.dataset.range==="favorite")filters.tab.value="favorite";
+    else if(panel.dataset.range==="all"&&filters.tab.value==="favorite")filters.tab.value="all";
+    if(panel.dataset.group!=="preserve")filters.group.value=panel.dataset.group.replace(/^group:/,"").replace(/^all$/,"");
+    currentTab=filters.tab.value;if(panel.dataset.focus==="true")filters.q.focus();}
+  if (name === "hidden" && filters && panel.dataset.clear==="true") filters.q.value="";
+  if (name === "historyChanged" && page === "clipboard") clearTimeout(hoverTimer);
+  window.htmx?.trigger(document.body,name,{value:payload});
 }
 window.addEventListener("vitropaste", e => receive(e.detail));
 window.chrome?.webview?.addEventListener("message", e => receive(e.data));
-root.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-if (preview) {
-  new ResizeObserver(() => {
-    const {x,y,width,height} = preview.getBoundingClientRect();
-    send({action: "geometry", rect: {x,y,width,height}});
-  }).observe(preview);
+const openArgs=new URLSearchParams(location.search).get("open");
+if(openArgs!==null){const nums=openArgs.split(",");document.querySelectorAll("details").forEach((d,i)=>d.open=nums.includes(String(i)));}
+function pick(id) {
+  selected=id||"";
+  document.querySelectorAll(".record").forEach(el=>el.classList.toggle("selected",el.dataset.id===selected));
+  document.querySelectorAll("footer [data-action]").forEach(b=>{if(["copy","paste","preview"].includes(b.dataset.action))b.disabled=!selected;});
 }
-send({action:"ready"});
-document.addEventListener("click", e => {
-  const button = e.target.closest("button[data-action]");
-  if (button) send({action:button.dataset.action, dark:root.dataset.theme !== "dark"});
+function refresh(reset=false) {
+  if(!filters)return;
+  if(reset){scroller.scrollTop=0;filters.offset.value="0";selected="";}
+  window.htmx?.trigger(document.body,"refreshHistory");
+}
+function layout() {
+  const r=$(".range");if(!r||!scroller)return;
+  const total=Number(r.dataset.total),offset=Number(r.dataset.offset),cards=[...r.querySelectorAll(".record")];
+  rangeHeight=Number(r.dataset.height);
+  r.style.setProperty("--row-height",rangeHeight+"px");r.style.setProperty("--lines",r.dataset.lines);
+  r.querySelector(".before").style.height=offset*rangeHeight+"px";
+  r.querySelector(".after").style.height=Math.max(0,total-offset-cards.length)*rangeHeight+"px";
+  $("#counter").textContent=en?total+" records":total+" 条记录";
+  const active=pendingKey==="last"?cards.at(-1):pendingKey==="first"?cards[0]:cards.find(x=>x.dataset.id===selected)||cards[0];
+  pick(active?.dataset.id);if(pendingKey)active?.scrollIntoView({block:"nearest"});pendingKey="";
+}
+document.addEventListener("htmx:afterSwap",layout);
+document.addEventListener("htmx:responseError",()=>toast(en?"Unable to load local data":"读取本地数据失败"));
+filters?.addEventListener("submit",e=>{e.preventDefault();refresh(true);});
+filters?.addEventListener("input",e=>{if(e.isComposing)return;clearTimeout(debounce);debounce=setTimeout(()=>refresh(true),100);});
+filters?.addEventListener("change",()=>{currentTab=filters.tab.value;refresh(true);});
+scroller?.addEventListener("scroll",()=>{
+  const r=$(".range");if(!r)return;
+  if(hoverPreview){hoverPreview=false;send({action:"closePreview"});}clearTimeout(hoverTimer);
+  const first=Math.floor(scroller.scrollTop/rangeHeight),offset=Number(r.dataset.offset),count=r.querySelectorAll(".record").length;
+  if ((first<offset+2 && offset>0)||(first+Math.ceil(scroller.clientHeight/rangeHeight)>offset+count-3 && offset+count<Number(r.dataset.total))) {
+    const next=Math.max(0,first-6);if(next!==Number(filters.offset.value)){filters.offset.value=next;refresh();}
+  }
+},{passive:true});
+function activeID(el) { return el?.closest("[data-id]")?.dataset.id || $(".menu")?.dataset.id || selected; }
+function confirmAction(message) {
+  const box=$("#confirm");box.querySelector("p").textContent=message;
+  return new Promise(resolve=>{box.addEventListener("close",()=>resolve(box.returnValue==="ok"),{once:true});box.returnValue="cancel";box.showModal();});
+}
+async function act(b) {
+  let action=b.dataset.action;const id=activeID(b);
+  if(b.dataset.confirm && !(await confirmAction(b.dataset.confirm)))return;
+  if(action==="editNote"&&!$("#note")){send({action:"window",window:panel.dataset.menu,id,mode:currentTab});return;}
+  if(action==="editNote") {$("#note").hidden=false;$('[data-action="note"]').hidden=false;$("#note").focus();return;}
+  if(action==="preview")hoverPreview=false;
+  if(action==="menu"){send({action:"window",window:panel.dataset.menu,id,mode:currentTab});return;}
+  if(action==="pause"){const paused=b.getAttribute("aria-pressed")!=="true";b.setAttribute("aria-pressed",paused);b.textContent=paused?(en?"Resume":"恢复记录"):(en?"Pause":"暂停记录");}
+  send({action,id,window:b.dataset.window,plain:b.dataset.plain==="true",confirmed:!!b.dataset.confirm,
+        field:b.dataset.field,mode:b.dataset.mode||$(".menu")?.dataset.tab||currentTab,value:action==="note"?$("#note").value:b.dataset.value});
+}
+document.addEventListener("click", e=>{
+  if(e.target.closest("#confirm"))return;
+  const b=e.target.closest("[data-action]");if(b){e.preventDefault();act(b);return;}
+  const row=e.target.closest(".record");if(row){pick(row.dataset.id);if(panel.dataset.click.startsWith("singleClick"))send({action:panel.dataset.click.endsWith("Paste")?"paste":"copy",id:selected});}
 });
-document.addEventListener("keydown", e => { if (e.key === "Escape") send({action:"close"}); });
+document.addEventListener("dblclick",e=>{
+  if(e.target.closest("button")||!e.target.closest(".record")||!panel.dataset.click.startsWith("doubleClick"))return;
+  send({action:panel.dataset.click.endsWith("Paste")?"paste":"copy",id:activeID(e.target)});
+});
+document.addEventListener("auxclick",e=>{if(e.button!==1||!e.target.closest(".record")||panel.dataset.middle==="disabled")return;
+  const mode=panel.dataset.middle;send({action:mode.includes("Paste")?"paste":"copy",id:activeID(e.target),plain:mode.endsWith("Plain")});});
+document.addEventListener("contextmenu",e=>{if(e.target.closest(".record")){e.preventDefault();pick(activeID(e.target));send({action:"window",window:panel.dataset.menu,id:selected,mode:currentTab});}});
+document.addEventListener("dragstart",e=>{if(e.target.closest(".record")){e.preventDefault();clearTimeout(hoverTimer);send({action:"drag",id:activeID(e.target)});}});
+document.addEventListener("pointerover",e=>{
+  const row=e.target.closest(".record");if(!row||row.contains(e.relatedTarget))return;
+  clearTimeout(hoverTimer);if((row.dataset.kind==="image"?panel.dataset.hoverImage:panel.dataset.hover)==="true")hoverTimer=setTimeout(()=>{hoverPreview=true;send({action:"preview",id:row.dataset.id});},Number(panel.dataset.delay.slice(2)));
+});
+document.addEventListener("pointerout",e=>{const row=e.target.closest(".record");if(row&&!row.contains(e.relatedTarget)){clearTimeout(hoverTimer);if(hoverPreview){hoverPreview=false;send({action:"closePreview"});}}});
+function navigate(key){
+  if(key==="Escape"){send({action:"close"});return true;}
+  if(!panel)return false;
+  const rows=[...document.querySelectorAll(".record")],idx=rows.findIndex(e=>e.dataset.id===selected);
+  if(key==="ArrowDown"||key==="ArrowUp"){
+    const step=key==="ArrowDown"?1:-1,n=idx+step;
+    if(rows[n]){pick(rows[n].dataset.id);rows[n].scrollIntoView({block:"nearest"});}
+    else if(rows.length){
+      const r=$(".range"),off=Number(r.dataset.offset),total=Number(r.dataset.total);
+      if(step>0&&off+rows.length<total||step<0&&off>0){
+        filters.offset.value=step>0?off+rows.length:Math.max(0,off-30);pendingKey=step>0?"first":"last";refresh();
+      }
+    }return true;
+  }
+  if(key==="Tab"){filters.q.focus();return true;}
+  if(!selected)return false;
+  if(key==="Enter"){send({action:"paste",id:selected});return true;}
+  if(key===" "&&panel.dataset.space==="true"){send({action:"preview",id:selected});return true;}
+  if(key==="Delete"||key==="Backspace"){confirmAction(en?"Delete this record?":"删除这条记录？").then(ok=>{if(ok)send({action:"delete",id:selected,confirmed:true,mode:currentTab});});return true;}
+  return false;
+}
+const editing=el=>!!el?.closest?.("input:not([type=hidden]),textarea,select,[contenteditable]");
+document.addEventListener("pointerdown",e=>{if(e.target.closest(".brand")&&window.webkit)send({action:"dragPanel"});if(editing(e.target))send({action:"editBegin"});});
+document.addEventListener("focusin",e=>{if(editing(e.target))send({action:"editBegin"});});
+document.addEventListener("focusout",e=>{if(editing(e.target)&&!editing(e.relatedTarget))send({action:"editEnd"});});
+document.addEventListener("keydown",e=>{if(e.isComposing||e.keyCode===229||$("#confirm").open||e.metaKey||e.ctrlKey||e.altKey)return;
+  if(editing(e.target)&&!(e.target===filters?.q&&["ArrowDown","ArrowUp","Escape","Enter"].includes(e.key)))return;if(navigate(e.key))e.preventDefault();});
+document.addEventListener("change",e=>{
+  const el=e.target;if(el.id==="preview-mode"){htmx.ajax("GET","/fragments/preview?mode="+encodeURIComponent(el.value),{target:"#preview",swap:"innerHTML"});return;}
+  if(!el.dataset.setting)return;
+  let value=el.type==="checkbox"?el.checked:el.type==="number"?Number(el.value):el.value;
+  if(el.dataset.list)value=el.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  const patch={};let at=patch;const keys=el.dataset.setting.split(".");
+  keys.slice(0,-1).forEach(k=>{at[k]={};at=at[k];});at[keys.at(-1)]=value;
+  send({action:"settings",patch});
+});
+document.addEventListener("submit",async e=>{
+  const form=e.target;if(!form.dataset.command)return;e.preventDefault();
+  const values=Object.fromEntries(new FormData(form));
+  if((form.dataset.command==="import"&&values.mode==="overwrite"||form.dataset.command==="move")&&
+      !(await confirmAction(en?"Replace the selected data location with this history?":"确认替换目标数据并切换？")))return;
+  send({...values,action:form.dataset.command,id:form.dataset.id,flag:values.flag==="on",confirmed:true});
+  if(form.password)form.password.value="";
+});
+if($("#preview"))new ResizeObserver(()=>{
+  const {x,y,width,height}=$("#preview").getBoundingClientRect();send({action:"geometry",rect:{x,y,width,height}});
+}).observe($("#preview"));
+send({action:"ready"});

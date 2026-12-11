@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/go-macos/objc"
 	"github.com/realli07kkk/vitropaste/internal/shell"
@@ -28,22 +29,25 @@ func alloc(class string) id                     { return msg(objc.ClassID(class)
 var _ shell.Window = (*window)(nil)
 
 type window struct {
+	hiddenAt           time.Time
 	panel, view, glass id
 	label              shell.WindowLabel
 }
 type app struct {
-	delegate id
-	windows  map[shell.WindowLabel]*window
-	handler  id
-	router   http.Handler
-	dark     *bool
-	session  *desktop.Session
-	board    *native.Board
-	input    *native.Input
-	keys     *native.Hotkeys
-	status   id
-	target   int32
-	last     uint64
+	lastIdleCheck time.Time
+	bindings      [2]string
+	delegate      id
+	windows       map[shell.WindowLabel]*window
+	handler       id
+	router        http.Handler
+	dark          *bool
+	session       *desktop.Session
+	board         *native.Board
+	input         *native.Input
+	keys          *native.Hotkeys
+	status        id
+	target        int32
+	last          uint64
 }
 
 func Run(start desktop.Startup) error {
@@ -70,6 +74,12 @@ func Run(start desktop.Startup) error {
 		if err != nil {
 			return
 		}
+		_, err = objc.RegisterClass("VitroPasteKeyPanel", objc.GetClass("NSPanel"), []objc.MethodDef{
+			{Cmd: sel("canBecomeKeyWindow"), Fn: func(_ id, _ objc.SEL) bool { return true }},
+		})
+		if err != nil {
+			return
+		}
 		for _, label := range []shell.WindowLabel{shell.Clipboard, shell.Preview} {
 			w, e := a.makeWindow(label)
 			if e != nil {
@@ -90,7 +100,9 @@ func Run(start desktop.Startup) error {
 		block.Release()
 		defer msg(timer, "invalidate")
 		if !a.session.Launch.AutoLaunch {
-			if !a.session.Settings().Onboarding.Completed {
+			if a.session.PendingBackup != "" {
+				a.show(shell.Preference)
+			} else if !a.session.Settings().Onboarding.Completed {
 				a.show(shell.Onboarding)
 			} else {
 				a.show(shell.Clipboard)
@@ -113,7 +125,14 @@ func (a *app) makeWindow(label shell.WindowLabel) (*window, error) {
 	if spec.Focusable {
 		style = 1 | 2 | 4 | 8
 	}
-	w.panel = msg(alloc("NSPanel"), "initWithContentRect:styleMask:backing:defer:", frame, style, uintptr(2), false)
+	panelType := "NSPanel"
+	if label == shell.Clipboard || label == shell.ContextMenu {
+		panelType = "VitroPasteKeyPanel"
+	}
+	if label == shell.Clipboard {
+		style |= 8
+	}
+	w.panel = msg(alloc(panelType), "initWithContentRect:styleMask:backing:defer:", frame, style, uintptr(2), false)
 	if w.panel == 0 {
 		return nil, errors.New("NSPanel initialization failed")
 	}
@@ -222,7 +241,31 @@ func (w *window) Emit(label shell.WindowLabel, name string, data json.RawMessage
 	return nil
 }
 func (a *app) command(w *window, m shell.Message) {
+	if m.ID != "" && (m.Action == "preview" || m.Action == "window") {
+		a.session.Select(m.ID)
+		if m.Mode != "" {
+			a.session.SelectionTab = m.Mode
+		}
+	}
 	switch m.Action {
+	case "saveImage":
+		if path := native.Choose("saveImage"); path != "" {
+			if err := a.session.SaveImage(context.Background(), m.ID, path); err != nil {
+				a.report(w, err)
+			}
+		}
+	case "openLink", "sendEmail", "reveal":
+		target, err := a.session.ExternalTarget(context.Background(), m.ID, m.Action)
+		if err == nil && !native.OpenTarget(target, m.Action == "reveal") {
+			err = errors.New("无法打开目标")
+		}
+		if err != nil {
+			a.report(w, err)
+		}
+	case "closePreview":
+		if preview := a.windows[shell.Preview]; preview != nil {
+			a.hide(preview)
+		}
 	case "drag":
 		p, err := a.session.DragPayload(context.Background(), m.ID)
 		if err == nil {
@@ -239,7 +282,7 @@ func (a *app) command(w *window, m shell.Message) {
 				a.report(w, err)
 				return
 			}
-			plain = plain || cfg.PastePlain
+			plain = plain || cfg.PastePlain || (a.session.IsFile(context.Background(), m.ID) && cfg.PasteFilesAsPath)
 		} else {
 			plain = plain || cfg.CopyPlain
 		}
@@ -256,8 +299,24 @@ func (a *app) command(w *window, m shell.Message) {
 		} else {
 			a.changed()
 		}
+	case "installUpdate":
+		if w.label == shell.Update {
+			path, err := a.session.VerifiedInstaller()
+			if err == nil && !native.OpenTarget(path, false) {
+				err = errors.New("无法打开更新包")
+			}
+			if err != nil {
+				a.report(w, err)
+			}
+		}
+	case "choose":
+		if path := native.Choose(m.Mode); path != "" {
+			data, _ := json.Marshal(map[string]string{"field": m.Field, "path": path})
+			w.Emit(w.label, "chosen", data)
+		}
 	case "permission":
 		a.input.RequestPermission()
+		a.permissionStatus(w)
 	case "quit":
 		a.quit()
 	case "theme":
@@ -266,6 +325,12 @@ func (a *app) command(w *window, m shell.Message) {
 			a.applyTheme(target)
 		}
 	case "ready":
+		a.permissionStatus(w)
+		if w.label == shell.Update {
+			v, _ := json.Marshal(a.session.UpdateStatus())
+			w.Emit(w.label, "release", v)
+		}
+		a.configTheme()
 		a.applyTheme(w)
 	case "geometry":
 		w.SyncPreviewGlass(m.Rect, shell.PreviewRadius)
@@ -276,7 +341,7 @@ func (a *app) command(w *window, m shell.Message) {
 			a.show(m.Window)
 		}
 	case "editBegin":
-		if w.label == shell.Clipboard {
+		if w.label == shell.Clipboard || w.label == shell.ContextMenu {
 			msg(w.panel, "makeKeyWindow")
 		}
 	case "editEnd":
@@ -284,15 +349,45 @@ func (a *app) command(w *window, m shell.Message) {
 			msg(w.panel, "resignKeyWindow")
 		}
 	case "close":
-		if w.label == shell.Clipboard {
-			msg(w.panel, "orderOut:", id(0))
-		} else {
-			msg(w.panel, "orderOut:", id(0))
+		a.hide(w)
+	case "dragPanel":
+		if ev := msg(objc.App(), "currentEvent"); ev != 0 {
+			msg(w.panel, "performWindowDragWithEvent:", ev)
 		}
+	default:
+		r, err := a.session.Apply(context.Background(), w.label, m)
+		if err != nil {
+			a.report(w, err)
+			return
+		}
+		if r.Settings {
+			a.refreshPreferences()
+		}
+		if r.Changed {
+			a.changed()
+			w.Emit(w.label, "changed", json.RawMessage("null"))
+		}
+		if r.Choice != "" {
+			v, _ := json.Marshal(map[string]string{"field": "legacyPath", "path": r.Choice})
+			w.Emit(w.label, "chosen", v)
+		}
+		if r.Notice != "" {
+			notice, _ := json.Marshal(r.Notice)
+			w.Emit(w.label, "notice", notice)
+		}
+		if r.Close {
+			a.hide(w)
+		}
+		if r.Show != "" {
+			a.show(r.Show)
+		}
+
 	}
 }
 func (a *app) applyTheme(w *window) {
 	if a.dark == nil {
+		msg(w.panel, "setAppearance:", id(0))
+		w.Emit(w.label, "appearance", json.RawMessage("null"))
 		return
 	}
 	appearance := "NSAppearanceNameAqua"
@@ -327,6 +422,8 @@ func (a *app) show(label shell.WindowLabel) {
 		if pid := native.FrontPID(); pid > 0 && pid != int32(os.Getpid()) {
 			a.target = pid
 		}
+		a.position(w)
+		w.hiddenAt = time.Time{}
 		spec, _ := shell.Spec(label)
 		if spec.Focusable {
 			msg(objc.App(), "activateIgnoringOtherApps:", true)
@@ -335,12 +432,16 @@ func (a *app) show(label shell.WindowLabel) {
 			msg(w.panel, "orderFrontRegardless")
 		}
 		w.Emit(label, "visible", json.RawMessage("true"))
+		if label == shell.Preference && a.session.PendingBackup != "" {
+			data, _ := json.Marshal(map[string]string{"field": "importPath", "path": a.session.PendingBackup})
+			w.Emit(label, "chosen", data)
+		}
 	}
 }
 func (a *app) toggle() {
 	p := a.windows[shell.Clipboard].panel
 	if objc.Send[bool](p, sel("isVisible")) {
-		msg(p, "orderOut:", id(0))
+		a.hide(a.windows[shell.Clipboard])
 	} else {
 		a.show(shell.Clipboard)
 	}
@@ -355,6 +456,13 @@ func (a *app) report(w *window, err error) {
 	w.Emit(w.label, "notice", data)
 }
 func (a *app) tick() {
+	if a.session.SearchUpdated() {
+		a.changed()
+	}
+	if time.Since(a.lastIdleCheck) > time.Second {
+		a.releaseIdle()
+		a.lastIdleCheck = time.Now()
+	}
 	a.session.Tick(func(r instance.Request) {
 		if r.Backup != "" {
 			a.show(shell.Preference)
@@ -362,6 +470,14 @@ func (a *app) tick() {
 			a.show(shell.Clipboard)
 		}
 	})
+	if u := a.session.PollUpdate(); u != nil && u.Present {
+		a.show(shell.Update)
+		w := a.windows[shell.Update]
+		if w != nil {
+			data, _ := json.Marshal(u)
+			w.Emit(w.label, "release", data)
+		}
+	}
 	if seq := a.board.Sequence(); seq != a.last {
 		a.last = seq
 		result, err := a.session.Capture(context.Background(), a.board)
@@ -370,5 +486,52 @@ func (a *app) tick() {
 		} else if result.ID != "" {
 			a.changed()
 		}
+	}
+}
+
+func (a *app) configTheme() {
+	switch a.session.Settings().Appearance.Theme {
+	case "auto":
+		a.dark = nil
+	case "light":
+		d := false
+		a.dark = &d
+	case "dark":
+		d := true
+		a.dark = &d
+	}
+}
+func (a *app) refreshPreferences() {
+	cfg := a.session.Settings()
+	for i, value := range [2]string{cfg.Shortcuts.OpenClipboard, cfg.Shortcuts.OpenPreference} {
+		if value != a.bindings[i] {
+			if err := a.keys.Bind(uint32(i+1), value); err != nil {
+				a.report(a.windows[shell.Clipboard], err)
+			} else {
+				a.bindings[i] = value
+			}
+		}
+	}
+	a.configTheme()
+	for _, w := range a.windows {
+		a.applyTheme(w)
+		w.Emit(w.label, "preferencesChanged", json.RawMessage("null"))
+	}
+	a.localizeMenu()
+	msg(a.status, "setVisible:", cfg.General.TrayIcon)
+	policy := 1
+	if cfg.General.DockIcon {
+		policy = 0
+	}
+	msg(objc.App(), "setActivationPolicy:", policy)
+	if err := native.SetAutoStart(cfg.General.AutoStart); err != nil {
+		a.report(a.windows[shell.Clipboard], err)
+	}
+}
+
+func (a *app) permissionStatus(w *window) {
+	if w.label == shell.Onboarding || w.label == shell.Preference {
+		data, _ := json.Marshal(a.input.Permitted())
+		w.Emit(w.label, "pastePermission", data)
 	}
 }

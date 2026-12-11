@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/realli07kkk/vitropaste/internal/atomicfile"
 	"github.com/realli07kkk/vitropaste/internal/core/backup"
@@ -27,10 +29,11 @@ type Data struct {
 	Generation uint64
 }
 type Library struct {
-	mu           sync.RWMutex
-	current      *Data
-	locale       string
-	stopBackfill func()
+	searchRevision atomic.Uint64
+	mu             sync.RWMutex
+	current        *Data
+	locale         string
+	stopBackfill   func()
 }
 
 func load(ctx context.Context, l paths.Layout, locale string, gen uint64) (*Data, error) {
@@ -67,7 +70,11 @@ func (b *Library) startBackfill() {
 	d := b.current
 	go func() {
 		defer close(done)
-		if _, err := d.Store.BackfillPinyin(ctx); err != nil && ctx.Err() == nil {
+		n, err := d.Store.BackfillPinyin(ctx)
+		if n > 0 {
+			b.searchRevision.Add(1)
+		}
+		if err != nil && ctx.Err() == nil {
 			slog.Error("history backfill", "generation", d.Generation, "error", err)
 		}
 	}()
@@ -132,6 +139,10 @@ func (b *Library) Import(ctx context.Context, file, password string, merge bool)
 		return storage.MergeResult{}, err
 	}
 	defer os.RemoveAll(incoming)
+	return b.installImport(ctx, d, incoming, merge)
+}
+func (b *Library) installImport(ctx context.Context, d *Data, incoming string, merge bool) (storage.MergeResult, error) {
+	root := d.Layout.Root
 	work, err := os.MkdirTemp(root, ".vitropaste-swap-*")
 	if err != nil {
 		return storage.MergeResult{}, err
@@ -302,3 +313,44 @@ func (b *Library) swap(ctx context.Context, l paths.Layout, work string, parts [
 	}
 	return nil
 }
+
+func (b *Library) ImportLegacy(ctx context.Context, file, mode string) (storage.MergeResult, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	d := b.current
+	if d == nil {
+		return storage.MergeResult{}, errors.New("library closed")
+	}
+	live, err := os.Stat(d.Layout.Database())
+	if err != nil {
+		return storage.MergeResult{}, err
+	}
+	other, err := os.Stat(file)
+	if err != nil {
+		return storage.MergeResult{}, err
+	}
+	if os.SameFile(live, other) {
+		return storage.MergeResult{}, errors.New("selected current database")
+	}
+	stage, err := os.MkdirTemp(d.Layout.Root, ".vitropaste-legacy-*")
+	if err != nil {
+		return storage.MergeResult{}, err
+	}
+	defer os.RemoveAll(stage)
+	src, err := storage.StageLegacy(ctx, file, stage, mode, d.Settings.Snapshot())
+	if err != nil {
+		return storage.MergeResult{}, err
+	}
+	if src != "" {
+		if err = copyTree(src, filepath.Join(stage, "resources"), false); err != nil {
+			return storage.MergeResult{}, err
+		}
+	}
+	meta, _ := json.Marshal(map[string]any{"onboarding": map[string]any{"legacyImport": map[string]any{"checked": true, "imported": true, "importedAt": time.Now().UTC(), "importTypes": map[string][]string{"all": {"normal", "favorite"}, "favorite": {"favorite"}, "normal": {"normal"}}[mode]}}})
+	if err = atomicfile.Write(filepath.Join(stage, "config", "settings.json"), func(w io.Writer) error { _, err := w.Write(meta); return err }); err != nil {
+		return storage.MergeResult{}, err
+	}
+	return b.installImport(ctx, d, stage, true)
+}
+
+func (b *Library) SearchRevision() uint64 { return b.searchRevision.Load() }

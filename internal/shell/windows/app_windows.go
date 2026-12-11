@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/realli07kkk/vitropaste/internal/core/paths"
@@ -28,6 +29,8 @@ import (
 )
 
 type app struct {
+	winVHook  win32.HHOOK
+	winVProc  uintptr
 	hooks     panelHooks
 	env       *wv2.ICoreWebView2Environment
 	e3        *wv2.ICoreWebView2Environment3
@@ -47,6 +50,8 @@ type app struct {
 var _ shell.Window = (*window)(nil)
 
 type window struct {
+	life                    *com.Scope
+	hiddenAt                time.Time
 	initializing, requested bool
 	app                     *app
 	hwnd                    win32.HWND
@@ -126,7 +131,11 @@ func Run(start desktop.Startup) error {
 		for _, w := range a.windows {
 			if w.controller != nil {
 				w.controller.Close()
+				if w.life != nil {
+					w.life.Clear()
+				}
 			}
+			delete(a.windows, w.hwnd)
 			win32.DestroyWindow(w.hwnd)
 		}
 	}()
@@ -164,7 +173,9 @@ func Run(start desktop.Startup) error {
 				}
 			}
 			if !a.session.Launch.AutoLaunch {
-				if !a.session.Settings().Onboarding.Completed {
+				if a.session.PendingBackup != "" {
+					a.show(a.byLabel(shell.Preference))
+				} else if !a.session.Settings().Onboarding.Completed {
 					a.show(a.byLabel(shell.Onboarding))
 				} else {
 					a.show(a.clipboard)
@@ -255,6 +266,14 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 	case win32.WM_SHOWWINDOW:
 		if w.label == shell.Clipboard {
 			a.hooks.set(wp != 0, false)
+			if wp == 0 && a.session != nil {
+				var rect win32.RECT
+				win32.GetWindowRect(h, &rect)
+				a.session.Remember(w.label, shell.Rect{X: float64(rect.Left), Y: float64(rect.Top), Width: float64(rect.Right - rect.Left), Height: float64(rect.Bottom - rect.Top)})
+				if w.view != nil {
+					w.Emit(w.label, "hidden", nil)
+				}
+			}
 		}
 	case navMessage:
 		if w.view != nil && win32.IsWindowVisible(h) != 0 {
@@ -283,6 +302,12 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 		}
 		return 0
 	case win32.WM_TIMER:
+		if a.session != nil && a.session.SearchUpdated() {
+			a.changed()
+		}
+		if a.session != nil {
+			a.releaseIdle()
+		}
 		if a.session != nil {
 			a.session.Tick(func(r instance.Request) {
 				if r.Backup != "" {
@@ -291,6 +316,16 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 					a.show(a.clipboard)
 				}
 			})
+		}
+		if a.session != nil {
+			if u := a.session.PollUpdate(); u != nil && u.Present {
+				w := a.byLabel(shell.Update)
+				a.show(w)
+				if w != nil && w.view != nil {
+					data, _ := json.Marshal(u)
+					w.Emit(w.label, "release", data)
+				}
+			}
 		}
 		return 0
 	case win32.WM_HOTKEY:
@@ -305,7 +340,7 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 		a.trayEvent(uint32(lp))
 		return 0
 	case win32.WM_SETTINGCHANGE:
-		if dark := systemDark(); dark != nil {
+		if dark := systemDark(); dark != nil && a.session != nil && a.session.Settings().Appearance.Theme == "auto" {
 			a.dark = dark
 			for _, target := range a.windows {
 				target.appearance()

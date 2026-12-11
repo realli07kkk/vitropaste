@@ -47,12 +47,15 @@ type Window interface {
 }
 
 type Message struct {
-	Window WindowLabel
-	Action string
-	ID     string
-	Plain  bool
-	Rect   Rect
-	Dark   bool
+	Patch                              json.RawMessage
+	Value, Mode, Path, Password, Field string
+	Flag, Confirmed                    bool
+	Window                             WindowLabel
+	Action                             string
+	ID                                 string
+	Plain                              bool
+	Rect                               Rect
+	Dark                               bool
 }
 
 func Event(name string, payload json.RawMessage) ([]byte, error) {

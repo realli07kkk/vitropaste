@@ -4,6 +4,7 @@ package windows
 
 import (
 	"encoding/json"
+	"github.com/realli07kkk/vitropaste/internal/core/i18n"
 	native "github.com/realli07kkk/vitropaste/internal/platform/windows"
 	"github.com/realli07kkk/vitropaste/internal/shell"
 	"github.com/zzl/go-win32api/v2/win32"
@@ -26,25 +27,34 @@ func (a *app) installSystem() error {
 	a.initHooks()
 	h := a.clipboard.hwnd
 	cfg := a.session.Settings()
+	if cfg.Appearance.Theme != "auto" {
+		d := cfg.Appearance.Theme == "dark"
+		a.dark = &d
+	}
 	a.last = a.board.Sequence()
 	if ok, err := win32.AddClipboardFormatListener(h); ok == 0 {
 		return err
 	}
 	win32.SetTimer(h, 1, 500, 0)
 	bindings := map[int32]string{1: cfg.Shortcuts.OpenClipboard, 2: cfg.Shortcuts.OpenPreference}
-	if cfg.Shortcuts.WinV {
-		bindings[3] = "Win+V"
+	if err := a.bindWinV(cfg.Shortcuts.WinV); err != nil {
+		slog.Warn("Win+V", "error", err)
 	}
 	for id, v := range bindings {
 		if err := native.Bind(h, id, v); err != nil {
 			slog.Warn("shortcut unavailable", "binding", v, "error", err)
 		}
 	}
-	icon, _ := win32.LoadIcon(0, win32.IDI_APPLICATION)
+	module, _ := win32.GetModuleHandle(nil)
+	icon, _ := win32.LoadIcon(module, win32.MAKEINTRESOURCE(1))
+	if icon == 0 {
+		icon, _ = win32.LoadIcon(0, win32.IDI_APPLICATION)
+	}
 	a.tray = win32.NOTIFYICONDATAW{HWnd: h, UID: 1, UFlags: win32.NIF_ICON | win32.NIF_TIP | win32.NIF_MESSAGE, UCallbackMessage: trayMessage, HIcon: icon}
 	a.tray.CbSize = uint32(unsafe.Sizeof(a.tray))
 	tip, _ := windows.UTF16FromString(shell.Name)
 	copy(a.tray.SzTip[:], tip)
+	a.taskbar(cfg.General.DockIcon)
 	if cfg.General.TrayIcon {
 		win32.Shell_NotifyIconW(win32.NIM_ADD, &a.tray)
 	}
@@ -58,6 +68,7 @@ func (a *app) installSystem() error {
 }
 func (a *app) removeSystem() {
 	a.hooks.set(false, false)
+	a.bindWinV(false)
 	h := a.clipboard.hwnd
 	win32.RemoveClipboardFormatListener(h)
 	win32.KillTimer(h, 1)
@@ -80,8 +91,12 @@ func (a *app) show(w *window) {
 		}
 		return
 	}
+	a.position(w)
 	spec, _ := shell.Spec(w.label)
 	if !spec.Focusable {
+		if w == a.clipboard {
+			a.hooks.set(true, false)
+		}
 		ex, _ := win32.GetWindowLongPtrW(w.hwnd, win32.GWL_EXSTYLE)
 		win32.SetWindowLongPtrW(w.hwnd, win32.GWL_EXSTYLE, ex|uintptr(win32.WS_EX_NOACTIVATE))
 		win32.SetWindowPos(w.hwnd, win32.HWND_TOPMOST, 0, 0, 0, 0, win32.SWP_NOSIZE|win32.SWP_NOMOVE|win32.SWP_NOACTIVATE|win32.SWP_SHOWWINDOW)
@@ -91,6 +106,10 @@ func (a *app) show(w *window) {
 	}
 	if w.view != nil {
 		w.Emit(w.label, "visible", json.RawMessage("true"))
+		if w.label == shell.Preference && a.session.PendingBackup != "" {
+			v, _ := json.Marshal(map[string]string{"field": "importPath", "path": a.session.PendingBackup})
+			w.Emit(w.label, "chosen", v)
+		}
 	}
 }
 func (a *app) toggle() {
@@ -120,11 +139,12 @@ func (a *app) trayEvent(m uint32) {
 			return
 		}
 		defer win32.DestroyMenu(menu)
-		pause := "暂停记录"
+		lang := i18n.Language(a.session.Settings().Appearance.Language)
+		pause := lang.Text("暂停记录", "Pause recording")
 		if a.session.Paused() {
-			pause = "恢复记录"
+			pause = lang.Text("恢复记录", "Resume recording")
 		}
-		for i, v := range []string{"剪贴板", "偏好设置", pause, "退出 VitroPaste"} {
+		for i, v := range []string{lang.Text("剪贴板", "Clipboard"), lang.Text("偏好设置", "Preferences"), pause, lang.Text("退出 VitroPaste", "Quit VitroPaste")} {
 			win32.AppendMenuW(menu, win32.MF_STRING, uintptr(i+1), win32.StrToPwstr(v))
 		}
 		var pt win32.POINT
@@ -166,5 +186,53 @@ func (w *window) edit(on bool) {
 		if win32.GetForegroundWindow() == w.hwnd && w.app.target != 0 {
 			win32.SetForegroundWindow(w.app.target)
 		}
+	}
+}
+
+func (a *app) refreshPreferences() {
+	cfg := a.session.Settings()
+	a.dark = systemDark()
+	if cfg.Appearance.Theme != "auto" {
+		d := cfg.Appearance.Theme == "dark"
+		a.dark = &d
+	}
+	for _, w := range a.windows {
+		if w.view != nil {
+			w.appearance()
+			w.Emit(w.label, "preferencesChanged", json.RawMessage("null"))
+		}
+	}
+	for i, v := range []string{cfg.Shortcuts.OpenClipboard, cfg.Shortcuts.OpenPreference} {
+		if err := native.Bind(a.clipboard.hwnd, int32(i+1), v); err != nil {
+			a.report(a.clipboard, err)
+		}
+	}
+	if err := a.bindWinV(cfg.Shortcuts.WinV); err != nil {
+		a.report(a.clipboard, err)
+	}
+	a.taskbar(cfg.General.DockIcon)
+	if cfg.General.TrayIcon {
+		win32.Shell_NotifyIconW(win32.NIM_ADD, &a.tray)
+	} else {
+		win32.Shell_NotifyIconW(win32.NIM_DELETE, &a.tray)
+	}
+	if err := native.SetAutoStart(cfg.General.AutoStart); err != nil {
+		a.report(a.clipboard, err)
+	}
+	if err := native.SyncAdminTask(cfg.General.RunAsAdmin); err != nil {
+		a.report(a.clipboard, err)
+	}
+}
+
+func (a *app) taskbar(visible bool) {
+	h := a.clipboard.hwnd
+	ex, _ := win32.GetWindowLongPtrW(h, win32.GWL_EXSTYLE)
+	next := ex&^uintptr(win32.WS_EX_APPWINDOW) | uintptr(win32.WS_EX_TOOLWINDOW)
+	if visible {
+		next = ex&^uintptr(win32.WS_EX_TOOLWINDOW) | uintptr(win32.WS_EX_APPWINDOW)
+	}
+	if next != ex {
+		win32.SetWindowLongPtrW(h, win32.GWL_EXSTYLE, next)
+		win32.SetWindowPos(h, 0, 0, 0, 0, 0, win32.SWP_NOMOVE|win32.SWP_NOSIZE|win32.SWP_NOZORDER|win32.SWP_NOACTIVATE|win32.SWP_FRAMECHANGED)
 	}
 }

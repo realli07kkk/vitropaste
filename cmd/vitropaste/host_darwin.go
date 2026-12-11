@@ -11,3 +11,5 @@ import (
 func run(start desktop.Startup) error                    { return darwin.Run(start) }
 func locale() string                                     { return native.Locale() }
 func preflight(path string, args []string) (bool, error) { return false, nil }
+
+func reportStartup(err error) { native.StartupError(err) }

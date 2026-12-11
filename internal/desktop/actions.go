@@ -1,0 +1,212 @@
+package desktop
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+
+	"github.com/realli07kkk/vitropaste/internal/core/clipboard"
+	"github.com/realli07kkk/vitropaste/internal/library"
+	"github.com/realli07kkk/vitropaste/internal/shell"
+	"github.com/realli07kkk/vitropaste/internal/storage"
+)
+
+type Outcome struct {
+	Choice                   string
+	Changed, Settings, Close bool
+	Show                     shell.WindowLabel
+	Notice                   string
+}
+
+func (s *Session) Selected() string {
+	s.selectionMu.RLock()
+	defer s.selectionMu.RUnlock()
+	return s.selection
+}
+func (s *Session) Select(id string) { s.selectionMu.Lock(); s.selection = id; s.selectionMu.Unlock() }
+
+// Apply 执行仅来自受信任本地页面的显式操作。偏好与数据写入沿用相同仓储入口。
+func (s *Session) Apply(ctx context.Context, label shell.WindowLabel, m shell.Message) (Outcome, error) {
+	result := Outcome{}
+	switch m.Action {
+	case "settings", "finish":
+		if label != shell.Preference && label != shell.Onboarding && label != shell.Clipboard && label != shell.Update {
+			return result, errors.New("invalid settings window")
+		}
+		patch := m.Patch
+		if m.Action == "finish" {
+			if label != shell.Onboarding {
+				return result, errors.New("invalid onboarding window")
+			}
+			patch = json.RawMessage(`{"onboarding":{"completed":true}}`)
+			result.Close = true
+			result.Show = shell.Clipboard
+		}
+		err := s.Library.With(func(d *library.Data) error { return d.Settings.Update(patch) })
+		result.Settings = err == nil && m.Action != "finish"
+		return result, err
+	case "export", "import", "move", "resetLocation":
+		if label != shell.Preference && label != shell.Onboarding {
+			return result, errors.New("invalid data window")
+		}
+		switch m.Action {
+		case "export":
+			path, err := s.Library.Export(ctx, m.Path, m.Password, Version)
+			result.Notice = path
+			return result, err
+		case "import":
+			if m.Mode != "merge" && m.Mode != "overwrite" {
+				return result, errors.New("choose an import strategy")
+			}
+			_, err := s.Library.Import(ctx, m.Path, m.Password, m.Mode == "merge")
+			if err == nil {
+				s.PendingBackup = ""
+				s.Select("")
+			}
+			result.Changed = true
+			result.Settings = true
+			return result, err
+		default:
+			var target string
+			err := s.Library.With(func(d *library.Data) error {
+				if m.Action == "resetLocation" {
+					target = d.Layout.Anchor
+				} else {
+					if m.Path == "" {
+						return errors.New("missing destination")
+					}
+					target = d.Layout.CustomRoot(m.Path)
+				}
+				return nil
+			})
+			if err == nil {
+				err = s.Library.Move(ctx, target)
+			}
+			result.Changed = true
+			result.Settings = true
+			return result, err
+		}
+	case "skipUpdate":
+		if label != shell.Update {
+			return result, errors.New("invalid update window")
+		}
+		result.Close = true
+		return result, s.SkipUpdate()
+	case "checkUpdate", "downloadUpdate":
+		if label != shell.Update {
+			return result, errors.New("invalid update window")
+		}
+		s.startUpdate(m.Action == "downloadUpdate", true)
+		return result, nil
+	case "scanLegacy":
+		if label != shell.Onboarding {
+			return result, errors.New("invalid scan window")
+		}
+		var env string
+		s.Library.With(func(d *library.Data) error { env = d.Layout.Environment; return nil })
+		path, err := storage.FindLegacy(ctx, env)
+		result.Choice = path
+		return result, err
+	case "legacy":
+		if label != shell.Onboarding {
+			return result, errors.New("invalid import window")
+		}
+		r, err := s.Library.ImportLegacy(ctx, m.Path, m.Mode)
+		if err != nil {
+			return result, err
+		}
+		result.Changed = true
+		result.Notice = fmt.Sprintf("Imported %d · Skipped %d", r.Imported, r.Skipped)
+		return result, nil
+	case "pause":
+		s.Pause(!s.Paused())
+		result.Changed = true
+		return result, nil
+	}
+	err := s.Library.With(func(d *library.Data) error {
+		st := d.Store
+		switch m.Action {
+		case "favorite":
+			return st.SetFavorite(ctx, m.ID, m.Value == "true")
+		case "pin":
+			return st.SetPinned(ctx, m.ID, m.Value == "true")
+		case "note":
+			return st.SetNote(ctx, m.ID, optional(m.Value))
+		case "group":
+			return st.SetGroup(ctx, m.ID, optional(m.Value))
+		case "createGroup":
+			if m.Value == "" {
+				return errors.New("missing group name")
+			}
+			_, err := st.CreateGroup(ctx, m.Value, "folder")
+			return err
+		case "updateGroup":
+			if m.Value == "" {
+				return errors.New("missing group name")
+			}
+			order, err := strconv.ParseInt(m.Mode, 10, 64)
+			if err != nil {
+				return err
+			}
+			return st.UpdateGroup(ctx, storage.Group{ID: m.ID, Name: m.Value, Icon: "folder", Order: order, Hidden: m.Flag})
+		case "deleteGroup":
+			return st.DeleteGroup(ctx, m.ID)
+		case "clear":
+			if !m.Confirmed {
+				return errors.New("clear requires confirmation")
+			}
+			r, err := st.ClearHistory(ctx)
+			if err == nil {
+				err = removeImages(d, r)
+			}
+			return err
+		case "delete":
+			i, err := st.Item(ctx, m.ID)
+			if err != nil {
+				return err
+			}
+			p := d.Settings.Snapshot().Clipboard.Content
+			if i.Pinned && !p.DeletePinnedItems || i.Favorite && (!p.DeleteFavoriteItems || p.DeleteFavoriteItemsOnlyInFavoriteGroup && m.Mode != "favorite") {
+				return errors.New("protected history item")
+			}
+			if !m.Confirmed && (i.Pinned && p.DeletePinnedConfirm || i.Favorite && p.DeleteFavoriteConfirm || !i.Favorite && !i.Pinned && p.DeleteConfirm) {
+				return errors.New("delete requires confirmation")
+			}
+			r, err := st.DeleteItem(ctx, i.ID)
+			if err == nil {
+				err = removeImages(d, r)
+			}
+			return err
+		default:
+			return fmt.Errorf("unknown command %q", m.Action)
+		}
+	})
+	result.Changed = err == nil
+	return result, err
+}
+func optional(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+const Version = "0.1.0"
+
+func removeImages(d *library.Data, r storage.CleanupResult) error {
+	for _, name := range r.ImageFiles {
+		for _, thumb := range []bool{false, true} {
+			path, err := clipboard.ImagePath(d.Layout.Resources(), name, thumb)
+			if err != nil {
+				continue
+			}
+			if err = os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return nil
+}

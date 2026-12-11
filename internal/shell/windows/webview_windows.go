@@ -23,8 +23,17 @@ func (w *window) initialize(env *wv2.ICoreWebView2Environment, e3 *wv2.ICoreWebV
 		return
 	}
 	w.initializing = true
+	w.life = &com.Scope{}
+	context := com.GetContext()
+	oldScope := context.GetCurrentScope()
+	context.SetCurrentScope(w.life)
+	defer context.SetCurrentScope(oldScope)
 	handler := wv2.NewICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandlerByFunc(func(hr com.Error, comp *wv2.ICoreWebView2CompositionController) com.Error {
 		return w.app.callback(func() {
+			context := com.GetContext()
+			oldScope := context.GetCurrentScope()
+			context.SetCurrentScope(w.life)
+			defer context.SetCurrentScope(oldScope)
 			check("Create composition controller", int32(hr))
 			com.GetContext().GetCurrentScope().AddComPtr(comp, true)
 			w.comp = comp
@@ -107,7 +116,29 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 			if json.Unmarshal([]byte(comString(args.GetWebMessageAsJson)), &m) != nil {
 				return
 			}
+			if m.ID != "" && (m.Action == "preview" || m.Action == "window") {
+				w.app.session.Select(m.ID)
+				if m.Mode != "" {
+					w.app.session.SelectionTab = m.Mode
+				}
+			}
 			switch m.Action {
+			case "saveImage":
+				if path := native.Choose(w.hwnd, "saveImage"); path != "" {
+					if err := w.app.session.SaveImage(context.Background(), m.ID, path); err != nil {
+						w.app.report(w, err)
+					}
+				}
+			case "openLink", "sendEmail", "reveal":
+				target, err := w.app.session.ExternalTarget(context.Background(), m.ID, m.Action)
+				if err == nil {
+					err = native.OpenTarget(w.hwnd, target, m.Action == "reveal")
+				}
+				if err != nil {
+					w.app.report(w, err)
+				}
+			case "closePreview":
+				win32.ShowWindow(w.app.preview.hwnd, win32.SW_HIDE)
 			case "drag":
 				p, err := w.app.session.DragPayload(context.Background(), m.ID)
 				if err == nil {
@@ -124,7 +155,7 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 						w.app.report(w, errors.New("没有可粘贴的外部窗口"))
 						return
 					}
-					plain = plain || cfg.PastePlain
+					plain = plain || cfg.PastePlain || (w.app.session.IsFile(context.Background(), m.ID) && cfg.PasteFilesAsPath)
 				} else {
 					plain = plain || cfg.CopyPlain
 				}
@@ -142,6 +173,21 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 				} else {
 					w.app.changed()
 				}
+			case "installUpdate":
+				if w.label == shell.Update {
+					path, err := w.app.session.VerifiedInstaller()
+					if err == nil {
+						err = native.OpenTarget(w.hwnd, path, false)
+					}
+					if err != nil {
+						w.app.report(w, err)
+					}
+				}
+			case "choose":
+				if path := native.Choose(w.hwnd, m.Mode); path != "" {
+					data, _ := json.Marshal(map[string]string{"field": m.Field, "path": path})
+					w.Emit(w.label, "chosen", data)
+				}
 			case "quit":
 				win32.PostQuitMessage(0)
 			case "theme":
@@ -150,6 +196,10 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 					target.appearance()
 				}
 			case "ready":
+				if w.label == shell.Update {
+					v, _ := json.Marshal(w.app.session.UpdateStatus())
+					w.Emit(w.label, "release", v)
+				}
 				w.appearance()
 			case "geometry":
 				w.SyncPreviewGlass(m.Rect, shell.PreviewRadius)
@@ -158,15 +208,42 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 			case "window":
 				w.app.show(w.app.byLabel(m.Window))
 			case "editBegin":
-				if w.label == shell.Clipboard {
+				if w.label == shell.Clipboard || w.label == shell.ContextMenu {
 					w.edit(true)
 				}
 			case "editEnd":
-				if w.label == shell.Clipboard {
+				if w.label == shell.Clipboard || w.label == shell.ContextMenu {
 					w.edit(false)
 				}
 			case "close":
 				win32.PostMessage(w.hwnd, win32.WM_CLOSE, 0, 0)
+			default:
+				r, err := w.app.session.Apply(context.Background(), w.label, m)
+				if err != nil {
+					w.app.report(w, err)
+					return
+				}
+				if r.Settings {
+					w.app.refreshPreferences()
+				}
+				if r.Changed {
+					w.app.changed()
+					w.Emit(w.label, "changed", json.RawMessage("null"))
+				}
+				if r.Choice != "" {
+					v, _ := json.Marshal(map[string]string{"field": "legacyPath", "path": r.Choice})
+					w.Emit(w.label, "chosen", v)
+				}
+				if r.Notice != "" {
+					v, _ := json.Marshal(r.Notice)
+					w.Emit(w.label, "notice", v)
+				}
+				if r.Close {
+					win32.ShowWindow(w.hwnd, win32.SW_HIDE)
+				}
+				if r.Show != "" {
+					w.app.show(w.app.byLabel(r.Show))
+				}
 			}
 		})
 	}, true)

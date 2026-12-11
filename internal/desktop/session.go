@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/realli07kkk/vitropaste/internal/instance"
@@ -13,6 +14,12 @@ import (
 type Startup func() (*Session, http.Handler, error)
 
 type Session struct {
+	lastRevision uint64
+	SelectionTab string
+
+	updates     updates
+	selectionMu sync.RWMutex
+	selection   string
 	*Engine
 	Primary                *instance.Primary
 	Launch                 instance.Request
@@ -29,6 +36,7 @@ func (s *Session) Tick(show func(instance.Request)) {
 		return
 	}
 	s.nextCheck = now.Add(500 * time.Millisecond)
+	s.autoUpdate()
 	if s.Primary != nil {
 		if err := s.Primary.Drain(func(r instance.Request) error {
 			if r.Backup != "" {
@@ -47,4 +55,13 @@ func (s *Session) Tick(show func(instance.Request)) {
 			slog.Error("history cleanup", "error", err)
 		}
 	}
+}
+
+func (s *Session) SearchUpdated() bool {
+	now := s.Library.SearchRevision()
+	if s.lastRevision == now {
+		return false
+	}
+	s.lastRevision = now
+	return true
 }

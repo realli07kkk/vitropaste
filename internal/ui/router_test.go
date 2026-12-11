@@ -1,6 +1,10 @@
 package ui_test
 
 import (
+	"github.com/realli07kkk/vitropaste/internal/core/paths"
+	"github.com/realli07kkk/vitropaste/internal/desktop"
+	"github.com/realli07kkk/vitropaste/internal/instance"
+	"github.com/realli07kkk/vitropaste/internal/library"
 	"net/http"
 	"strings"
 	"testing"
@@ -10,7 +14,16 @@ import (
 )
 
 func TestMemoryRoutes(t *testing.T) {
-	r := ui.NewRouter()
+	layout, err := paths.Resolve(t.TempDir(), "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := library.Open(t.Context(), layout, "zh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	r := ui.NewRouter(desktop.NewSession(lib, nil, instance.Request{}))
 	for _, origin := range []string{shell.MacOrigin, shell.WindowsOrigin} {
 		for _, tc := range []struct {
 			method, path  string

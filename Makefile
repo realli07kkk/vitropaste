@@ -15,3 +15,7 @@ generate:
 
 run:
 	go run ./cmd/vitropaste
+
+.PHONY: release
+release:
+	./build/release.sh

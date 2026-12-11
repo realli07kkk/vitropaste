@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"math"
 	"strings"
@@ -12,14 +13,19 @@ import (
 
 // ListItem 只携带列表所需的元数据，完整正文留在数据库。
 type ListItem struct {
-	ID, Kind                    string
-	Summary                     *string
-	Pinned, Favorite, Sensitive bool
+	SubKind, DisplayContent         string
+	Note, GroupID, AppName, AppIcon *string
+	UseCount                        int64
+	UpdatedAt                       string
+	ID, Kind                        string
+	Summary                         *string
+	Pinned, Favorite, Sensitive     bool
 }
 
 type Page struct {
 	Items   []ListItem
 	HasMore bool
+	Total   int64
 }
 
 type ListQuery struct {
@@ -37,6 +43,11 @@ func (s *Store) Search(ctx context.Context, keyword string, offset, limit int) (
 }
 
 func (s *Store) Query(ctx context.Context, q ListQuery) (Page, error) {
+	return s.query(ctx, q, false)
+}
+
+func (s *Store) Window(ctx context.Context, q ListQuery) (Page, error) { return s.query(ctx, q, true) }
+func (s *Store) query(ctx context.Context, q ListQuery, count bool) (Page, error) {
 	if q.Offset < 0 || q.Limit <= 0 || q.Limit == math.MaxInt {
 		return Page{}, errors.New("invalid history pagination")
 	}
@@ -84,24 +95,42 @@ func (s *Store) Query(ctx context.Context, q ListQuery) (Page, error) {
 		filters = append(filters, "is_pinned=?")
 		args = append(args, *q.Pinned)
 	}
-	query := "SELECT id,kind,summary,is_pinned,is_favorite,is_sensitive FROM clipboard_items"
+	where := ""
 	if len(filters) > 0 {
-		query += " WHERE " + strings.Join(filters, " AND ")
+		where = " WHERE " + strings.Join(filters, " AND ")
 	}
-	query += " ORDER BY is_pinned DESC, " + order + ", rowid DESC LIMIT ? OFFSET ?"
-	rows, err := s.db.QueryContext(ctx, query, append(args, q.Limit+1, q.Offset)...)
+	query := `SELECT i.id,kind,summary,is_pinned,is_favorite,is_sensitive,COALESCE(sub_kind,''),CASE WHEN kind='text' THEN '' ELSE content END,note,group_id,a.name,a.icon_file,use_count,i.updated_at FROM clipboard_items i LEFT JOIN clipboard_apps a ON a.id=i.source_app_id`
+	// rowid 和时间戳始终指向历史记录，来源应用可为空。
+	where = strings.ReplaceAll(where, "rowid IN", "i.rowid IN")
+	order = strings.ReplaceAll(strings.ReplaceAll(order, "created_at", "i.created_at"), "updated_at", "i.updated_at")
+	query += where + " ORDER BY is_pinned DESC, " + order + ", i.rowid DESC LIMIT ? OFFSET ?"
+	page := Page{Items: []ListItem{}}
+	var rows *sql.Rows
+	var err error
+	if count {
+		tx, e := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if e != nil {
+			return Page{}, e
+		}
+		defer tx.Rollback()
+		if e = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM clipboard_items i"+where, args...).Scan(&page.Total); e != nil {
+			return Page{}, e
+		}
+		rows, err = tx.QueryContext(ctx, query, append(args, q.Limit+1, q.Offset)...)
+	} else {
+		rows, err = s.db.QueryContext(ctx, query, append(args, q.Limit+1, q.Offset)...)
+	}
 	if err != nil {
 		return Page{}, err
 	}
 	defer rows.Close()
-	page := Page{Items: []ListItem{}}
 	for rows.Next() {
 		if len(page.Items) == q.Limit {
 			page.HasMore = true
 			break
 		}
 		var item ListItem
-		if err := rows.Scan(&item.ID, &item.Kind, &item.Summary, &item.Pinned, &item.Favorite, &item.Sensitive); err != nil {
+		if err := rows.Scan(&item.ID, &item.Kind, &item.Summary, &item.Pinned, &item.Favorite, &item.Sensitive, &item.SubKind, &item.DisplayContent, &item.Note, &item.GroupID, &item.AppName, &item.AppIcon, &item.UseCount, &item.UpdatedAt); err != nil {
 			return Page{}, err
 		}
 		page.Items = append(page.Items, item)

@@ -39,6 +39,7 @@ func NewInput() (*Input, error) {
 	purego.RegisterLibFunc(&i.release, cf, "CFRelease")
 	return i, nil
 }
+func (i *Input) Permitted() bool         { return i.check() }
 func (i *Input) RequestPermission() bool { return i.request() }
 func front() id                          { return send(send(class("NSWorkspace"), "sharedWorkspace"), "frontmostApplication") }
 func FrontPID() int32                    { return objc.Send[int32](front(), objc.Sel("processIdentifier")) }

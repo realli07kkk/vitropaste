@@ -152,7 +152,7 @@ func factory[T any](class string, iid *syscall.GUID) *T {
 	com.GetContext().GetCurrentScope().Add(unsafe.Pointer(p))
 	return p
 }
-func glassEffect(c *winrt.ICompositor, host *winrt.ICompositionBrush) (*winrt.ICompositionBrush, *winrt.ICompositionColorBrush) {
+func glassEffect(c *winrt.ICompositor, host *winrt.ICompositionBrush, matrix *[6]float32, tint *winrt.ICompositionColorBrush) (*winrt.ICompositionBrush, *winrt.ICompositionColorBrush) {
 	box := factory[winrt.IPropertyValueStatics]("Windows.Foundation.PropertyValue", &winrt.IID_IPropertyValueStatics)
 	uintValue := func(n uintptr) *win32.IUnknown {
 		v := create[win32.IUnknown]("CreateUInt32", box.Vtbl().CreateUInt32, box, n)
@@ -174,11 +174,21 @@ func glassEffect(c *winrt.ICompositor, host *winrt.ICompositionBrush) (*winrt.IC
 		return qi[win32.IUnknown](p, &iidSource)
 	}
 	blur := effect(gaussianBlur, []*win32.IUnknown{floatValue(26), uintValue(1), uintValue(1)}, source("Backdrop"))
+	if matrix != nil {
+		var array func(*winrt.IPropertyValueStatics, uint32, *float32, **win32.IUnknown) int32
+		purego.RegisterFunc(&array, box.Vtbl().CreateSingleArray)
+		var v *win32.IUnknown
+		check("edge transform", array(box, 6, &matrix[0], &v))
+		com.AddToScope(v)
+		blur = effect(guid("{6AA97485-6354-4CFC-908C-E4A74F62C96C}"), []*win32.IUnknown{uintValue(1), uintValue(1), qi[win32.IUnknown](v, &winrt.IID_IPropertyValue), floatValue(.5)}, blur)
+	}
 	top := effect(composite, []*win32.IUnknown{uintValue(0)}, blur, source("Tint"))
 	f := create[winrt.ICompositionEffectFactory]("CreateEffectFactory", c.Vtbl().CreateEffectFactory, c, ptr(top))
 	check("Composition effect graph", f.Get_ExtendedError().Value)
 	b := create[winrt.ICompositionEffectBrush]("CreateBrush", f.Vtbl().CreateBrush, f)
-	tint := create[winrt.ICompositionColorBrush]("Create tint", c.Vtbl().CreateColorBrushWithColor, c, 0xffffff38)
+	if tint == nil {
+		tint = create[winrt.ICompositionColorBrush]("Create tint", c.Vtbl().CreateColorBrushWithColor, c, 0xffffff38)
+	}
 	bind := func(name string, brush *winrt.ICompositionBrush) {
 		h := winrt.NewHStr(name)
 		hr, _, _ := syscall.SyscallN(b.Vtbl().SetSourceParameter, ptr(b), h.Ptr, ptr(brush))

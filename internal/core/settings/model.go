@@ -19,11 +19,10 @@ type Settings struct {
 }
 
 type General struct {
-	AutoStart         bool `json:"autoStart"`
-	RunAsAdmin        bool `json:"runAsAdmin"`
-	TrayIcon          bool `json:"trayIcon"`
-	DockIcon          bool `json:"dockIcon"`
-	VdiScreenshotMode bool `json:"vdiScreenshotMode"`
+	AutoStart  bool `json:"autoStart"`
+	RunAsAdmin bool `json:"runAsAdmin"`
+	TrayIcon   bool `json:"trayIcon"`
+	DockIcon   bool `json:"dockIcon"`
 }
 
 type Appearance struct {
@@ -34,7 +33,6 @@ type Appearance struct {
 type Shortcuts struct {
 	OpenClipboard  string `json:"openClipboard"`
 	OpenPreference string `json:"openPreference"`
-	VdiScreenshot  string `json:"vdiScreenshot"`
 	WinV           bool   `json:"winV"`
 }
 
@@ -171,7 +169,7 @@ func Defaults(locale string) Settings {
 	}
 	return Settings{
 		General: General{TrayIcon: true}, Appearance: Appearance{Theme: "auto", Language: language},
-		Shortcuts:  Shortcuts{OpenClipboard: "Alt+C", OpenPreference: "Alt+X", VdiScreenshot: "Alt+S"},
+		Shortcuts:  Shortcuts{OpenClipboard: "Alt+C", OpenPreference: "Alt+X"},
 		Onboarding: Onboarding{LegacyImport: LegacyImport{ImportTypes: []string{}}}, Update: Update{Frequency: "daily"},
 		Clipboard: Clipboard{
 			Capture:   Capture{Text: true, HTML: true, RTF: true, Image: true, Files: true, MaxTextMB: 4, MaxImageMB: 100, Order: slices.Clone(formats)},
@@ -235,7 +233,7 @@ func (s Settings) validate() error {
 		return fmt.Errorf("invalid open group selection")
 	}
 	seen := map[string]bool{}
-	for _, binding := range []string{s.Shortcuts.OpenClipboard, s.Shortcuts.OpenPreference, s.Shortcuts.VdiScreenshot} {
+	for _, binding := range []string{s.Shortcuts.OpenClipboard, s.Shortcuts.OpenPreference} {
 		var keys []string
 		for key := range strings.SplitSeq(binding, "+") {
 			if key = strings.ToLower(strings.TrimSpace(key)); key != "" {

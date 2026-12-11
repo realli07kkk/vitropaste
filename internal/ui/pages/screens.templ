@@ -1,0 +1,513 @@
+package pages
+
+import (
+	"github.com/realli07kkk/vitropaste/internal/shell"
+	"runtime"
+	"strconv"
+	"strings"
+)
+
+templ Page(s Screen) {
+	<!DOCTYPE html>
+	<html lang={ string(s.L) } data-glass="true" data-theme={ s.Config.Appearance.Theme } data-window={ string(s.Label) }>
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"historyCacheSize":0}'/>
+			<title>VitroPaste</title>
+			<link rel="stylesheet" href="/assets/glass.css"/>
+			<script defer src="/assets/htmx.min.js"></script>
+			<script defer src="/assets/app.js"></script>
+		</head>
+		<body>
+			switch s.Label {
+				case shell.Clipboard:
+					@clipboardPage(s)
+				case shell.Preview:
+					<article id="preview" class="card" hx-get="/fragments/preview" hx-trigger="load, visible from:body, selection from:body" hx-sync="this:replace"></article>
+				case shell.Preference:
+					@preferences(s)
+				case shell.Onboarding:
+					@onboarding(s)
+				case shell.Update:
+					@updates(s)
+				case shell.ContextMenu, shell.ContextSubmenu:
+					<div id="menu" hx-get={ "/fragments" + windowPath(s.Label) } hx-trigger="load, visible from:body, selection from:body"></div>
+			}
+			<output id="notice" role="status" aria-live="polite"></output>
+			<dialog id="confirm">
+				<form method="dialog">
+					<p></p>
+					<div class="actions">
+						<button value="cancel" autofocus>
+							{ s.T("取消","Cancel") }
+						</button>
+						<button value="ok">
+							{ s.T("确认","Confirm") }
+						</button>
+					</div>
+				</form>
+			</dialog>
+		</body>
+	</html>
+}
+
+func windowPath(l shell.WindowLabel) string { spec, _ := shell.Spec(l); return spec.Path }
+
+templ brand(s Screen, title string) {
+	<header>
+		<span class="brand">VitroPaste</span>
+		<span class="window-title">
+			{ title }
+		</span><button data-action="close" aria-label={ s.T("关闭窗口", "Close window") }>×</button>
+	</header>
+}
+
+templ clipboardPage(s Screen) {
+	<main id="panel" data-menu={ string(shell.ContextMenu) } data-focus={ strconv.FormatBool(s.Config.Clipboard.Search.DefaultFocus) } data-clear={ strconv.FormatBool(s.Config.Clipboard.Search.ClearOnHide) } data-top={ strconv.FormatBool(s.Config.Clipboard.Window.ScrollToTopOnOpen) } data-range={ s.Config.Clipboard.Window.SelectRangeOnOpen } data-category={ s.Config.Clipboard.Window.SelectCategoryOnOpen } data-group={ s.Config.Clipboard.Window.SelectGroupOnOpen } data-click={ s.Config.Clipboard.Content.AutoPaste } data-middle={ s.Config.Clipboard.Content.MiddleClick } data-hover={ strconv.FormatBool(s.Config.Clipboard.Preview.HoverEnabled) } data-hover-image={ strconv.FormatBool(s.Config.Clipboard.Preview.ImageHoverEnabled) } data-delay={ s.Config.Clipboard.Preview.HoverDelayMS } data-space={ strconv.FormatBool(s.Config.Clipboard.Preview.SpaceEnabled) }>
+		<header class="toolbar">
+			<div class="brandline">
+				<span class="brand">VitroPaste</span>
+				<button data-action="pause" aria-pressed={ strconv.FormatBool(s.Paused) }>
+					if s.Paused {
+						{ s.T("恢复记录","Resume") }
+					} else {
+						{ s.T("暂停记录","Pause") }
+					}
+				</button>
+				<button data-action="window" data-window={ string(shell.Preference) }>
+					{ s.T("偏好设置","Settings") }
+				</button>
+			</div>
+			<form id="filters" autocomplete="off">
+				<input name="q" type="search" placeholder={ s.T("搜索历史、备注或拼音", "Search history, notes or pinyin") } aria-label={ s.T("搜索历史", "Search history") }/>
+				<div class="filter-line">
+					<select name="tab" aria-label={ s.T("内容类型", "Type of content") }>
+						for _,opt:=range []Choice{{"all",s.T("全部","All items")},{"text",s.T("文本","Text")},{"image",s.T("图片","Images")},{"files",s.T("文件","Files")},{"favorite",s.T("收藏","Favorites")}} {
+							<option value={ opt.Value }>
+								{ opt.Label }
+							</option>
+						}
+					</select>
+					<select name="group" aria-label={ s.T("自定义分组", "Custom group") }>
+						<option value="">
+							{ s.T("所有分组","All groups") }
+						</option>
+						for _,g:=range s.Groups {
+							if !g.Hidden {
+								<option value={ g.ID }>
+									{ g.Name }
+								</option>
+							}
+						}
+					</select>
+				</div><input type="hidden" name="offset" value="0"/>
+			</form>
+		</header>
+		<section id="scroll" tabindex="0" aria-label={ s.T("历史记录", "Clipboard history") }><div id="history" hx-get="/fragments/list" hx-include="#filters" hx-sync="this:replace" hx-trigger="load, refreshHistory from:body, historyChanged from:body, visible from:body"></div></section>
+		<footer>
+			<span id="counter"></span>
+			<button data-action="preview">
+				{ s.T("预览","Preview") }
+			</button>
+			<button data-action="copy">
+				{ s.T("复制","Copy") }
+			</button>
+			<button data-action="paste">
+				{ s.T("粘贴","Paste") }
+			</button>
+		</footer>
+	</main>
+}
+
+templ Rows(l List) {
+	<div class="range" data-total={ strconv.FormatInt(l.Total, 10) } data-offset={ strconv.Itoa(l.Offset) } data-height={ strconv.Itoa(l.Height) } data-lines={ strconv.Itoa(max(1, int(l.Config.Clipboard.Display.TextMaxLines))) }>
+		<div class="spacer before"></div>
+		if l.Total==0 {
+			<div class="empty">
+				<h1>
+					{ l.T("没有记录","No records") }
+				</h1>
+				<p>
+					{ l.T("复制内容后会出现在这里。已有记录可更换筛选条件查找。","Copy something to add it here, or change the search filters.") }
+				</p>
+			</div>
+		}
+		for _,c:=range l.Cards {
+			<article class="card record" tabindex="-1" data-id={ c.ID } data-kind={ c.Kind } data-pinned={ strconv.FormatBool(c.Pinned) } data-favorite={ strconv.FormatBool(c.Favorite) } draggable="true">
+				<div class="meta">
+					if c.Icon!="" {
+						<img src={ c.Icon } alt=""/>
+					}
+					<small>
+						{ c.Meta }
+					</small>
+					<span>
+						if c.Pinned {
+							{ l.T("置顶","Pinned") }
+						}
+						if c.Favorite {
+							<span>★</span>
+						}
+					</span>
+				</div>
+				if c.Image!="" {
+					<img class="record-image" src={ c.Image } alt={ l.T("图片缩略图", "Image thumbnail") }/>
+				} else {
+					<p>
+						{ c.Summary }
+					</p>
+				}
+				if c.Note!="" {
+					<small class="note">
+						{ c.Note }
+					</small>
+				}
+				<div class="quick">
+					for _, cmd := range c.Actions {
+						<button data-action={ cmd.Action } data-value={ cmd.Value } data-plain={ strconv.FormatBool(cmd.Plain) } data-confirm={ confirmText(l.Screen, cmd.Confirm) }>{ cmd.Label }</button>
+					}
+				</div>
+				<button class="more" data-action="menu" aria-label={ l.T("记录操作", "Item actions") }>···</button>
+			</article>
+		}
+		<div class="spacer after"></div>
+	</div>
+}
+
+templ PreviewContent(d Detail) {
+	if d.Card.ID=="" {
+		<p>
+			{ d.T("选一条记录即可预览。","Select a record to preview.") }
+		</p>
+	} else {
+		<small>
+			{ d.Card.Meta }
+		</small>
+		if d.Card.Image!="" {
+			<img class="preview-image" src={ d.Card.Image } alt={ d.T("图片预览", "Image preview") }/>
+		} else {
+			<div class="rich">
+				@templ.Raw(d.Body)
+			</div>
+		}
+		if d.Card.Kind=="text" {
+			<select id="preview-mode" aria-label={ d.T("预览方式", "Preview mode") }>
+				for _,o:=range []Choice{{"formatted",d.T("格式化","Formatted")},{"source",d.T("原文","Source")},{"markdown","Markdown"}} {
+					<option value={ o.Value } selected?={ d.Mode==o.Value }>
+						{ o.Label }
+					</option>
+				}
+			</select>
+		}
+		<button data-action="copy" data-id={ d.Card.ID }>
+			{ d.T("复制","Copy") }
+		</button>
+	}
+	<button data-action="close">
+		{ d.T("收起预览","Close preview") }
+	</button>
+}
+
+templ menu(d Detail, sub bool) {
+	<nav data-tab={ d.Tab } class="menu" data-id={ d.Card.ID } aria-label={ d.T("记录操作", "Item actions") }>
+		if d.Card.ID=="" {
+			<p>
+				{ d.T("记录已移除","Item unavailable") }
+			</p>
+		} else if sub {
+			<button data-action="group" data-value="">
+				{ d.T("移出分组","Remove from group") }
+			</button>
+			for _,g:=range d.Groups {
+				<button data-action="group" data-value={ g.ID }>
+					{ g.Name }
+				</button>
+			}
+		} else {
+			<button data-action="paste">
+				{ d.T("粘贴","Paste") }
+			</button>
+			<button data-action="copy">
+				{ d.T("复制","Copy") }
+			</button>
+			<button data-action="copy" data-plain="true">
+				{ d.T("复制为纯文本或路径","Copy as text or path") }
+			</button>
+			<button data-action="favorite" data-value={ strconv.FormatBool(!d.Card.Favorite) }>
+				{ d.T("切换收藏","Toggle favorite") }
+			</button>
+			<button data-action="pin" data-value={ strconv.FormatBool(!d.Card.Pinned) }>
+				{ d.T("切换置顶","Toggle pin") }
+			</button>
+			<button data-action="window" data-window={ string(shell.ContextSubmenu) }>{ d.T("移至分组","Move to group") } ›</button>
+			if d.Card.Kind=="image" {
+				<button data-action="saveImage">{ d.T("另存图片","Save image as") }</button>
+			}
+			if d.Card.SubKind=="url" {
+				<button data-action="openLink">{ d.T("打开链接","Open link") }</button>
+			}
+			if d.Card.SubKind=="email" {
+				<button data-action="sendEmail">{ d.T("写邮件","Email") }</button>
+			}
+			if d.Card.Kind=="files"||d.Card.Kind=="image"||d.Card.SubKind=="path" {
+				<button data-action="reveal">{ d.T("显示所在位置","Reveal file") }</button>
+			}
+			<button data-action="editNote">
+				{ d.T("编辑备注","Edit note") }
+			</button>
+			<textarea id="note" hidden>
+				{ d.Card.Note }
+			</textarea>
+			<button data-action="note" hidden>
+				{ d.T("保存备注","Save note") }
+			</button>
+			<button data-action="delete" data-confirm={ d.T("删除这条记录？", "Delete this record?") }>
+				{ d.T("删除","Delete") }
+			</button>
+		}
+	</nav>
+}
+
+templ Menu(d Detail, sub bool) {
+	@menu(d, sub)
+}
+
+templ field(f Field) {
+	<label class="field">
+		<span>
+			{ f.Label }
+		</span>
+		switch f.Type {
+			case "select":
+				<select data-setting={ f.Path }>
+					for _,o:=range f.Choices {
+						<option value={ o.Value } selected?={ o.Value==f.Value }>
+							{ o.Label }
+						</option>
+					}
+				</select>
+			case "checkbox":
+				<input type="checkbox" data-setting={ f.Path } checked?={ f.Value=="true" }/>
+			default:
+				<input type={ f.Type } data-setting={ f.Path } value={ f.Value }/>
+		}
+	</label>
+}
+
+templ preferences(s Screen) {
+	<main class="dialog-page">
+		@brand(s, s.T("偏好设置", "Preferences"))
+		<section>
+			if runtime.GOOS=="darwin" {
+				<details><summary>{ s.T("粘贴权限","Paste permission") }</summary><p class="permission-state" aria-live="polite"></p><button data-action="permission">{ s.T("检查并授权","Check permission") }</button></details>
+			}
+			for i,group:=range s.Fields() {
+				<details open?={ i==0 }>
+					<summary>
+						{ group.Title }
+					</summary>
+					for _,f:=range group.Fields {
+						@field(f)
+					}
+				</details>
+			}
+			if runtime.GOOS=="windows" {
+				<details>
+					<summary>Windows</summary>
+					@field(Field{Path: "general.runAsAdmin", Label: s.T("以管理员身份启动", "Launch as administrator"), Type: "checkbox", Value: strconv.FormatBool(s.Config.General.RunAsAdmin)})
+					@field(Field{Path: "shortcuts.winV", Label: "Win + V", Type: "checkbox", Value: strconv.FormatBool(s.Config.Shortcuts.WinV)})
+				</details>
+			}
+			<details>
+				<summary>
+					{ s.T("排除来源应用","Excluded applications") }
+				</summary>
+				<label>
+					{ s.T("每行一个应用标识或可执行文件路径","One application ID or executable path per line") }
+					<textarea data-setting="clipboard.filters.excludedAppIds" data-list="true">
+						{ strings.Join(s.Config.Clipboard.Filters.ExcludedAppIDs,"\n") }
+					</textarea>
+				</label>
+			</details>
+			<details>
+				<summary>
+					{ s.T("自定义分组","Custom groups") }
+				</summary>
+				for _,g:=range s.Groups {
+					<form data-command="updateGroup" data-id={ g.ID }>
+						<input aria-label={ s.T("分组名称", "Group name") } name="value" value={ g.Name } required/><input name="mode" type="number" aria-label={ s.T("排序", "Order") } value={ strconv.FormatInt(g.Order, 10) }/>
+						<label>
+							<input name="flag" type="checkbox" checked?={ g.Hidden }/>{ s.T("隐藏","Hidden") }
+						</label>
+						<button type="submit">
+							{ s.T("保存","Save") }
+						</button>
+						<button type="button" data-action="deleteGroup" data-id={ g.ID } data-confirm={ s.T("移除分组并保留记录？", "Remove the group and keep its records?") }>
+							{ s.T("删除","Delete") }
+						</button>
+					</form>
+				}
+				<form data-command="createGroup">
+					<input name="value" placeholder={ s.T("新分组名称", "New group name") } required/>
+					<button>
+						{ s.T("添加","Add") }
+					</button>
+				</form>
+			</details>
+			<details>
+				<summary>{ s.T("采集优先级与快捷操作","Capture priority & quick actions") }</summary>
+				<label>{ s.T("采集顺序（每行一种，靠前优先）","Capture priority (one format per line)") }<textarea data-setting="clipboard.capture.order" data-list="true">{ strings.Join(s.Config.Clipboard.Capture.Order,"\n") }</textarea></label>
+				<label>{ s.T("悬停按钮（每行一个动作）","Enabled hover buttons (one action per line)") }<textarea data-setting="clipboard.content.itemActions" data-list="true">{ strings.Join(s.Config.Clipboard.Content.ItemActions,"\n") }</textarea></label>
+				<label>{ s.T("动作顺序","Action order") }<textarea data-setting="clipboard.content.itemActionOrder" data-list="true">{ strings.Join(s.Config.Clipboard.Content.ItemActionOrder,"\n") }</textarea></label>
+			</details>
+			<details id="backup-tools" open?={ s.BackupPath!="" }>
+				<summary>
+					{ s.T("备份与数据位置","Backups & storage") }
+				</summary>
+				<form data-command="export">
+					<label>{ s.T("导出到","Export to") }<input name="path" id="exportPath" required/></label>
+					<button type="button" data-action="choose" data-mode="save" data-field="exportPath">
+						{ s.T("选择文件","Choose file") }
+					</button><input name="password" type="password" autocomplete="new-password" placeholder={ s.T("可选密码，至少 8 个字符", "Optional password, at least 8 characters") }/>
+					<button>
+						{ s.T("导出备份","Export backup") }
+					</button>
+				</form>
+				<form data-command="import">
+					<label>{ s.T("从文件导入","Import from file") }<input name="path" id="importPath" value={ s.BackupPath } required/></label>
+					<button type="button" data-action="choose" data-mode="open" data-field="importPath">
+						{ s.T("选择备份","Choose backup") }
+					</button><input name="password" type="password" autocomplete="off" placeholder={ s.T("加密备份密码", "Backup password") }/>
+					<select name="mode">
+						<option value="merge">
+							{ s.T("合并并保留现有记录","Merge into existing history") }
+						</option>
+						<option value="overwrite">
+							{ s.T("覆盖当前历史和设置","Replace history and settings") }
+						</option>
+					</select>
+					<button>
+						{ s.T("导入","Import") }
+					</button>
+				</form>
+				<p class="path">
+					{ s.Root }
+				</p>
+				<form data-command="move">
+					<input name="path" id="dataFolder" required placeholder={ s.T("新数据父目录", "New parent folder") }/>
+					<button type="button" data-action="choose" data-mode="folder" data-field="dataFolder">
+						{ s.T("选择目录","Choose folder") }
+					</button>
+					<button>
+						{ s.T("迁移","Move data") }
+					</button>
+				</form>
+				<button data-action="resetLocation" data-confirm={ s.T("迁回默认数据目录？", "Move back to the default location?") }>
+					{ s.T("迁回默认位置","Restore default location") }
+				</button>
+				<button data-action="clear" data-confirm={ s.T("清空普通记录？收藏和置顶记录会保留。", "Clear unprotected history? Favorites and pinned items will be kept.") }>
+					{ s.T("清空历史","Clear history") }
+				</button>
+			</details>
+		</section>
+		<footer>
+			<span>
+				VitroPaste { s.Version }
+			</span>
+			<button data-action="window" data-window={ string(shell.Update) }>
+				{ s.T("检查更新","Updates") }
+			</button>
+			<button data-action="quit">
+				{ s.T("退出应用","Quit app") }
+			</button>
+		</footer>
+	</main>
+}
+
+templ onboarding(s Screen) {
+	<main class="dialog-page onboarding">
+		@brand(s, s.T("首次设置", "Getting started"))
+		<section>
+			<h1>
+				{ s.T("从下一次复制开始","Start with your next copy") }
+			</h1>
+			<p>
+				{ s.T("记录保存在这台电脑。你可以随时暂停采集，或排除指定应用。","History stays on this computer. Pause recording or exclude individual apps at any time.") }
+			</p>
+			@field(Field{Path: "shortcuts.openClipboard", Label: s.T("呼出剪贴板", "Open clipboard"), Type: "text", Value: s.Config.Shortcuts.OpenClipboard})
+			@field(Field{Path: "clipboard.sensitive.collectSecrets", Label: s.T("收录并标记敏感文本", "Keep and flag sensitive text"), Type: "checkbox", Value: strconv.FormatBool(s.Config.Clipboard.Sensitive.CollectSecrets)})
+			if runtime.GOOS=="darwin" {
+				<p class="permission-state" aria-live="polite"></p>
+				<button data-action="permission">
+					{ s.T("允许定向粘贴","Allow targeted paste") }
+				</button>
+			}
+			<details>
+				<summary>
+					{ s.T("导入本机旧历史","Import local history") }
+				</summary>
+				<p>
+					{ s.T("选择已有数据库，或扫描已知的数据目录。","Choose an existing database or scan known data folders.") }
+				</p>
+				<form data-command="legacy">
+					<input name="path" id="legacyPath" required/>
+					<button type="button" data-action="scanLegacy">
+						{ s.T("扫描","Scan") }
+					</button>
+					<button type="button" data-action="choose" data-mode="open" data-field="legacyPath">
+						{ s.T("选择数据库","Choose database") }
+					</button>
+					<select name="mode">
+						<option value="all">
+							{ s.T("所有记录","All records") }
+						</option>
+						<option value="favorite">
+							{ s.T("仅收藏","Favorites only") }
+						</option>
+						<option value="normal">
+							{ s.T("仅普通记录","Non-favorites only") }
+						</option>
+					</select>
+					<button>
+						{ s.T("合并导入","Merge history") }
+					</button>
+				</form>
+			</details>
+		</section>
+		<footer>
+			<span>
+				{ s.Config.Shortcuts.OpenClipboard }
+			</span>
+			<button data-action="finish">
+				{ s.T("打开剪贴板","Open clipboard") }
+			</button>
+		</footer>
+	</main>
+}
+
+templ updates(s Screen) {
+	<main class="dialog-page">
+		@brand(s, s.T("软件更新", "Software update"))
+		<section>
+			<h1>
+				VitroPaste { s.Version }
+			</h1>
+			@field(Field{Path: "update.frequency", Label: s.T("检查频率", "Check frequency"), Type: "select", Value: s.Config.Update.Frequency, Choices: []Choice{{"daily", s.T("每天", "Daily")}, {"weekly", s.T("每周", "Weekly")}, {"monthly", s.T("每月", "Monthly")}}})
+			@field(Field{Path: "update.autoCheck", Label: s.T("自动检查更新", "Check automatically"), Type: "checkbox", Value: strconv.FormatBool(s.Config.Update.AutoCheck)})
+			@field(Field{Path: "update.includeBeta", Label: s.T("包含 Beta 版本", "Include beta releases"), Type: "checkbox", Value: strconv.FormatBool(s.Config.Update.IncludeBeta)})
+			@field(Field{Path: "update.includeNightly", Label: s.T("包含 Nightly 版本", "Include nightly releases"), Type: "checkbox", Value: strconv.FormatBool(s.Config.Update.IncludeNightly)})
+			<div id="release" aria-live="polite"></div>
+		</section>
+		<footer>
+			<button data-action="checkUpdate">
+				{ s.T("立即检查","Check now") }
+			</button>
+			<button data-action="installUpdate" hidden>{ s.T("打开安装包","Open installer") }</button>
+			<button data-action="skipUpdate" hidden>{ s.T("跳过此版本","Skip this release") }</button>
+			<button data-action="downloadUpdate" hidden>
+				{ s.T("下载已验证更新","Download verified update") }
+			</button>
+		</footer>
+	</main>
+}

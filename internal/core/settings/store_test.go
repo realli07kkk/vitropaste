@@ -77,3 +77,11 @@ func TestFailedPublishLeavesSnapshot(t *testing.T) {
 		t.Fatal("published failed patch")
 	}
 }
+
+func TestClipboardShortcutCanUseAltS(t *testing.T) {
+	cfg := Defaults("zh")
+	cfg.Shortcuts.OpenClipboard = "Alt+S"
+	if err := cfg.validate(); err != nil {
+		t.Fatal(err)
+	}
+}
