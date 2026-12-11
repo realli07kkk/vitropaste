@@ -1,0 +1,49 @@
+package ui_test
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/realli07kkk/vitropaste/internal/shell"
+	"github.com/realli07kkk/vitropaste/internal/ui"
+)
+
+func TestMemoryRoutes(t *testing.T) {
+	r := ui.NewRouter()
+	for _, origin := range []string{shell.MacOrigin, shell.WindowsOrigin} {
+		for _, tc := range []struct {
+			method, path  string
+			status        int
+			mime, content string
+		}{
+			{"GET", "/", 200, "text/html", "VitroPaste"},
+			{"GET", "/preview", 200, "text/html", `id="preview"`},
+			{"GET", "/fragments/preview", 200, "text/html", "收起预览"},
+			{"GET", "/assets/glass.css", 200, "text/css", "148deg"},
+			{"GET", "/assets/app.js", 200, "javascript", "ResizeObserver"},
+			{"GET", "/assets/htmx.min.js", 200, "javascript", "htmx"},
+			{"HEAD", "/", 200, "text/html", ""},
+			{"GET", "/missing", 404, "text/plain", ""},
+			{"POST", "/preview", 405, "text/plain", ""},
+		} {
+			t.Run(origin+tc.method+tc.path, func(t *testing.T) {
+				got := shell.Resource(r, origin, tc.method, origin+tc.path)
+				if got.Code != tc.status || !strings.Contains(got.Header().Get("Content-Type"), tc.mime) || !strings.Contains(got.Body.String(), tc.content) {
+					t.Fatalf("status=%d type=%q length=%d", got.Code, got.Header().Get("Content-Type"), got.Body.Len())
+				}
+				if tc.method == "HEAD" && got.Body.Len() != 0 {
+					t.Fatal("HEAD returned a body")
+				}
+			})
+		}
+	}
+}
+func TestForeignOriginNeverReachesRouter(t *testing.T) {
+	h := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("unexpected dispatch") })
+	for _, raw := range []string{"https://vitropaste.local.evil/", "https://vitropaste.local:8443/", "https://user@vitropaste.local/", "vitropaste://app/", "/assets/app.js"} {
+		if w := shell.Resource(h, shell.WindowsOrigin, "GET", raw); w.Code != 403 {
+			t.Errorf("%q returned %d", raw, w.Code)
+		}
+	}
+}

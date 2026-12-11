@@ -1,0 +1,141 @@
+:root {
+  color-scheme: light;
+  font: 15px/1.55 "Segoe UI", "PingFang SC", sans-serif;
+  --ink: rgb(0 0 0 / 90%);
+  --muted: rgb(0 0 0 / 62%);
+  /* 透明间隙直接显示原生玻璃，工具栏、卡片和预览各自着色。 */
+  --panel: transparent;
+  --chrome-top: linear-gradient(180deg, rgb(255 255 255 / 56%), rgb(255 255 255 / 36%) 76%, rgb(255 255 255 / 14%));
+  --chrome-bottom: linear-gradient(0deg, rgb(255 255 255 / 56%), rgb(255 255 255 / 34%) 75%, rgb(255 255 255 / 12%));
+  --divider: rgb(255 255 255 / 54%);
+  --card: rgb(255 255 255 / 46%);
+  --card-hover: rgb(255 255 255 / 62%);
+  --card-radius: 12px;
+  --card-shadow: inset 0 1px 0 rgb(255 255 255 / 55%), 0 1px 3px rgb(0 0 0 / 6%);
+  --rim: linear-gradient(148deg, rgb(255 255 255 / 85%), rgb(255 255 255 / 28%) 38%, rgb(255 255 255 / 14%) 72%, rgb(255 255 255 / 48%));
+  --preview: rgb(255 255 255 / 22%);
+  --preview-shadow: inset 0 1px 0 rgb(255 255 255 / 48%), 0 2px 5px rgb(0 0 0 / 8%);
+  --button: rgb(255 255 255 / 76%);
+  --button-hover: rgb(255 255 255 / 90%);
+  --button-border: transparent;
+  --button-shadow: inset 0 1px 0 rgb(255 255 255 / 92%), 0 1px 3px rgb(0 0 0 / 8%);
+  --scroll-mask: linear-gradient(180deg, transparent, rgb(0 0 0 / 55%) 14px, black 34px, black calc(100% - 28px), rgb(0 0 0 / 55%) calc(100% - 10px), transparent);
+  color: var(--ink);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #f1f1f1;
+  --muted: #cecece;
+  --panel: rgb(26 26 26 / 65%);
+  --chrome-top: var(--panel);
+  --chrome-bottom: var(--panel);
+  --divider: transparent;
+  --card: rgb(43 43 43 / 65%);
+  --card-hover: var(--card);
+  --card-radius: 16px;
+  --card-shadow: 0 2px 7px #0001;
+  --rim: linear-gradient(148deg, #fff6, #fff2 40%, #fff1 72%, #fff3);
+  --preview: var(--panel);
+  --preview-shadow: var(--card-shadow);
+  --button: var(--card);
+  --button-hover: var(--panel);
+  --button-border: #96969680;
+  --button-shadow: none;
+  --scroll-mask: linear-gradient(transparent, black 18px, black calc(100% - 20px), transparent);
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: transparent; }
+
+main {
+  height: 100%;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  border-radius: 22px;
+  overflow: hidden;
+  background: var(--panel);
+}
+
+header, footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 22px;
+}
+header {
+  background: var(--chrome-top);
+  -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(22px);
+  box-shadow: inset 0 -1px 0 var(--divider);
+}
+footer {
+  background: var(--chrome-bottom);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  box-shadow: inset 0 1px 0 var(--divider);
+}
+.brand { margin-right: auto; font: italic 24px Georgia, serif; letter-spacing: -1px; }
+footer span { margin-right: auto; color: var(--muted); font-size: 13px; }
+section {
+  overflow: auto;
+  padding: 12px 22px 32px;
+  -webkit-mask-image: var(--scroll-mask);
+  mask-image: var(--scroll-mask);
+}
+h1 { margin: 14px 0 18px; font: 600 30px/1.2 "Songti SC", "SimSun", serif; }
+h2 { margin: 4px 0; font-size: 18px; }
+p { margin: 0; color: var(--muted); }
+small { font-size: 12px; color: var(--muted); font-weight: 600; }
+
+.card {
+  position: relative;
+  margin: 10px 0;
+  padding: 14px 18px;
+  border-radius: var(--card-radius);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+}
+.card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: var(--rim);
+  -webkit-mask: linear-gradient(white 0 0) content-box, linear-gradient(white 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(white 0 0) content-box, linear-gradient(white 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+@media (hover: hover) {
+  section .card:hover { background: var(--card-hover); }
+}
+
+button {
+  font: inherit;
+  font-size: 13px;
+  border: 1px solid var(--button-border);
+  border-radius: 999px;
+  padding: 6px 12px;
+  color: var(--ink);
+  background: var(--button);
+  box-shadow: var(--button-shadow);
+  cursor: pointer;
+}
+button:hover { background: var(--button-hover); }
+button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+
+#preview {
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  top: 20px;
+  margin: 0;
+  padding: 22px;
+  border-radius: 16px;
+  background: var(--preview);
+  box-shadow: var(--preview-shadow);
+}
+#preview button { margin-top: 18px; }
