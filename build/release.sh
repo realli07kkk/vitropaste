@@ -7,7 +7,7 @@ out=${OUT_DIR:-"$repo/dist"}
 work=$(mktemp -d "${TMPDIR:-/tmp}/vitropaste-package.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$out"
-version=0.1.1
+version=0.1.2
 export CGO_ENABLED=0
 flags="-s -w -X github.com/realli07kkk/vitropaste/internal/core/paths.Environment=prod"
 for key in PublicKey StableURL BetaURL NightlyURL; do
@@ -57,13 +57,22 @@ for size in 16 32 128 256 512; do
   sips -z "$twice" "$twice" build/icon.png --out "$work/Icon.iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$work/Icon.iconset" -o "$app/Contents/Resources/VitroPaste.icns"
+identity=${MAC_SIGN_IDENTITY:--}
+if [ "${MAC_LOCAL_DEVELOPMENT:-0}" = 1 ] && [ "$identity" = "-" ]; then
+  echo "release-local requires a certificate-backed signing identity" >&2
+  exit 1
+fi
+mac_tags=""
+if [ "$identity" != "-" ] && [ "${MAC_LOCAL_DEVELOPMENT:-0}" != 1 ]; then mac_tags=vitropaste_hardened; fi
 for arch in amd64 arm64; do
-  GOOS=darwin GOARCH="$arch" go build -buildvcs=false -trimpath -ldflags "$flags" -o "$work/mac-$arch" ./cmd/vitropaste
+  GOOS=darwin GOARCH="$arch" go build -tags "$mac_tags" -buildvcs=false -trimpath -ldflags "$flags" -o "$work/mac-$arch" ./cmd/vitropaste
 done
 lipo -create "$work/mac-amd64" "$work/mac-arm64" -output "$app/Contents/MacOS/vitropaste"
-identity=${MAC_SIGN_IDENTITY:--}
 if [ "$identity" = "-" ]; then
   codesign --force --sign - "$app"
+elif [ "${MAC_LOCAL_DEVELOPMENT:-0}" = 1 ]; then
+  # 本地开发使用证书签名，保持本地版原有的 WASM 编译执行模式。
+  codesign --force --timestamp=none --sign "$identity" "$app"
 else
   codesign --force --options runtime --entitlements build/entitlements.plist --timestamp --sign "$identity" "$app"
 fi
@@ -72,7 +81,7 @@ mkdir "$work/dmg"
 ditto "$app" "$work/dmg/VitroPaste.app"
 ln -s /Applications "$work/dmg/Applications"
 hdiutil create -quiet -ov -volname VitroPaste -fs HFS+ -srcfolder "$work/dmg" -format UDZO "$out/VitroPaste-$version-macOS.dmg"
-if [ -n "${NOTARY_PROFILE:-}" ]; then
+if [ "${MAC_LOCAL_DEVELOPMENT:-0}" != 1 ] && [ -n "${NOTARY_PROFILE:-}" ]; then
   xcrun notarytool submit "$out/VitroPaste-$version-macOS.dmg" --keychain-profile "$NOTARY_PROFILE" --wait
   xcrun stapler staple "$out/VitroPaste-$version-macOS.dmg"
 fi

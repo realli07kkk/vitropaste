@@ -43,9 +43,12 @@ func (i *Input) Permitted() bool         { return i.check() }
 func (i *Input) RequestPermission() bool { return i.request() }
 func front() id                          { return send(send(class("NSWorkspace"), "sharedWorkspace"), "frontmostApplication") }
 func FrontPID() int32                    { return objc.Send[int32](front(), objc.Sel("processIdentifier")) }
+
+var ErrPastePermission = errors.New("targeted paste not authorized for this process")
+
 func (i *Input) CheckPaste(pid int32) error {
 	if !i.check() {
-		return errors.New("请在系统设置中允许 VitroPaste 发送键盘事件")
+		return ErrPastePermission
 	}
 	if pid <= 0 || pid == int32(os.Getpid()) {
 		return errors.New("没有可粘贴的外部应用")

@@ -3,6 +3,7 @@
 package darwin
 
 import (
+	"errors"
 	"slices"
 	"testing"
 )
@@ -42,5 +43,15 @@ func TestGuidePastePermission(t *testing.T) {
 				t.Fatalf("result %+v, calls %v", result, calls)
 			}
 		})
+	}
+}
+
+func TestDeniedPasteUsesPermissionGuide(t *testing.T) {
+	input := Input{check: func() bool { return false }}
+	if err := input.CheckPaste(0); !errors.Is(err, ErrPastePermission) {
+		t.Fatalf("before clipboard write: %v", err)
+	}
+	if err := input.Paste(0, 0); !errors.Is(err, ErrPastePermission) {
+		t.Fatalf("before window or input changes: %v", err)
 	}
 }

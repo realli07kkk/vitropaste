@@ -1,6 +1,6 @@
 # VitroPaste
 
-VitroPaste 0.1.1 是一款本地剪贴板管理器，支持 macOS 和 Windows。呼出无色玻璃面板可以查找、预览、复制和粘贴历史记录。支持纯文本、HTML、RTF、图片和文件列表，以及中文、全拼和首字母检索。
+VitroPaste 0.1.2 是一款本地剪贴板管理器，支持 macOS 和 Windows。呼出无色玻璃面板可以查找、预览、复制和粘贴历史记录。支持纯文本、HTML、RTF、图片和文件列表，以及中文、全拼和首字母检索。
 
 ## 安装与使用
 
@@ -31,7 +31,7 @@ CGO_ENABLED=0 go test -run '^$' -bench BenchmarkSearch50k ./internal/storage
 
 在 macOS 安装 Go、Python 3 和 makensis 后运行 `make release`。产物位于 `dist/`，包括通用应用、DMG、两种 Windows 安装器和 SHA-256 校验文件。脚本对固定版本微软 SDK 校验摘要，只分发 loader 及许可证。已有 SDK 包可通过 `WEBVIEW2_PACKAGE` 指定。
 
-本地构建采用 macOS ad-hoc 签名。对外分发时可设置 `MAC_SIGN_IDENTITY` 和 `NOTARY_PROFILE` 完成 Developer ID 签名和公证。Windows Authenticode 可通过 `WINDOWS_PFX`、`WINDOWS_PFX_PASSWORD_FILE` 和 `WINDOWS_TIMESTAMP_URL` 配合 osslsigncode 启用。
+本地长期测试建议运行 `make release-local`，它使用钥匙串中的 Apple Development 证书签名，不进行公证或时间戳上传。后续更新应使用同一签名身份，避免先前的隐私授权因临时签名随构建变化而失效。普通 `make release` 未指定身份时仍采用 ad-hoc 签名。对外分发时可设置 `MAC_SIGN_IDENTITY` 和 `NOTARY_PROFILE` 完成 Developer ID 签名和公证。Developer ID 加固构建使用 wazero 解释器，本地开发构建使用其编译器。Windows Authenticode 可通过 `WINDOWS_PFX`、`WINDOWS_PFX_PASSWORD_FILE` 和 `WINDOWS_TIMESTAMP_URL` 配合 osslsigncode 启用。
 
 发布方可在构建时注入 `VITROPASTE_UPDATE_PUBLIC_KEY`（Base64 Ed25519 公钥），以及 `VITROPASTE_STABLE_URL`、`VITROPASTE_BETA_URL`、`VITROPASTE_NIGHTLY_URL`。HTTPS 清单中的 `payload` 包含 `version`、`notes` 和按 `darwin-arm64` 等目标标识组织的 `assets`（各含 `url`、`sha256`）。`signature` 为对原始 payload JSON 字节签名后的 Base64 值。验证签名后才接受新版，下载和打开安装器均会验证摘要。
 

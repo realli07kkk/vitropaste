@@ -23,17 +23,22 @@ function toast(text) {
 function receive({name,payload}) {
   if (name === "appearance") theme(payload);
   if (name === "notice") toast(String(payload));
-  if (name === "pastePermission" || name === "permissionResult") {
-    const requested = name === "permissionResult";
-    const granted = requested ? payload.granted : payload;
-    const guide = en
-      ? "In System Settings → Privacy & Security → Device Control and Data Access (or Accessibility), enable VitroPaste. Use + to add /Applications/VitroPaste.app if needed."
-      : "在系统设置 → 隐私与安全性 → 设备控制和数据访问（部分版本为辅助功能）中开启 VitroPaste。若列表里没有，点「＋」添加 /Applications/VitroPaste.app。";
-    const message = granted ? (en ? "Targeted paste is allowed." : "已允许向目标应用粘贴。") : guide;
+  if (["pastePermission","permissionResult","pasteDenied"].includes(name)) {
+    const path = (en ? "System Settings → Privacy & Security → " : "系统设置 → 隐私与安全性 → ") + payload.pane;
+    const denied = en ? `Targeted paste is not enabled for this copy of VitroPaste. Check ${path}.` : `当前版本的 VitroPaste 尚未获得粘贴授权。请查看「${path}」。`;
+    const recovery = en ? `If the switch is already on, quit and reopen VitroPaste. If it still fails, remove the old entry and use + to add ${payload.bundlePath}.` : `若开关已打开，请先退出并重开 VitroPaste。仍无法粘贴时，移除列表中的旧条目，再点「＋」添加 ${payload.bundlePath}。`;
+    const message = payload.granted ? (en ? "Targeted paste is allowed." : "已允许向目标应用粘贴。") : denied + " " + recovery;
     document.querySelectorAll(".permission-state").forEach(el => el.textContent = message);
-    if (requested) toast(granted ? message : payload.settingsOpened
-      ? (en ? "Opened System Settings." : "已打开系统设置。")
-      : (en ? "Open Privacy & Security manually." : "未能自动打开系统设置，请按页面提示手动打开。"));
+    if (name === "pasteDenied") {
+      toast(denied);
+      const button = document.createElement("button");
+      button.dataset.action = "permission";
+      button.textContent = en ? "Open settings" : "打开授权设置";
+      $("#notice").append(" ",button);
+    }
+    if (name === "permissionResult") toast(payload.granted ? message : payload.settingsOpened
+      ? (en ? `Opened ${path}.` : `已打开「${path}」。`)
+      : message);
   }
   if (name === "navigation") navigate(payload);
   if (name === "chosen") {

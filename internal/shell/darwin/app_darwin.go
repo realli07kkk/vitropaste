@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/realli07kkk/vitropaste/internal/core/i18n"
 	"github.com/realli07kkk/vitropaste/internal/desktop"
 	"github.com/realli07kkk/vitropaste/internal/instance"
 	native "github.com/realli07kkk/vitropaste/internal/platform/darwin"
@@ -76,6 +77,7 @@ func Run(start desktop.Startup) error {
 		if err != nil {
 			return
 		}
+		a.recordPermission(a.input.Permitted())
 		_, err = objc.RegisterClass("VitroPasteKeyPanel", objc.GetClass("NSPanel"), []objc.MethodDef{
 			{Cmd: sel("canBecomeKeyWindow"), Fn: func(_ id, _ objc.SEL) bool { return true }},
 		})
@@ -322,11 +324,9 @@ func (a *app) command(w *window, m shell.Message) {
 			w.Emit(w.label, "chosen", data)
 		}
 	case "permission":
-		if w.label == shell.Preference || w.label == shell.Onboarding {
-			result := a.input.GuidePastePermission()
-			data, _ := json.Marshal(result)
-			w.Emit(w.label, "permissionResult", data)
-		}
+		result := a.input.GuidePastePermission()
+		a.recordPermission(result.Granted)
+		a.emitPermission(w, "permissionResult", result)
 	case "quit":
 		a.quit()
 	case "theme":
@@ -467,6 +467,12 @@ func (a *app) changed() {
 	w.Emit(shell.Clipboard, "historyChanged", json.RawMessage("null"))
 }
 func (a *app) report(w *window, err error) {
+	if errors.Is(err, native.ErrPastePermission) {
+		a.recordPermission(false)
+		slog.Warn("targeted paste denied", "postEvent", false, "pid", os.Getpid(), "version", desktop.Version)
+		a.emitPermission(w, "pasteDenied", native.PermissionResult{})
+		return
+	}
 	slog.Warn("desktop action", "error", err)
 	data, _ := json.Marshal(err.Error())
 	w.Emit(w.label, "notice", data)
@@ -546,14 +552,33 @@ func (a *app) refreshPreferences() {
 	}
 }
 
+func (a *app) recordPermission(granted bool) bool {
+	if a.pasteGranted != nil && *a.pasteGranted == granted {
+		return false
+	}
+	a.pasteGranted = &granted
+	exe, _ := os.Executable()
+	slog.Info("paste authorization", "postEvent", granted, "pid", os.Getpid(), "version", desktop.Version, "executable", exe)
+	return true
+}
+
+func (a *app) emitPermission(w *window, event string, result native.PermissionResult) {
+	lang := i18n.Language(a.session.Settings().Appearance.Language)
+	data, _ := json.Marshal(struct {
+		native.PermissionResult
+		Pane       string `json:"pane"`
+		BundlePath string `json:"bundlePath"`
+	}{result, native.PastePrivacyPaneName(lang), objc.GoString(msg(msg(objc.ClassID("NSBundle"), "mainBundle"), "bundlePath"))})
+	w.Emit(w.label, event, data)
+}
+
 func (a *app) permissionStatus(w *window) {
 	if w.label == shell.Onboarding || w.label == shell.Preference {
-		data, _ := json.Marshal(a.input.Permitted())
-		w.Emit(w.label, "pastePermission", data)
+		a.emitPermission(w, "pastePermission", native.PermissionResult{Granted: a.input.Permitted()})
 	}
 }
 
-// 用户可直接在系统设置更改授权。只在相关窗口可见时复查，变化后才推送。
+// 系统只读预检不弹窗。用户返回正在使用的权限页后，变化会同步到两个入口。
 func (a *app) refreshPermission() {
 	for _, label := range []shell.WindowLabel{shell.Preference, shell.Onboarding} {
 		w := a.windows[label]
@@ -561,12 +586,10 @@ func (a *app) refreshPermission() {
 			continue
 		}
 		granted := a.input.Permitted()
-		if a.pasteGranted == nil || *a.pasteGranted != granted {
-			a.pasteGranted = &granted
-			data, _ := json.Marshal(granted)
+		if a.recordPermission(granted) {
 			for _, l := range []shell.WindowLabel{shell.Preference, shell.Onboarding} {
 				if target := a.windows[l]; target != nil {
-					target.Emit(l, "pastePermission", data)
+					a.emitPermission(target, "pastePermission", native.PermissionResult{Granted: granted})
 				}
 			}
 		}

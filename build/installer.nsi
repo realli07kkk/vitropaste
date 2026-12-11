@@ -6,10 +6,10 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 Icon "${SOURCE}/icon.ico"
 UninstallIcon "${SOURCE}/icon.ico"
-VIProductVersion "0.1.1.0"
+VIProductVersion "0.1.2.0"
 VIAddVersionKey /LANG=1033 "ProductName" "VitroPaste"
 VIAddVersionKey /LANG=1033 "FileDescription" "VitroPaste installer"
-VIAddVersionKey /LANG=1033 "FileVersion" "0.1.1"
+VIAddVersionKey /LANG=1033 "FileVersion" "0.1.2"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "VitroPaste contributors"
 Page directory
 Page instfiles
@@ -29,7 +29,7 @@ Section
   WriteRegStr HKCU "Software\Classes\VitroPaste.Backup" "" "VitroPaste backup"
   WriteRegStr HKCU "Software\Classes\VitroPaste.Backup\shell\open\command" "" '"$INSTDIR\vitropaste.exe" "%1"'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\VitroPaste" "DisplayName" "VitroPaste"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\VitroPaste" "DisplayVersion" "0.1.1"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\VitroPaste" "DisplayVersion" "0.1.2"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\VitroPaste" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
 Section "Uninstall"

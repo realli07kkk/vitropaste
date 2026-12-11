@@ -194,7 +194,7 @@ func optional(s string) *string {
 	return &s
 }
 
-const Version = "0.1.1"
+const Version = "0.1.2"
 
 func removeImages(d *library.Data, r storage.CleanupResult) error {
 	for _, name := range r.ImageFiles {

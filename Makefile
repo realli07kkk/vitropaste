@@ -19,3 +19,7 @@ run:
 .PHONY: release
 release:
 	./build/release.sh
+
+.PHONY: release-local
+release-local:
+	MAC_SIGN_IDENTITY="$${MAC_SIGN_IDENTITY:-Apple Development}" MAC_LOCAL_DEVELOPMENT=1 ./build/release.sh
