@@ -23,7 +23,18 @@ function toast(text) {
 function receive({name,payload}) {
   if (name === "appearance") theme(payload);
   if (name === "notice") toast(String(payload));
-  if (name === "pastePermission") document.querySelectorAll(".permission-state").forEach(el=>el.textContent=payload?(en?"Targeted paste is allowed.":"已允许向目标应用粘贴。"):(en?"Allow keyboard events in System Settings to paste into other apps.":"要粘贴到其他应用，请在系统设置中允许发送键盘事件。"));
+  if (name === "pastePermission" || name === "permissionResult") {
+    const requested = name === "permissionResult";
+    const granted = requested ? payload.granted : payload;
+    const guide = en
+      ? "In System Settings → Privacy & Security → Device Control and Data Access (or Accessibility), enable VitroPaste. Use + to add /Applications/VitroPaste.app if needed."
+      : "在系统设置 → 隐私与安全性 → 设备控制和数据访问（部分版本为辅助功能）中开启 VitroPaste。若列表里没有，点「＋」添加 /Applications/VitroPaste.app。";
+    const message = granted ? (en ? "Targeted paste is allowed." : "已允许向目标应用粘贴。") : guide;
+    document.querySelectorAll(".permission-state").forEach(el => el.textContent = message);
+    if (requested) toast(granted ? message : payload.settingsOpened
+      ? (en ? "Opened System Settings." : "已打开系统设置。")
+      : (en ? "Open Privacy & Security manually." : "未能自动打开系统设置，请按页面提示手动打开。"));
+  }
   if (name === "navigation") navigate(payload);
   if (name === "chosen") {
     const input=document.getElementById(payload.field);
@@ -90,6 +101,9 @@ function confirmAction(message) {
 }
 async function act(b) {
   let action=b.dataset.action;const id=activeID(b);
+  if (action==="permission") {
+    document.querySelectorAll(".permission-state").forEach(el => el.textContent=en?"Checking paste permission…":"正在检查粘贴权限…");
+  }
   if(b.dataset.confirm && !(await confirmAction(b.dataset.confirm)))return;
   if(action==="editNote"&&!$("#note")){send({action:"window",window:panel.dataset.menu,id,mode:currentTab});return;}
   if(action==="editNote") {$("#note").hidden=false;$('[data-action="note"]').hidden=false;$("#note").focus();return;}

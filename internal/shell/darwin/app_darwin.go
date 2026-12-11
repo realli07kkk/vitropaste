@@ -34,6 +34,8 @@ type window struct {
 	label              shell.WindowLabel
 }
 type app struct {
+	outside       outsideClicks
+	pasteGranted  *bool
 	lastIdleCheck time.Time
 	bindings      [2]string
 	delegate      id
@@ -92,6 +94,7 @@ func Run(start desktop.Startup) error {
 			return
 		}
 		defer a.keys.Close()
+		defer a.outside.close()
 		if err = a.installDelegate(); err != nil {
 			return
 		}
@@ -136,7 +139,7 @@ func (a *app) makeWindow(label shell.WindowLabel) (*window, error) {
 	if w.panel == 0 {
 		return nil, errors.New("NSPanel initialization failed")
 	}
-	msg(w.panel, "setFloatingPanel:", true)
+	msg(w.panel, "setFloatingPanel:", !spec.Focusable)
 	msg(w.panel, "setBecomesKeyOnlyIfNeeded:", true)
 	msg(w.panel, "setTitle:", str(shell.Name))
 	msg(w.panel, "setReleasedWhenClosed:", false)
@@ -289,9 +292,13 @@ func (a *app) command(w *window, m shell.Message) {
 		err := a.session.Write(context.Background(), a.board, m.ID, plain)
 		if err == nil {
 			if m.Action == "paste" {
-				err = a.input.Paste(a.target, a.windows[shell.Clipboard].panel)
+				panel := a.windows[shell.Clipboard]
+				err = a.input.Paste(a.target, panel.panel)
+				if !objc.Send[bool](panel.panel, sel("isVisible")) {
+					a.hide(panel)
+				}
 			} else if cfg.CopyThenHideWindow {
-				msg(a.windows[shell.Clipboard].panel, "orderOut:", id(0))
+				a.hide(a.windows[shell.Clipboard])
 			}
 		}
 		if err != nil {
@@ -315,8 +322,11 @@ func (a *app) command(w *window, m shell.Message) {
 			w.Emit(w.label, "chosen", data)
 		}
 	case "permission":
-		a.input.RequestPermission()
-		a.permissionStatus(w)
+		if w.label == shell.Preference || w.label == shell.Onboarding {
+			result := a.input.GuidePastePermission()
+			data, _ := json.Marshal(result)
+			w.Emit(w.label, "permissionResult", data)
+		}
 	case "quit":
 		a.quit()
 	case "theme":
@@ -431,6 +441,12 @@ func (a *app) show(label shell.WindowLabel) {
 		} else {
 			msg(w.panel, "orderFrontRegardless")
 		}
+		if label == shell.Clipboard {
+			if err := a.watchOutside(); err != nil {
+				slog.Warn("outside click", "error", err)
+			}
+		}
+		a.permissionStatus(w)
 		w.Emit(label, "visible", json.RawMessage("true"))
 		if label == shell.Preference && a.session.PendingBackup != "" {
 			data, _ := json.Marshal(map[string]string{"field": "importPath", "path": a.session.PendingBackup})
@@ -461,6 +477,7 @@ func (a *app) tick() {
 	}
 	if time.Since(a.lastIdleCheck) > time.Second {
 		a.releaseIdle()
+		a.refreshPermission()
 		a.lastIdleCheck = time.Now()
 	}
 	a.session.Tick(func(r instance.Request) {
@@ -533,5 +550,26 @@ func (a *app) permissionStatus(w *window) {
 	if w.label == shell.Onboarding || w.label == shell.Preference {
 		data, _ := json.Marshal(a.input.Permitted())
 		w.Emit(w.label, "pastePermission", data)
+	}
+}
+
+// 用户可直接在系统设置更改授权。只在相关窗口可见时复查，变化后才推送。
+func (a *app) refreshPermission() {
+	for _, label := range []shell.WindowLabel{shell.Preference, shell.Onboarding} {
+		w := a.windows[label]
+		if w == nil || !objc.Send[bool](w.panel, sel("isVisible")) {
+			continue
+		}
+		granted := a.input.Permitted()
+		if a.pasteGranted == nil || *a.pasteGranted != granted {
+			a.pasteGranted = &granted
+			data, _ := json.Marshal(granted)
+			for _, l := range []shell.WindowLabel{shell.Preference, shell.Onboarding} {
+				if target := a.windows[l]; target != nil {
+					target.Emit(l, "pastePermission", data)
+				}
+			}
+		}
+		return
 	}
 }

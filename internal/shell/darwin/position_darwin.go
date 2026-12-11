@@ -54,6 +54,12 @@ func (a *app) position(w *window) {
 }
 func (a *app) hide(w *window) {
 	if w.label == shell.Clipboard {
+		a.outside.stop()
+		for _, label := range []shell.WindowLabel{shell.ContextSubmenu, shell.ContextMenu, shell.Preview} {
+			if child := a.windows[label]; child != nil && objc.Send[bool](child.panel, sel("isVisible")) {
+				a.hide(child)
+			}
+		}
 		r := objc.Send[objc.NSRect](w.panel, sel("frame"))
 		a.session.Remember(w.label, shell.Rect{X: r.Origin.X, Y: r.Origin.Y, Width: r.Size.Width, Height: r.Size.Height})
 	}

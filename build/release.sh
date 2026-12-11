@@ -7,7 +7,7 @@ out=${OUT_DIR:-"$repo/dist"}
 work=$(mktemp -d "${TMPDIR:-/tmp}/vitropaste-package.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$out"
-version=0.1.0
+version=0.1.1
 export CGO_ENABLED=0
 flags="-s -w -X github.com/realli07kkk/vitropaste/internal/core/paths.Environment=prod"
 for key in PublicKey StableURL BetaURL NightlyURL; do
