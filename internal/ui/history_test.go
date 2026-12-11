@@ -167,3 +167,37 @@ func TestCachedLinkCardAndAssetPrivacy(t *testing.T) {
 		t.Fatal("sensitive record exposed cache")
 	}
 }
+
+func TestHistoryEmptyFilterMessages(t *testing.T) {
+	ctx := t.Context()
+	layout, err := paths.Resolve(t.TempDir(), "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := library.Open(ctx, layout, "en-US")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	var group storage.Group
+	if err := lib.With(func(d *library.Data) error {
+		var err error
+		group, err = d.Store.CreateGroup(ctx, "Archive", "folder")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	router := ui.NewRouter(desktop.NewSession(lib, nil, instance.Request{}))
+	for _, tc := range []struct{ query, message string }{
+		{"", "No records"}, {"?tab=favorite", "No favorites yet"}, {"?q=needle", "No matching records"},
+		{"?group=" + group.ID, "No records in “Archive”"}, {"?group=" + group.ID + "&q=needle", "No matches in “Archive”"},
+		{"?tab=image", "No records in this category"},
+	} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/fragments/list"+tc.query, nil))
+		body := w.Body.String()
+		if w.Code != 200 || !strings.Contains(body, tc.message) || strings.Contains(body, `data-action="clearFilters"`) != (tc.query != "") {
+			t.Errorf("%s: %d %s", tc.query, w.Code, body)
+		}
+	}
+}

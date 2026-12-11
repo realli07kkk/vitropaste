@@ -13,7 +13,7 @@ import (
 const navMessage = win32.WM_APP + 18
 const outsideMessage = win32.WM_APP + 19
 
-var navKeys = map[uint32]string{0x26: "ArrowUp", 0x28: "ArrowDown", 0x25: "ArrowLeft", 0x27: "ArrowRight", 0x0d: "Enter", 0x1b: "Escape", 0x20: " ", 0x2e: "Delete", 0x08: "Backspace"}
+var navKeys = map[uint32]string{0x26: "ArrowUp", 0x28: "ArrowDown", 0x0d: "Enter", 0x1b: "Escape", 0x20: " ", 0x2e: "Delete", 0x08: "Backspace"}
 
 type panelHooks struct {
 	keyProc, mouseProc uintptr

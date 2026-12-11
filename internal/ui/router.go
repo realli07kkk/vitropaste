@@ -110,7 +110,32 @@ func (r *Router) list(w http.ResponseWriter, q *http.Request) {
 			}
 		}
 		now := time.Now()
-		m := pages.List{Screen: s, Total: page.Total, Offset: query.Offset, Height: max(80, 44+int(s.Config.Clipboard.Display.TextMaxLines)*20, 42+int(s.Config.Clipboard.Display.ImageMaxHeight))}
+		m := pages.List{Screen: s, Total: page.Total, Offset: query.Offset, Height: max(80, 46+int(s.Config.Clipboard.Display.TextMaxLines)*20)}
+		if page.Total == 0 {
+			switch {
+			case query.GroupID != "":
+				m.EmptyFilter = s.T("当前分组没有记录", "No records in this group")
+				if query.Keyword != "" {
+					m.EmptyFilter = s.T("当前分组没有匹配的记录", "No matches in this group")
+				}
+				for _, g := range s.Groups {
+					if g.ID == query.GroupID {
+						message := s.T("「%s」分组没有记录", "No records in “%s”")
+						if query.Keyword != "" {
+							message = s.T("「%s」分组没有匹配的记录", "No matches in “%s”")
+						}
+						m.EmptyFilter = fmt.Sprintf(message, g.Name)
+						break
+					}
+				}
+			case query.Keyword != "":
+				m.EmptyFilter = s.T("没有匹配的记录", "No matching records")
+			case query.Tab == "favorite":
+				m.EmptyFilter = s.T("还没有收藏记录", "No favorites yet")
+			case query.Tab != "" && query.Tab != "all":
+				m.EmptyFilter = s.T("当前分类没有记录", "No records in this category")
+			}
+		}
 		for _, i := range page.Items {
 			kind := kindLabel(s, i.Kind)
 			c := pages.Card{ID: i.ID, Kind: i.Kind, KindLabel: kind, Meta: kind, Pinned: i.Pinned, Favorite: i.Favorite, Sensitive: i.Sensitive}
@@ -215,7 +240,14 @@ func (r *Router) detail(w http.ResponseWriter, q *http.Request, label shell.Wind
 	})
 }
 func (r *Router) image(w http.ResponseWriter, q *http.Request) {
-	r.servePNG(w, q, func(ctx context.Context, d *library.Data, i storage.Item) (string, error) {
+	r.servePNG(w, q, func(ctx context.Context, d *library.Data) (string, error) {
+		i, err := d.Store.Item(ctx, q.PathValue("id"))
+		if err != nil {
+			return "", err
+		}
+		if i.Sensitive && d.Settings.Snapshot().Clipboard.Sensitive.RedactSecrets && !(q.URL.Query().Get("reveal") == "1" && r.session.Selected() == i.ID) {
+			return "", sql.ErrNoRows
+		}
 		if i.Kind != clipboard.Image {
 			return "", sql.ErrNoRows
 		}
@@ -274,11 +306,8 @@ func (r *Router) fileIcon(w http.ResponseWriter, q *http.Request) {
 	}
 }
 func (r *Router) icon(w http.ResponseWriter, q *http.Request) {
-	r.servePNG(w, q, func(ctx context.Context, d *library.Data, i storage.Item) (string, error) {
-		if i.SourceAppID == nil {
-			return "", sql.ErrNoRows
-		}
-		name, err := d.Store.AppIcon(ctx, *i.SourceAppID)
+	r.servePNG(w, q, func(ctx context.Context, d *library.Data) (string, error) {
+		name, err := d.Store.ItemAppIcon(ctx, q.PathValue("id"), d.Settings.Snapshot().Clipboard.Sensitive.RedactSecrets)
 		if err != nil {
 			return "", err
 		}
@@ -288,16 +317,9 @@ func (r *Router) icon(w http.ResponseWriter, q *http.Request) {
 		return filepath.Join(d.Layout.Resources(), "app-icons", *name), nil
 	})
 }
-func (r *Router) servePNG(w http.ResponseWriter, q *http.Request, locate func(context.Context, *library.Data, storage.Item) (string, error)) {
+func (r *Router) servePNG(w http.ResponseWriter, q *http.Request, locate func(context.Context, *library.Data) (string, error)) {
 	err := r.session.Library.With(func(d *library.Data) error {
-		i, err := d.Store.Item(q.Context(), q.PathValue("id"))
-		if err != nil {
-			return err
-		}
-		if i.Sensitive && d.Settings.Snapshot().Clipboard.Sensitive.RedactSecrets && !(i.Kind == clipboard.Image && q.URL.Query().Get("reveal") == "1" && r.session.Selected() == i.ID) {
-			return sql.ErrNoRows
-		}
-		path, err := locate(q.Context(), d, i)
+		path, err := locate(q.Context(), d)
 		if err != nil {
 			return err
 		}

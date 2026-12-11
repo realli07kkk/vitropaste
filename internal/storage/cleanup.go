@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"time"
 )
 
@@ -67,7 +68,12 @@ func (s *Store) remove(ctx context.Context, statement string, args ...any) (Clea
 func finishDeletion(ctx context.Context, tx *sql.Tx, result CleanupResult) (CleanupResult, error) {
 	if len(result.ImageFiles) > 0 {
 		// 历史库的指纹索引非唯一。删除行后仍有引用的图片不能交给资源层回收。
-		rows, err := tx.QueryContext(ctx, "SELECT DISTINCT content FROM clipboard_items WHERE kind='image'")
+		names, err := json.Marshal(result.ImageFiles)
+		if err != nil {
+			return CleanupResult{}, err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT content FROM clipboard_items
+            WHERE kind='image' AND content IN (SELECT value FROM json_each(?))`, string(names))
 		if err != nil {
 			return CleanupResult{}, err
 		}

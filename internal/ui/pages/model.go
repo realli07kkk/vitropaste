@@ -42,6 +42,7 @@ type List struct {
 	Cards          []Card
 	Total          int64
 	Offset, Height int
+	EmptyFilter string
 }
 type Detail struct {
 	Masked bool
@@ -134,7 +135,7 @@ func (s Screen) Fields() []Section {
 	sections = append(sections, Section{t("窗口与导航", "Panel & navigation"), controls})
 	sections = append(sections, Section{t("显示与操作", "Display & actions"), []Field{
 		number("clipboard.display.textMaxLines", t("摘要行数", "Summary lines"), uint32(cb.Display.TextMaxLines)),
-		number("clipboard.display.imageMaxHeight", t("缩略图高度", "Thumbnail height"), uint32(cb.Display.ImageMaxHeight)),
+		number("clipboard.display.imageMaxHeight", t("缩略图最大高度（受行高限制）", "Maximum thumbnail height (within row)"), uint32(cb.Display.ImageMaxHeight)),
 		number("clipboard.display.fileMaxCount", t("文件展示数量", "Visible files"), uint32(cb.Display.FileMaxCount)),
 		choose("clipboard.preview.hoverDelayMs", t("预览延迟", "Preview delay"), cb.Preview.HoverDelayMS, "ms300", "300 ms", "ms500", "500 ms", "ms1000", "1000 ms"),
 		check("clipboard.content.showOriginalPreview", t("提供原文预览", "Offer source preview"), cb.Content.ShowOriginalPreview),

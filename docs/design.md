@@ -35,8 +35,9 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 - **禁止使用 `corner-shape: squircle`**（WebKit 与 Chromium 支持不一致），禁止内层元素圆角大于外层容器圆角。
 - **虚拟滚动行高契约**：`.record` 的总占高（`height + margin-bottom`）必须精确等于 `--row-height`（当前为 `calc(var(--row-height, 104px) - 2px)` 与 `margin: 0 0 2px`），并与 `router.go` 的行高公式及 `app.js` 的虚拟滚动计算同步：
   ```go
-  max(80, 44+int(TextMaxLines)*20, 42+int(ImageMaxHeight))
+  max(80, 46+int(TextMaxLines)*20)
   ```
+- 缩略图在行内受内容区高度和缩略图高度设置共同限制。默认三行文字对应 106px。
 - **Windows 边缘光学折射安全区**：`compositor_windows.go` 在窗体四周绘制 `15 * scale` 折射带，列表左右留白与行内边距之和需保证文字不压在折射外缘。
 
 ---
@@ -52,7 +53,7 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 ### 3.2 CSS 平台 Token 分层
 - **macOS（默认 `:root` / `:root[data-theme="dark"]`）**：依托系统自适应 vibrancy，`--panel` 保持轻薄清透中性雾层（浅色约 `28%~36%` 纯白雾，深色约 `32%~40%` 暗雾）。
 - **Windows（`:root[data-platform="windows"]`）**：因合成器为固定模糊与固定着色、无系统自适应调光，适度提高 `--panel` 中性雾面不透明度（浅色约 `52%~58%`，深色约 `58%~64%`），确保背后为纯黑编辑器或纯白网页时文字对比度稳定。
-- **镜面边缘与测试约束**：窗口外框以极轻 `--outer-edge` 与 `main::after` 的 `1px` `--shell-rim` 勾勒；`--rim` 保留 `142deg` 渐变方向（兼容 `internal/ui/router_test.go` 校验）。
+- **镜面边缘与测试约束**：窗口外框以极轻 `--outer-edge` 与 `main::after` 的 `1px` `--shell-rim` 勾勒。渐变方向可单独调校。
 
 ### 3.3 语义色
 - 主强调色 `--accent`：浅色 `#007AFF` / 深色 `#0A84FF`（焦点环、选中态微光、置顶态、菜单高亮、分组激活）。
@@ -64,6 +65,7 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 ## 4. 顶栏与图标契约
 
 - **搜索框优先**：顶栏以 `.search-field`（高 `34px`，内置放大镜图标）为绝对视觉主角；常态为极轻内凹透明底（`--search-bg`），聚焦时浮起为清透亮面并叠加柔和 `--search-ring`。
+- 已选分组以可清除的短名称显示；搜索、分组或收藏无结果时提供清除筛选入口。
 - **拖拽入口**：左侧仅放置 `28×28` 极简层叠矢量标 `.brand-mark`（非 `<button>`，保留 `dragPanel` 窗口拖拽能力），不在主面板顶栏放厚重文字 Logo；独立设置/引导/更新窗口仍使用 `@brand`。
 - **功能分组**：筛选区（收藏过滤、自定义分组）与控制区（暂停采集、偏好设置）之间以 `1px × 14px` `.toolbar-divider` 分隔。
 - **图标一致性**：全部功能 SVG 统一 `viewBox="0 0 24 24"`、圆角端点与 `1.5px` 光学笔触（暂停双竖线 `1.85px` 保持同等视觉重量，更多按钮为三圆点实心），禁止混用过粗线条或 emoji 图标。
@@ -75,7 +77,7 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 ### 5.1 内容优先与空间平衡
 - 每条 `.record` 采用 **`justify-content: center`** 垂直居中排布，`.record-body` 在上、`.meta` 在下，避免单行短文本下方出现大面积空白。
 - 正文字号 `13.5px`、行高 `1.44`、字重 `430`；代码/路径/色值使用系统等宽字体 `12.5px`。
-- 页脚 `.meta` 固定 `22px` 高、字号 `11.5px`：来源名 `.meta-source` 字重 `500`（`--muted`），类型与时间字重 `400`（`--muted-soft`），数字统一开启 `font-variant-numeric: tabular-nums`。
+- 页脚 `.meta` 固定 `22px` 高、字号 `11.5px`：来源名 `.meta-source` 字重 `500`（`--source-ink`，对比度高于时间），类型与时间字重 `400`，时间使用独立的 `--timestamp` 提高对比度，数字统一开启 `font-variant-numeric: tabular-nums`。
 
 ### 5.2 元信息降噪规则
 - 有来源应用名（`Card.Source != ""`）时，普通文本省略冗余的 `文本 ·` 前缀；图片、文件或无来源记录保留类型标签。
@@ -84,7 +86,7 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 
 ### 5.3 分割线、选中态与按需操作区
 - **分割线**：常态 `.record::after` 绘制左右内缩 `12px` 的 `1px` `--row-divider`；末尾项、悬停/选中项以及紧邻悬停/选中项上方的一项自动隐藏分割线，保证高光玻璃层边界干净。
-- **选中态**：`.record.selected` 浮起通透玻璃高光（浅色 `--row-selected` + `0.5px` 系统蓝微光与轻阴影；深色半透明亮玻璃层），并启用 `::before` `1px` 镜面边与指针跟随 `--glint`。
+- **选中态**：`.record.selected` 浮起通透玻璃高光（浅色 `--row-selected` + `0.5px` 系统蓝微光与轻阴影；深色半透明亮玻璃层），浅色中央填充为 39% 至 19%。指针光仅在选中行的上边缘移动，离开后清除，减少动态效果时保持静态边光。鼠标移到记录上即选中并更新粘贴目标，保留搜索框输入焦点；方向键也能改选，跨页后继续聚焦或播报新记录。键盘焦点环向内错开镜面边，只有选中行的操作按钮进入 Tab 顺序。
 - **操作按钮按需显现**：`.record-actions` 常态 `opacity: 0; pointer-events: none`，仅在 `.record.selected`、`:hover` 或 `:focus-within` 时平滑淡入，且不触发行内布局抖动。
 - **静态状态标识**：非激活行右侧通过 `.status-marks` 展示极简已置顶/已收藏小图标，激活时与 `.record-actions` 交叉淡入淡出；敏感记录锁图标留在 `.meta-main` 中常驻可见。
 
@@ -92,7 +94,7 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 
 ## 6. 滚动、浮层与约束边界
 
-- **边缘渐隐与滚动条**：`#scroll` 始终保留顶部/底部柔和 `--scroll-mask` 边缘渐隐；所有滚动区域使用双端一致的 `8px` 透明轨道 + `4px` 视觉宽度的圆角悬浮滑块（悬停显现）。
+- **边缘渐隐与滚动条**：`#scroll` 仅在对应方向还有未展示内容时使用柔和的边缘渐隐；所有滚动区域使用双端一致的 `8px` 透明轨道 + `4px` 视觉宽度的圆角悬浮滑块（悬停显现）。
 - 仅图片记录支持悬停预览。链接记录默认在胶囊中直接展示网页标题、站点图标与网址；用户可在「历史与预览」关闭联网加载。
 - **次级浮层一致性**：`#preview` 预览浮层、`.menu` 右键菜单、`dialog` 确认框、`#notice` 提示条与设置页分组 `details` 统一使用 `--island` 磨砂玻璃语义；右键菜单悬停态采用系统强调色（普通项 `--accent`，删除项 `--danger`）。
 - **快捷键录制器**：偏好设置与首次引导页中的全局快捷键均采用 `.shortcut-recorder` 按键录制交互（不再手填文本）；macOS 以紧凑符号键帽（`⌃ ⌥ ⇧ ⌘`）呈现，Windows 以文字键帽（`Ctrl + Alt + Shift + Win`）呈现。录制态高亮 `--accent` 焦点环并通知原生壳（`shortcutRecord`）临时挂起全局热键，防止已注册快捷键截断录制；按键捕获使用 `KeyboardEvent.code`（规避 macOS Option 死键与输入法干扰），支持 `Esc` 取消、`Backspace/Delete` 或清除按钮清空。

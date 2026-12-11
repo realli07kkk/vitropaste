@@ -205,3 +205,10 @@ func (s *Store) AppIcon(ctx context.Context, id string) (*string, error) {
 	err := s.db.QueryRowContext(ctx, "SELECT icon_file FROM clipboard_apps WHERE id=?", id).Scan(&name)
 	return name, err
 }
+
+func (s *Store) ItemAppIcon(ctx context.Context, id string, redact bool) (*string, error) {
+	var name *string
+	err := s.db.QueryRowContext(ctx, `SELECT a.icon_file FROM clipboard_items i
+        JOIN clipboard_apps a ON a.id=i.source_app_id WHERE i.id=? AND (NOT ? OR i.is_sensitive=0)`, id, redact).Scan(&name)
+	return name, err
+}

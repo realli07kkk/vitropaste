@@ -5,6 +5,8 @@
   --ink: rgb(0 0 0 / 88%);
   --muted: rgb(0 0 0 / 50%);
   --muted-soft: rgb(0 0 0 / 38%);
+  --source-ink: rgb(0 0 0 / 72%);
+  --timestamp: rgb(0 0 0 / 60%);
   --accent: #007AFF;
   --star: #E59A00;
   --danger: #E53935;
@@ -32,13 +34,13 @@
   --search-ring: rgb(0 122 255 / 28%);
   --focus-ring: rgb(0 122 255 / 65%);
   --outer-edge: rgb(0 0 0 / 10%);
-  --row-hover: rgb(255 255 255 / 34%);
-  --row-selected: linear-gradient(180deg, rgb(255 255 255 / 80%), rgb(246 250 255 / 66%));
-  --row-selected-shadow: inset 0 1px 0 rgb(255 255 255 / 94%), 0 0 0 0.5px rgb(0 122 255 / 22%), 0 2px 10px rgb(0 0 0 / 5.5%), 0 1px 2px rgb(0 0 0 / 3.5%);
+  --row-hover: rgb(255 255 255 / 12%);
+  --row-selected: linear-gradient(180deg, rgb(255 255 255 / 39%), rgb(250 253 255 / 19%));
+  --row-selected-shadow: inset 0 1px 0 rgb(255 255 255 / 70%), 0 0 0 0.5px rgb(0 122 255 / 18%), 0 2px 6px rgb(23 47 49 / 8%);
   --scroll-mask: linear-gradient(180deg, transparent, rgb(0 0 0 / 72%) 8px, black 18px, black calc(100% - 24px), rgb(0 0 0 / 42%) calc(100% - 8px), transparent);
   --island: linear-gradient(165deg, rgb(255 255 255 / 90%), rgb(246 248 252 / 84%));
   --shell-rim: linear-gradient(145deg, rgb(255 255 255 / 86%), rgb(255 255 255 / 24%) 38%, rgb(0 0 0 / 4%) 74%, rgb(255 255 255 / 44%));
-  --glint: rgb(255 255 255 / 30%);
+  --glint: rgb(255 255 255 / 85%);
   --chip-bg: rgb(0 0 0 / 4.5%);
   --chip-border: rgb(0 0 0 / 6.5%);
   --scrollbar: rgb(0 0 0 / 16%);
@@ -51,6 +53,8 @@
   --ink: rgb(255 255 255 / 92%);
   --muted: rgb(255 255 255 / 54%);
   --muted-soft: rgb(255 255 255 / 38%);
+  --source-ink: rgb(255 255 255 / 80%);
+  --timestamp: rgb(255 255 255 / 68%);
   --accent: #0A84FF;
   --star: #FFB82E;
   --danger: #FF5B52;
@@ -82,7 +86,7 @@
   --row-selected-shadow: inset 0 1px 0 rgb(255 255 255 / 22%), 0 0 0 0.5px rgb(255 255 255 / 14%), 0 3px 14px rgb(0 0 0 / 26%);
   --island: linear-gradient(165deg, rgb(34 37 46 / 74%), rgb(22 24 32 / 64%));
   --shell-rim: linear-gradient(145deg, rgb(255 255 255 / 28%), rgb(255 255 255 / 6%) 38%, rgb(255 255 255 / 2%) 72%, rgb(255 255 255 / 14%));
-  --glint: rgb(255 255 255 / 11%);
+  --glint: rgb(255 255 255 / 52%);
   --chip-bg: rgb(255 255 255 / 8%);
   --chip-border: rgb(255 255 255 / 9%);
   --scrollbar: rgb(255 255 255 / 20%);
@@ -92,7 +96,7 @@
 /* Windows 合成器为固定模糊与着色，无系统自适应 vibrancy，适度提高中性雾面不透明度保证双端文字锐利可读。 */
 :root[data-platform="windows"] {
   --panel: radial-gradient(120% 72% at 14% 0%, rgb(255 255 255 / 62%), transparent 60%), linear-gradient(180deg, rgb(250 251 253 / 58%), rgb(243 245 249 / 52%));
-  --row-selected: linear-gradient(180deg, rgb(255 255 255 / 88%), rgb(248 251 255 / 78%));
+  --row-selected: linear-gradient(180deg, rgb(255 255 255 / 39%), rgb(250 253 255 / 19%));
 }
 :root[data-platform="windows"][data-theme="dark"] {
   --panel: radial-gradient(125% 75% at 14% 0%, rgb(255 255 255 / 8%), transparent 58%), linear-gradient(180deg, rgb(28 30 36 / 58%), rgb(20 22 28 / 64%));
@@ -341,6 +345,11 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .tool-icon.favorite-toggle[aria-pressed=true] { color: var(--star); background: var(--control-hover); }
 .tool-icon.favorite-toggle[aria-pressed=true] svg { fill: currentColor; }
 .tool-icon[data-action=pause][aria-pressed=true] { color: var(--accent); background: var(--control-active); }
+.group-clear { max-width: min(19vw, 115px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent); background: var(--control-active); border: 0; box-shadow: none; }
+.group-clear:hover { background: color-mix(in srgb, var(--accent) 24%, transparent); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.record:focus-visible { outline: 1px solid var(--focus-ring); outline-offset: -3px; }
+.empty button { margin-top: 10px; }
 .filter-icon select { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; opacity: 0; cursor: pointer; }
 .filter-icon:has(select:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .filter-icon:has(option:checked:not(:first-child)) { color: var(--accent); background: var(--control-active); }
@@ -360,11 +369,14 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 
 /* 列表区域：通透边缘渐隐 + 纤细悬浮滚动条 */
 #scroll {
+  --scroll-mask: linear-gradient(to bottom, var(--start-mask, black), black 18px, black calc(100% - 24px), var(--end-mask, black));
   padding: 6px 10px 14px;
   overflow-anchor: none;
   -webkit-mask-image: var(--scroll-mask);
   mask-image: var(--scroll-mask);
 }
+#scroll[data-above] { --start-mask: transparent; }
+#scroll[data-below] { --end-mask: transparent; }
 #scroll::-webkit-scrollbar,
 #preview::-webkit-scrollbar,
 .dialog-page section::-webkit-scrollbar { width: 8px; height: 8px; }
@@ -435,10 +447,13 @@ section .record:has(+ .record.selected)::after { opacity: 0; }
 }
 section .record.selected {
   --surface: var(--row-selected);
-  background: radial-gradient(190px circle at var(--mx, -999px) var(--my, -999px), var(--glint), transparent 72%), var(--surface);
+  background: var(--surface);
   box-shadow: var(--row-selected-shadow);
 }
-section .record.selected::before { opacity: 1; }
+section .record.selected::before {
+  opacity: 1;
+  background: radial-gradient(80px 12px at var(--mx, -120px) 0, var(--glint), transparent), var(--rim);
+}
 
 .record-body {
   flex: 0 1 auto;
@@ -497,7 +512,7 @@ section .record.selected::before { opacity: 1; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--muted);
+  color: var(--source-ink);
   font-weight: 500;
 }
 .meta-kind, .meta-time, .meta-sep {
@@ -506,6 +521,7 @@ section .record.selected::before { opacity: 1; }
   font-weight: 400;
   white-space: nowrap;
 }
+.meta-time { color: var(--timestamp); }
 .meta-time, .detail-meta { font-variant-numeric: tabular-nums; }
 .meta-sep { opacity: .6; }
 .meta-lock {

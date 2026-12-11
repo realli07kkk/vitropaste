@@ -294,3 +294,48 @@ func TestFilterPrecedenceAndSorting(t *testing.T) {
 		t.Fatal(page, err)
 	}
 }
+
+func TestItemAppIconRedaction(t *testing.T) {
+	s := openTest(t, filepath.Join(t.TempDir(), "history.db"))
+	ctx := t.Context()
+	icon := "source.png"
+	origin := Origin{Platform: "macos", App: &SourceApp{ID: "fixture", Name: "Notes", IconFile: &icon}}
+	for _, sensitive := range []bool{false, true} {
+		entry := clipboard.Entry{Kind: clipboard.Text, Content: "ordinary"}
+		if sensitive {
+			entry.Content = "hidden"
+			entry.Sensitive = true
+		}
+		item, err := s.Record(ctx, entry, origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, redact := range []bool{false, true} {
+			file, err := s.ItemAppIcon(ctx, item.ID, redact)
+			if sensitive && redact {
+				if !errors.Is(err, sql.ErrNoRows) || file != nil {
+					t.Fatalf("redacted icon returned %v, %v", file, err)
+				}
+			} else if err != nil || file == nil || *file != icon {
+				t.Fatalf("sensitive=%v redact=%v: %v, %v", sensitive, redact, file, err)
+			}
+		}
+	}
+}
+
+func TestClearHistoryMixedImageReferences(t *testing.T) {
+	ctx := t.Context()
+	s := openTest(t, filepath.Join(t.TempDir(), "history.db"))
+	for _, name := range []string{"shared.png", `old "copy".png`} {
+		image, err := s.Record(ctx, clipboard.Entry{Kind: clipboard.Image, Content: name}, Origin{Platform: "macos"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		execSQL(t, s.db, `INSERT INTO clipboard_items(id,kind,content,content_hash,is_pinned,platform,created_at,updated_at)
+            SELECT id||'-duplicate',kind,content,content_hash,?,platform,created_at,updated_at FROM clipboard_items WHERE id=?`, name == "shared.png", image.ID)
+	}
+	result, err := s.ClearHistory(ctx)
+	if err != nil || result.Removed != 3 || len(result.ImageFiles) != 1 || result.ImageFiles[0] != `old "copy".png` {
+		t.Fatal(result, err)
+	}
+}

@@ -104,6 +104,7 @@ templ clipboardPage(s Screen) {
 						}
 					</select>
 				</label>
+				<button type="button" class="group-clear" data-action="clearGroup" hidden></button>
 				<input type="hidden" name="offset" value="0"/>
 			</form>
 			<span class="toolbar-divider" aria-hidden="true"></span>
@@ -121,6 +122,7 @@ templ clipboardPage(s Screen) {
 			</button>
 		</header>
 		<section id="scroll" tabindex="0" aria-label={ s.T("历史记录", "Clipboard history") }><div id="history" hx-get="/fragments/list" hx-include="#filters" hx-sync="this:replace" hx-trigger="load, refreshHistory from:body, historyChanged from:body, visible from:body"></div></section>
+		<span class="sr-only" id="selection-status" role="status"></span>
 		<article id="preview" class="card" aria-label={ s.T("内容预览", "Content preview") } hidden></article>
 	</main>
 }
@@ -130,12 +132,13 @@ templ Rows(l List) {
 		<div class="spacer before"></div>
 		if l.Total==0 {
 			<div class="empty">
-				<h1>
-					{ l.T("没有记录","No records") }
-				</h1>
-				<p>
-					{ l.T("复制内容后会出现在这里。已有记录可更换筛选条件查找。","Copy something to add it here, or change the search filters.") }
-				</p>
+				if l.EmptyFilter != "" {
+                    <h1>{ l.EmptyFilter }</h1>
+                    <button type="button" data-action="clearFilters">{ l.T("清除筛选","Clear filters") }</button>
+                } else {
+                    <h1>{ l.T("没有记录","No records") }</h1>
+                    <p>{ l.T("复制内容后会出现在这里。","Copy something to add it here.") }</p>
+                }
 			</div>
 		}
 		for _,c:=range l.Cards {

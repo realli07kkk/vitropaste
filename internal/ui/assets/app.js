@@ -8,8 +8,8 @@ const scroller = $("#scroll");
 const preview = $("#preview");
 let previewID = "", previewRequest, dismissTimer;
 let searchDirty = false, historyRequest = null, queuedEnter = false, scrollFrame = 0;
-let preserveSelection = false;
-let selected = "", currentTab = "all", rangeHeight = 110, pendingKey = "", hoverTimer, debounce, noticeTimer;
+let preserveSelection = false, restoreRecordFocus = false;
+let selected = "", currentTab = "all", rangeHeight = 110, pendingIndex = null, hoverTimer, debounce, noticeTimer;
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");
 let followSystem = root.dataset.theme === "auto";
 function theme(dark) {
@@ -35,6 +35,12 @@ function updateTooltips() {
   const favorites = filters.querySelector('[data-action="toggleFavorites"]');
   favorites.setAttribute("aria-pressed", String(filters.tab.value === "favorite"));
   const group = filters.group;
+  const clearGroup = filters.querySelector(".group-clear");
+  const groupName = group.selectedOptions[0]?.textContent.trim() || "";
+  clearGroup.hidden = !group.value;
+  clearGroup.textContent = groupName + " ×";
+  clearGroup.title = en ? "Clear group: " + groupName : "清除分组：" + groupName;
+  clearGroup.setAttribute("aria-label", clearGroup.title);
   group.title = [group.getAttribute("aria-label"), group.selectedOptions[0]?.textContent.trim()].filter(Boolean).join(" · ");
 }
 updateTooltips();
@@ -114,7 +120,7 @@ function receive({name,payload}) {
     updateTooltips();
   }
   if (name === "openPreview") openPreview(payload);
-  if (name === "hidden" && panel) closePreview();
+  if (name === "hidden" && panel) { clearGlint(); closePreview(); if ($("#confirm").open) $("#confirm").close("cancel"); }
   if (name === "visible" && preview) endReveal();
   if (name === "hidden" || name === "selection") { stopRecording(true, true); endReveal(); queuedEnter = false; }
   if (name === "preferencesChanged") {
@@ -234,14 +240,25 @@ async function updateLanguage(language) {
   if(panel) refresh();
 }
 function pick(id) {
+  if (glintTarget && (!glintTarget.isConnected || glintTarget.dataset.id !== id)) clearGlint();
   selected=id||"";
-  document.querySelectorAll(".record").forEach(el=>el.classList.toggle("selected",el.dataset.id===selected));
+  for (const row of scroller.querySelectorAll(".record")) {
+    const active = row.dataset.id === selected;
+    row.classList.toggle("selected", active);
+    row.setAttribute("aria-current", String(active));
+    for (const button of row.querySelectorAll(".record-actions button")) button.tabIndex = active ? 0 : -1;
+  }
 }
 function refresh(reset=false) {
   if(!filters)return;
-  if(reset){closePreview();searchDirty=false;preserveSelection=false;scroller.scrollTop=0;filters.offset.value="0";selected="";}
+  if(reset){pendingIndex=null;closePreview();searchDirty=false;preserveSelection=false;scroller.scrollTop=0;filters.offset.value="0";selected="";}
   window.htmx?.trigger(document.body,"refreshHistory");
 }
+function updateScrollMask() {
+  scroller.toggleAttribute("data-above", scroller.scrollTop > 1);
+  scroller.toggleAttribute("data-below", scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop > 1);
+}
+if (scroller) new ResizeObserver(updateScrollMask).observe(scroller);
 function layout() {
   const r=$(".range");if(!r||!scroller)return;
   const total=Number(r.dataset.total),offset=Number(r.dataset.offset),cards=[...r.querySelectorAll(".record")];
@@ -250,10 +267,23 @@ function layout() {
   r.style.setProperty("--image-height",r.dataset.imageHeight+"px");
   r.querySelector(".before").style.height=offset*rangeHeight+"px";
   r.querySelector(".after").style.height=Math.max(0,total-offset-cards.length)*rangeHeight+"px";
+  updateScrollMask();
   if (!total) selected="";
-  const active=pendingKey==="last"?cards.at(-1):pendingKey==="first"?cards[0]:cards.find(x=>x.dataset.id===selected)||(!preserveSelection || !selected ? cards[0] : null);
-  pick(active?.dataset.id || (preserveSelection ? selected : ""));preserveSelection=false;if(pendingKey)active?.scrollIntoView({block:"nearest"});pendingKey="";
+  const next = pendingIndex === null ? null : cards[pendingIndex - offset];
+  const active = next || cards.find(row => row.dataset.id === selected)
+    || (!preserveSelection || !selected ? cards[0] : null);
+  pick(active?.dataset.id || (preserveSelection ? selected : ""));
+  if (next) focusRecord(next);
+  else if (restoreRecordFocus && document.activeElement === document.body) {
+    (active || scroller).focus({preventScroll:true});
+  }
+  restoreRecordFocus = false;
+  preserveSelection = false;
+  pendingIndex = null;
 }
+document.addEventListener("htmx:beforeSwap", e => {
+  if (e.detail.target.id === "history") restoreRecordFocus = !!document.activeElement.closest(".record");
+});
 document.addEventListener("htmx:beforeRequest", e => {
   if (e.detail.target.id === "history") historyRequest = e.detail.xhr;
 });
@@ -286,6 +316,7 @@ scroller?.addEventListener("scroll",()=>{
  if (scrollFrame) return;
  scrollFrame=requestAnimationFrame(()=>{
  scrollFrame=0;
+  updateScrollMask();
   const r=$(".range");if(!r)return;
   closePreview();
   const first=Math.floor(scroller.scrollTop/rangeHeight),offset=Number(r.dataset.offset),count=r.querySelectorAll(".record").length;
@@ -301,6 +332,20 @@ function confirmAction(message) {
 }
 async function act(b) {
   let action=b.dataset.action;const id=activeID(b);
+  if (action==="clearGroup" || action==="clearFilters") {
+    filters.group.value = "";
+    if (action === "clearFilters") {
+      filters.q.value = "";
+      filters.tab.value = "all";
+      currentTab = "all";
+    }
+    queuedEnter = false;
+    clearTimeout(debounce);
+    updateTooltips();
+    filters.q.focus();
+    refresh(true);
+    return;
+  }
   if (action==="toggleFavorites") {
     filters.tab.value = filters.tab.value === "favorite" ? "all" : "favorite";
     currentTab = filters.tab.value;
@@ -313,13 +358,14 @@ async function act(b) {
   if (action==="permission") {
     document.querySelectorAll(".permission-state").forEach(el => el.textContent=en?"Checking paste permission…":"正在检查粘贴权限…");
   }
+  const mode = b.dataset.mode || $(".menu")?.dataset.tab || currentTab;
   if(b.dataset.confirm && !(await confirmAction(b.dataset.confirm)))return;
   if(action==="editNote"&&!$("#note")){send({action:"window",window:panel.dataset.menu,id,mode:currentTab});return;}
   if(action==="editNote") {$("#note").hidden=false;$('[data-action="note"]').hidden=false;$("#note").focus();return;}
   if(action==="preview" && panel){openPreview(id);return;}
   if(action==="menu"){send({action:"window",window:panel.dataset.menu,id,mode:currentTab});return;}
   send({action,id,window:b.dataset.window,plain:b.dataset.plain==="true",confirmed:!!b.dataset.confirm,
-        field:b.dataset.field,mode:b.dataset.mode||$(".menu")?.dataset.tab||currentTab,value:action==="note"?$("#note").value:b.dataset.value});
+        field:b.dataset.field,mode,value:action==="note"?$("#note").value:b.dataset.value});
 }
 document.addEventListener("click", e=>{
   if(e.target.closest("#confirm"))return;
@@ -365,17 +411,31 @@ if (panel) {
   });
   panel.addEventListener("pointerleave", () => { clearTimeout(hoverTimer); scheduleDismiss(); });
 }
+function focusRecord(row) {
+  if (document.activeElement === filters.q) {
+    $("#selection-status").textContent = row.querySelector(".record-body").textContent.trim().slice(0, 100);
+  } else {
+    row.focus({preventScroll:true});
+  }
+  row.scrollIntoView({block:"nearest"});
+}
 function navigate(key){
+  if ($("#confirm").open) return false;
   if(key==="Escape"){if(previewID)closePreview();else send({action:"close"});return true;}
   if(!panel)return false;
   const rows=[...document.querySelectorAll(".record")],idx=rows.findIndex(e=>e.dataset.id===selected);
   if(key==="ArrowDown"||key==="ArrowUp"){
     const step=key==="ArrowDown"?1:-1,n=idx+step;
-    if(rows[n]){pick(rows[n].dataset.id);rows[n].scrollIntoView({block:"nearest"});}
+    if(rows[n]){
+      pick(rows[n].dataset.id);
+      focusRecord(rows[n]);
+    }
     else if(rows.length){
       const r=$(".range"),off=Number(r.dataset.offset),total=Number(r.dataset.total);
       if(step>0&&off+rows.length<total||step<0&&off>0){
-        filters.offset.value=step>0?off+rows.length:Math.max(0,off-30);pendingKey=step>0?"first":"last";refresh();
+        pendingIndex = step > 0 ? off + rows.length : off - 1;
+        filters.offset.value = step > 0 ? pendingIndex : Math.max(0, off - 30);
+        refresh();
       }
     }return true;
   }
@@ -387,10 +447,16 @@ function navigate(key){
   if(!selected)return false;
   if(key==="Enter"){send({action:"paste",id:selected});return true;}
   if(key===" "&&panel.dataset.space==="true"){if(previewID===selected)closePreview();else openPreview(selected);return true;}
-  if(key==="Delete"||key==="Backspace"){confirmAction(en?"Delete this record?":"删除这条记录？").then(ok=>{if(ok)send({action:"delete",id:selected,confirmed:true,mode:currentTab});});return true;}
+  if(key==="Delete"||key==="Backspace"){
+    const id = selected, mode = currentTab;
+    confirmAction(en?"Delete this record?":"删除这条记录？").then(ok => {
+      if (ok) send({action:"delete", id, confirmed:true, mode});
+    });
+    return true;
+  }
   return false;
 }
-const editing=el=>!!el?.closest?.("input:not([type=hidden]),textarea,select,[contenteditable]");
+const editing=el=>!!el?.closest?.("input:not([type=hidden]),textarea,select,[contenteditable],dialog");
 document.addEventListener("pointerdown",e=>{if(e.button===0 && e.target.closest(".toolbar,.dialog-page header") && !e.target.closest("button,input,select,a,label,textarea"))send({action:"dragPanel"});if(editing(e.target))send({action:"editBegin"});});
 document.addEventListener("focusin",e=>{if(editing(e.target))send({action:"editBegin"});});
 document.addEventListener("focusout",e=>{if(editing(e.target)&&!editing(e.relatedTarget))send({action:"editEnd"});});
@@ -473,25 +539,34 @@ function decorate(){
     if (output && !output.textContent) output.textContent = colorEquivalents(value);
   });
 }
-let glintFrame = 0, glintTarget, lastPointer;
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+let glintFrame = 0, glintTarget, pointerX = 0;
+function clearGlint() {
+  cancelAnimationFrame(glintFrame);
+  glintFrame = 0;
+  glintTarget?.style.removeProperty("--mx");
+  glintTarget = null;
+}
 scroller?.addEventListener("pointermove", event => {
-  const row = event.target.closest(".record");
-  if (event.pointerType === "mouse" && event.buttons === 0 && row && row.dataset.id !== selected) {
-    pick(row.dataset.id);
+  if (event.pointerType !== "mouse" || event.buttons || $("#confirm").open) return;
+  const card = event.target.closest(".record");
+  if (card && card.dataset.id !== selected) {
+    const focusedRow = document.activeElement.closest(".record");
+    pendingIndex = null;
+    pick(card.dataset.id);
+    if (focusedRow && focusedRow !== card) scroller.focus({preventScroll:true});
   }
-  lastPointer = event;
-  if (glintFrame) return;
-  glintFrame = requestAnimationFrame(() => {
+  if (card !== glintTarget) clearGlint();
+  if (!card || reducedMotion.matches) return;
+  glintTarget = card;
+  pointerX = event.clientX;
+  if (!glintFrame) glintFrame = requestAnimationFrame(() => {
     glintFrame = 0;
-    const card = lastPointer.target.closest(".record");
-    if (glintTarget && card !== glintTarget) glintTarget.style.removeProperty("--mx");
-    glintTarget = card;
-    if (!card) return;
-    const rect = card.getBoundingClientRect();
-    card.style.setProperty("--mx", (lastPointer.clientX-rect.x)+"px");
-    card.style.setProperty("--my", (lastPointer.clientY-rect.y)+"px");
+    card.style.setProperty("--mx", (pointerX - card.getBoundingClientRect().left) + "px");
   });
 });
+scroller?.addEventListener("pointerleave", clearGlint);
+reducedMotion.addEventListener("change", clearGlint);
 let revealRequest, concealedBody;
 function endReveal(){
   revealRequest?.abort(); revealRequest=null;
