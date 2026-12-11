@@ -860,11 +860,11 @@ dialog .actions { margin-top: 16px; justify-content: flex-end; }
 .rich table { border-collapse: collapse; }
 .rich td, .rich th { border: 1px solid var(--divider); padding: 3px 6px; }
 .preview-image { display: block; max-width: min(640px, calc(100vw - 48px)); max-height: calc(100vh - 60px); object-fit: contain; border-radius: 9px; }
-.menu { display: grid; gap: 2px; padding: 5px; max-height: 100vh; overflow: auto; border-radius: 12px; }
+.menu { display: grid; gap: 2px; padding: 6px; max-height: 100vh; overflow: auto; border-radius: 14px; }
 .menu button {
   text-align: left;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   padding: 5px 10px;
   background: transparent;
   box-shadow: none;

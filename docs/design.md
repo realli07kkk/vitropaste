@@ -1,11 +1,12 @@
 # VitroPaste 界面设计契约
 
-本文档定义 VitroPaste 跨平台（macOS / Windows）界面的视觉、几何、材质与交互契约。后续涉及页面结构、样式、窗口玻璃或交互反馈的改动均应以此为基准；若有意调整既有设计约定，必须在同一变更中同步更新本文档。
+本文档定义 VitroPaste 跨平台（macOS / Windows）界面的视觉、几何、材质、卡片形态与交互契约。后续涉及页面结构、样式、窗口玻璃或交互反馈的改动均应以此为基准；若有意调整既有设计约定，必须在同一变更中同步更新本文档。
 
 关联代码入口：
 - 窗口半径与规格：`internal/shell/shell.go`
 - 原生玻璃着色与合成：`internal/shell/darwin/app_darwin.go`、`internal/shell/windows/compositor_windows.go`、`internal/shell/windows/glass_effect_windows.go`
-- 页面结构与模板：`internal/ui/pages/screens.templ`、`internal/ui/pages/model.go`、`internal/ui/router.go`
+- 窗口定位、外部收起与非激活导航：`internal/shell/darwin/position_darwin.go`、`internal/shell/darwin/outside_darwin.go`、`internal/shell/windows/position_windows.go`、`internal/shell/windows/navigation_windows.go`
+- 页面结构、卡片派生与安全预览：`internal/ui/pages/screens.templ`、`internal/ui/pages/model.go`、`internal/ui/router.go`、`internal/ui/card.go`、`internal/ui/link_preview.go`、`internal/core/richtext/render.go`
 - 样式与交互：`internal/ui/assets/glass.css`、`internal/ui/assets/app.js`
 
 ---
@@ -17,28 +18,53 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 1. **内容直接呼吸在玻璃上**：主列表摒弃“灰底板 + 实白厚卡片”的盒中盒结构，常态记录透明落底、仅以极细分割线区分，激活或悬停时再浮起高光玻璃层。
 2. **同心圆角与严格对齐**：所有嵌套容器遵循同心圆角与统一边距基准，避免圆角曲率冲突与错位。
 3. **内容优先、常态零噪声**：正文永远是第一视觉焦点；元信息降权、操作按钮按需显现，不铺满常驻线框图标。
-4. **双端单套实现**：macOS 与 Windows 共用同一套 HTML DOM 与主 CSS，仅通过 `data-platform` 覆盖少量材质对比度 Token，不维护两套平行 UI。
+4. **双端单套实现**：macOS 与 Windows 共用同一套 HTML DOM 与主 CSS，仅通过 `data-platform` 覆盖少量材质对比度 Token 与原生标题栏避让规则，不维护两套平行 UI。
 
 ---
 
-## 2. 几何、对齐与同心圆角契约
+## 2. 窗口规格、几何与同心圆角契约
+
+### 2.1 窗口规格与职责
+
+全部 7 个窗口标签定义在 `internal/shell/shell.go`：
+
+| 窗口标签 | 路由 | 默认尺寸（CSS px） | `Focusable` | `FitsContent` | 用途与备注 |
+| --- | --- | --- | --- | --- | --- |
+| `clipboard` | `/` | `966 × 595` | `false` | `false` | 主剪贴板浮窗；支持缩放（macOS 可调整窗口边框；Windows 右下角 `16×16` `HTBOTTOMRIGHT` 热区） |
+| `clipboard-preview` | `/preview` | `360 × 310` | `false` | `true` | 保留的独立预览窗口路由；当前主面板默认使用面板内居中 `#preview` 浮层 |
+| `preference` | `/preference` | `760 × 610` | `true` | `false` | 偏好设置（`.dialog-page`） |
+| `onboarding` | `/onboarding` | `620 × 470` | `true` | `false` | 首次引导（`.dialog-page.onboarding`） |
+| `update` | `/update` | `500 × 360` | `true` | `false` | 软件更新（`.dialog-page`） |
+| `context-menu` | `/context-menu` | `240 × 350` | `false` | `true` | 记录右键/更多操作菜单，按内容尺寸同步原生玻璃 |
+| `context-submenu` | `/context-submenu` | `220 × 260` | `false` | `true` | 移至分组二级菜单，按内容尺寸同步原生玻璃 |
+
+### 2.2 圆角与对齐基准
 
 | 要素 | 约定值 | 说明 |
 | --- | --- | --- |
-| 主窗口圆角 | `22px`（`shell.PanelRadius`） | 原生窗口裁切与 `main` 保持一致 |
-| 预览/浮层圆角 | `14px`（`shell.PreviewRadius`） | 与原生 `SyncPreviewGlass` 几何同步 |
-| 主面板水平内边距 | `10px` | `.toolbar` 与 `#scroll` 左右对齐一致 |
-| 内层容器圆角 | `12px` | 严格满足 `innerRadius = 22 - 10 = 12`（适用于 `.search-field` 与 `.record`） |
-| 工具按钮 / 操作按钮圆角 | `8px` / `7px` | 轻盈圆润，避免与外框形成尖锐反差 |
+| 主窗口圆角 | `22px`（`shell.PanelRadius`） | 原生窗口裁切（macOS 启用 `continuous` 曲率）与 `main` 保持一致 |
+| 确认弹窗圆角 | `16px` | `dialog` 模态确认框 |
+| 预览浮层 / 原生浮窗圆角 | `14px`（`shell.PreviewRadius`） | 主面板内联 `#preview`、右键菜单 `.menu`，以及 `FitsContent` 窗口原生 `SyncPreviewGlass` 裁切半径 |
+| 主面板水平内边距 | `10px` | `.toolbar`（`10px 10px 9px`）与 `#scroll`（`6px 10px 14px`）左右对齐一致 |
+| 内层容器圆角 | `12px` | 严格满足 `innerRadius = 22 - 10 = 12`（适用于 `.search-field`、`.record`、`.card`、`details`） |
+| 提示条圆角 | `10px` | 底部浮层 `#notice` |
+| 表单输入 / 录制按钮 / 预览图圆角 | `9px` | `input`、`select`、`textarea`、`.shortcut-capture`、`.preview-image` |
+| 工具按钮 / 菜单项 / 拖拽标 / 色块圆角 | `8px` | `.tool-icon`、`.menu button`（`14 - 6 = 8` 同心圆角）、`.brand-mark`、`.color-swatch` |
+| 行操作 / 缩略图 / 清除键圆角 | `7px` | `.record-actions button`、`.shortcut-clear`、`.record-image` |
+| 键帽 / 语义图标 / 来源图标圆角 | `6px` / `5px` / `3px` | `.shortcut-keys kbd` / `.semantic-icon` / `.meta-main img` |
+| 胶囊按钮与标签圆角 | `999px` | 通用 `button`、`.group-clear`、`.note-pill`、`.file-chip`、`.detail-meta` |
 
-硬性约束：
+### 2.3 几何与虚拟滚动硬性约束
+
 - **禁止使用 `corner-shape: squircle`**（WebKit 与 Chromium 支持不一致），禁止内层元素圆角大于外层容器圆角。
-- **虚拟滚动行高契约**：`.record` 的总占高（`height + margin-bottom`）必须精确等于 `--row-height`（当前为 `calc(var(--row-height, 104px) - 2px)` 与 `margin: 0 0 2px`），并与 `router.go` 的行高公式及 `app.js` 的虚拟滚动计算同步：
+- **虚拟滚动行高契约**：`.record` 的总占高（`height + margin-bottom`）必须精确等于 `--row-height`（CSS 为 `calc(var(--row-height, 104px) - 2px)` 与 `margin: 0 0 2px`；`app.js` 初始回退 `rangeHeight = 110`，首次 `layout()` 统一写入服务端下发的 `data-height`），并与 `router.go` 的行高公式同步：
   ```go
   max(80, 46+int(TextMaxLines)*20)
   ```
-- 缩略图在行内受内容区高度和缩略图高度设置共同限制。默认三行文字对应 106px。
-- **Windows 边缘光学折射安全区**：`compositor_windows.go` 在窗体四周绘制 `15 * scale` 折射带，列表左右留白与行内边距之和需保证文字不压在折射外缘。
+  - 默认 `TextMaxLines = 3` 对应 `106px`。行内边距 `8px 12px`、主副区 `gap: 5px`、页脚 `.meta` 固定 `22px`，因此 `.record-body` 实际可用高度约为 `rowHeight - 45px`（默认约 `61px`）。
+  - 缩略图（`.record-image`）受 `max-height: min(100%, var(--image-height, 64px))` 与 `max-width: 44%` 双重限制，不会撑破行高。
+  - 虚拟滚动单批分页默认 `limit = 30`；滚动接近当前窗口顶部（`first < offset + 2`）或底部（`first + visible > offset + count - 3`）时，向后/向前以 `max(0, first - 6)` 重新拉取片段并维持当前选中态。
+- **Windows 边缘光学折射安全区**：`compositor_windows.go` 仅对 `clipboard` 与 `clipboard-preview` 在窗体四周绘制 `15 * scale` 折射带（由外缘 `6px` `1.26×` 与过渡区 `9px` `1.09×` 两段共 24 块边缘视觉精灵组成，随 DPI 变化重建笔刷）。列表水平留白与行内边距之和（`10px + 12px = 22px`）须大于 `15px`，确保文字不压在折射带外缘。
 
 ---
 
@@ -46,66 +72,148 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 
 原生层负责实时背景模糊与折射，CSS 层只做干净的中性雾面、镜面高光与语义分层，**禁止在浅色模式下叠加重度灰蓝蒙层压死原生通透感**。
 
-### 3.1 原生层着色
-- **macOS**（`app_darwin.go`）：`NSGlassEffectView` 浅色 `tintColor` 使用纯净亮雾 `(0.98, 0.99, 1.0, 0.14)`，深色保持 `nil`；回退环境使用 `NSVisualEffectView`。
-- **Windows**（`glass_effect_windows.go`）：`GaussianBlur(26)` + `Saturation(1.42)` + 中性 tint（浅色 `0xfcfaf838`、深色 `0x18151244`）；无桌面采样时自动以 `0xb0` 不透明度兜底。
+### 3.1 原生层着色与合成
+- **macOS**（`app_darwin.go`）：
+  - 优先使用 `NSGlassEffectView`（`style = 0`）；前端解析实际明暗后通过 `glassTint` 同步着色，浅色 `tintColor` 为纯净亮雾 `sRGB(0.98, 0.99, 1.0, 0.14)`，深色保持 `nil`。
+  - 旧系统回退使用 `NSVisualEffectView`（`material = 13` HUDWindow、`blendingMode = 0` behindWindow、`state = 1` active）。
+  - `WKWebView` 关闭背景绘制（`drawsBackground = false`）并使用 `nonPersistentDataStore`；外观随偏好同步为 `NSAppearanceNameAqua`、`NSAppearanceNameDarkAqua` 或系统默认（`nil`）。
+- **Windows**（`glass_effect_windows.go`、`compositor_windows.go`、`webview_windows.go`）：
+  - 基于 `Windows.UI.Composition` 宿主背景采样：`GaussianBlur(26)` + `Saturation(1.42)` + 中性 tint（浅色 `0xfcfaf838`、深色 `0x18151244`，WinRT 小端低字节为 Alpha）；WebView2 通过 `ICoreWebView2CompositionController` 透明合成在其上方。
+  - 外阴影使用 `DropShadow`（`BlurRadius = 6`，`Color = 0x00000028`，内缩 `min(radius * 0.30, w/2, h/2)`，垂直偏移 `+2px`）。
+  - 无桌面背景采样时（如远程桌面或 DWM 宿主背景不可用），自动回退为纯色雾板并将不透明度提升至 `0xb0` 兜底。
 
-### 3.2 CSS 平台 Token 分层
-- **macOS（默认 `:root` / `:root[data-theme="dark"]`）**：依托系统自适应 vibrancy，`--panel` 保持轻薄清透中性雾层（浅色约 `28%~36%` 纯白雾，深色约 `32%~40%` 暗雾）。
-- **Windows（`:root[data-platform="windows"]`）**：因合成器为固定模糊与固定着色、无系统自适应调光，适度提高 `--panel` 中性雾面不透明度（浅色约 `52%~58%`，深色约 `58%~64%`），确保背后为纯黑编辑器或纯白网页时文字对比度稳定。
-- **镜面边缘与测试约束**：窗口外框以极轻 `--outer-edge` 与 `main::after` 的 `1px` `--shell-rim` 勾勒。渐变方向可单独调校。
+### 3.2 CSS 平台 Token 与对比度分层
+- **面板底雾（`--panel`）**：
+  - **macOS（默认 `:root` / `:root[data-theme="dark"]`）**：依托系统自适应 vibrancy，浅色叠加左上镜面高光（`44%` 白径向）与 `36% → 28%` 极轻纯白雾；深色叠加 `7%` 微亮径向与 `32% → 40%` 暗雾。
+  - **Windows（`:root[data-platform="windows"]`）**：因合成器为固定模糊与固定着色、无系统自适应调光，适度提高中性雾面不透明度：浅色左上 `62%` 高光 + `58% → 52%` 白雾；深色左上 `8%` 高光 + `58% → 64%` 暗雾，确保背后为纯黑编辑器或纯白网页时文字对比度稳定。
+- **选中行玻璃层（`--row-selected`）**：
+  - 浅色双端统一为 `39% → 19%` 亮玻璃渐变，配 `0.5px` 系统蓝微光与轻阴影；
+  - 深色 macOS 为 `15.5% → 9.5%` 亮雾，Windows 适度提高至 `17% → 11%`。
+- **文本与信息层级阶梯**：
+  - 浅色：`--ink` `88%` > `--source-ink` `72%` > `--timestamp` `60%` > `--muted` `50%` > `--muted-soft` `38%`（均为黑色不透明度）；
+  - 深色：`--ink` `92%` > `--source-ink` `80%` > `--timestamp` `68%` > `--muted` `54%` > `--muted-soft` `38%`（均为白色不透明度）。
+- **次级浮层与独立窗口底面**：
+  - `--island` 用于浮层、菜单、弹窗与折叠组（浅色 `90% → 84%` 亮磨砂，深色 `74% → 64%` 暗磨砂）；
+  - `--chrome-top` / `--chrome-bottom` 仅用于独立次级窗口（`.dialog-page`）的 `header` / `footer`（分别配合 `blur(22px)` / `blur(20px)`），主面板 `.toolbar` 保持完全透明底面。
+- **镜面边缘**：窗口外框以极轻 `1px` `--outer-edge` 与 `main::after`（`z-index: 4`）的 `1px` 镂空渐变 `--shell-rim` 勾勒；卡片/选中行通过 `::before` 镂空 `--rim` 勾勒。渐变方向可单独调校。
 
 ### 3.3 语义色
-- 主强调色 `--accent`：浅色 `#007AFF` / 深色 `#0A84FF`（焦点环、选中态微光、置顶态、菜单高亮、分组激活）。
+- 主强调色 `--accent`：浅色 `#007AFF` / 深色 `#0A84FF`（焦点环、选中态微光、置顶态、菜单高亮、分组激活、暂停态）。
 - 收藏色 `--star`：浅色 `#E59A00` / 深色 `#FFB82E`。
-- 危险操作色 `--danger`：浅色 `#E53935` / 深色 `#FF5B52`（仅在删除按钮悬停/聚焦或右键菜单删除项激活时显现）。
+- 危险操作色 `--danger`：浅色 `#E53935` / 深色 `#FF5B52`，辅以 `--danger-bg`（浅色 `11%` / 深色 `16%` 红色柔底，仅在删除按钮或快捷键清除按钮悬停/聚焦及右键删除项激活时显现）。
 
 ---
 
-## 4. 顶栏与图标契约
+## 4. 顶栏、次级窗口头尾与图标契约
 
-- **搜索框优先**：顶栏以 `.search-field`（高 `34px`，内置放大镜图标）为绝对视觉主角；常态为极轻内凹透明底（`--search-bg`），聚焦时浮起为清透亮面并叠加柔和 `--search-ring`。
-- 已选分组以可清除的短名称显示；搜索、分组或收藏无结果时提供清除筛选入口。
-- **拖拽入口**：左侧仅放置 `28×28` 极简层叠矢量标 `.brand-mark`（非 `<button>`，保留 `dragPanel` 窗口拖拽能力），不在主面板顶栏放厚重文字 Logo；独立设置/引导/更新窗口仍使用 `@brand`。
-- **功能分组**：筛选区（收藏过滤、自定义分组）与控制区（暂停采集、偏好设置）之间以 `1px × 14px` `.toolbar-divider` 分隔。
-- **图标一致性**：全部功能 SVG 统一 `viewBox="0 0 24 24"`、圆角端点与 `1.5px` 光学笔触（暂停双竖线 `1.85px` 保持同等视觉重量，更多按钮为三圆点实心），禁止混用过粗线条或 emoji 图标。
+### 4.1 主面板顶栏（`.toolbar`）
+- **搜索框优先**：顶栏以 `.search-field`（高 `34px`，内置 `.search-icon`）为绝对视觉主角；常态为极轻内凹透明底（`--search-bg`），聚焦时浮起为清透亮面（`--search-focus`）并叠加柔和 `--search-ring`。顶栏底部分割线通过 `.toolbar::after` 绘制左右内缩 `14px` 的 `1px` `--divider`。
+- **拖拽入口**：左侧仅放置 `28×28` 极简层叠矢量标 `.brand-mark`（非 `<button>`），不在主面板顶栏放厚重文字 Logo；`.brand-mark` 及 `.toolbar` 任意非交互空白区域左键按下均触发 `dragPanel` 拖动窗口。
+- **筛选区与控制区**：
+  - 筛选区包含「只看收藏」切换按钮（`.favorite-toggle`，激活时 `--star` 实心填充）与「自定义分组」选择器（`.filter-icon`，透明 `<select>` 覆盖在文件夹图标上；选中具体分组时显示 `--accent` 高亮、`--control-active` 底色及底部 `3.5px` 指示圆点）。
+  - 选中自定义分组后，紧随其后显示可清除短名称胶囊 `.group-clear`（`{分组名} ×`，`max-width: min(19vw, 115px)` 单行省略，点击清除分组并重聚焦搜索框）。
+  - 筛选区与控制区（暂停/恢复采集、偏好设置）之间以 `1px × 14px` `.toolbar-divider` 分隔。
+  - 搜索、分组、收藏或分类筛选无结果时，空状态按当前条件显示专属文案并提供「清除筛选」按钮；完全无历史记录时仅展示引导文案，不显示清除按钮。
+
+### 4.2 独立次级窗口（`.dialog-page`）
+- 偏好设置、首次设置、软件更新窗口沿用 `@brand`（纯 CSS 层叠标 `.brand::before` + `VitroPaste` + `.window-title`）与三段式 `header / section / footer` 布局，`section` 不加滚动边缘渐隐。
+- **平台标题栏适配**：macOS 下 `.dialog-page header` 固定 `padding-left: 82px` 避让系统红黄绿窗口按钮，并隐藏内置 `[data-action=close]`；Windows 下显示内置 `×` 关闭按钮。两端的 `.dialog-page header` 空白区均支持 `dragPanel` 拖拽。
+
+### 4.3 图标一致性契约
+禁止混用风格冲突的粗线框或 emoji 图标。全站矢量图标按尺寸与语义遵循如下光学规范：
+
+| 类别 | `viewBox` | 尺寸 | 笔触 / 填充约定 |
+| --- | --- | --- | --- |
+| 顶栏功能标（`.brand-mark`、`.tool-icon`） | `0 0 24 24` | `16px` / `15.5px` | 圆角端点 `1.5px` 线框；暂停双竖线补偿为 `1.85px`；暂停后播放三角 `.resume-mark` 与激活收藏星标为实心填充 |
+| 搜索放大镜（`.search-icon`） | `0 0 24 24` | `15px` | 线框补偿 `1.65px` |
+| 行内操作按钮（`.record-actions svg`） | `0 0 24 24` | `14px` | 线框 `1.5px`；更多按钮 `.dots-icon` 为三圆点实心；已收藏/已置顶按钮实心填充 |
+| 语义卡片矢量标（`.semantic-icon`） | `0 0 24 24` | `22px`（宽容器 `28px`） | 线框 `1.5px`（链接 / 邮箱 / 路径）；链接有缓存站点图标时替换为 `<img>` |
+| 小号状态与清除标（`.meta-lock` / `.shortcut-clear`） | `0 0 24 24` | `11.5px` / `13px` | 线框补偿 `1.7px` |
+| 非激活静态标识（`.status-dot`） | `0 0 24 24` | `12px` | 实心填充（`fill: currentColor; stroke: none`） |
+| 文件胶囊兜底图标（`.file-chip svg`） | `0 0 20 20` | `14px` | 实心填充（`fill: var(--muted)`），优先展示系统提取的 `/file-icon` 位图 |
 
 ---
 
-## 5. 列表项布局、层级与交互契约
+## 5. 列表项布局、内容形态与交互契约
 
 ### 5.1 内容优先与空间平衡
-- 每条 `.record` 采用 **`justify-content: center`** 垂直居中排布，`.record-body` 在上、`.meta` 在下，避免单行短文本下方出现大面积空白。
-- 正文字号 `13.5px`、行高 `1.44`、字重 `430`；代码/路径/色值使用系统等宽字体 `12.5px`。
-- 页脚 `.meta` 固定 `22px` 高、字号 `11.5px`：来源名 `.meta-source` 字重 `500`（`--source-ink`，对比度高于时间），类型与时间字重 `400`，时间使用独立的 `--timestamp` 提高对比度，数字统一开启 `font-variant-numeric: tabular-nums`。
+- 每条 `.record` 声明 `container-type: inline-size`，采用 **`justify-content: center`** 垂直居中排布，`.record-body` 在上、`.meta` 在下，避免单行短文本下方出现大面积空白。
+- 正文字号 `13.5px`、行高 `1.44`、字重 `430`、字距 `-0.01em`、最大可读宽度 `82ch`（`white-space: pre-wrap; overflow-wrap: anywhere`）；代码、结构化文本、路径副标与色值使用系统等宽字体 `12.5px`。
+- 页脚 `.meta` 固定 `22px` 高、字号 `11.5px`：来源图标（`14×14`）、来源名 `.meta-source` 字重 `500`（`--source-ink`）、类型标签 `.meta-kind` 字重 `400`（`--muted-soft`）、时间戳 `.meta-time` 使用独立 `--timestamp` 提高对比度，数字统一开启 `font-variant-numeric: tabular-nums`。
 
-### 5.2 元信息降噪规则
+### 5.2 内容形态与容器响应式契约（`@container (min-width: 560px)`）
+主列表根据记录类型与语义派生 6 种卡片主体，窄容器（`< 560px`）纵向紧凑排布，宽容器（`≥ 560px`）切为水平主副分栏并解锁 `.wide-detail` 与 `.detail-meta`：
+
+1. **普通文本与结构化文本**：多行截断展示（`-webkit-line-clamp: var(--lines, 3)`）。对 10/13 位 Unix 时间戳（旁显本地格式化时间）、JSON 对象（旁显键数）与数组、JWT（旁显 `JWT`）、标准 5 字段 Cron（旁显简明调度释义）及常见代码/命令前缀自动启用 `.monospace`；旁显语境 `.record-context` 仅在宽容器右侧展示（`max-width: 28%`）。
+2. **图片记录（`.image-row`）**：左侧缩略图（`/image/{id}?thumbnail=1`），右侧 `.image-info` 展示规格标题（如 `1920 × 1080 · PNG · 248 KiB`）、宽容器下展示方向副标（横向/纵向/正方形）及备注胶囊。
+3. **颜色记录（`.color-row`）**：棋盘格透明底纹 `.color-swatch`（窄 `32×26px` / 宽 `44×32px`）通过 CSSOM `--swatch` 填充校验后色值，旁显原色值 `<code>`；宽容器右侧通过浏览器 Canvas 实时换算显示等价格式 `.color-equivalents`（Hex / RGB / HSL 互转，多色渐变不生成单值等价）。
+4. **文件列表（`.file-chips`）**：按 `Display.FileMaxCount`（默认 3）展示 `.file-chip` 胶囊，超出部分以 `+N` 胶囊折叠；宽容器右侧 `.record-context` 显示总项数与公共目录（家目录缩写为 `~`）。
+5. **语义结构化记录（`.semantic-row`：链接 / 邮箱 / 本地路径）**：
+   - **链接（`url`）**：默认展示缓存网页标题与站点图标（`/link-icon/{id}`），未命中缓存或关闭联网加载时回退为精简域名/路径标题与矢量链接标；副标题展示自动剔除 `utm_*`、`fbclid`、`gclid` 追踪参数后的网址。
+   - **邮箱（`email`）**：矢量信封标 + 邮箱地址。
+   - **本地路径（`path`）**：矢量文件夹标 + 文件名主标 + 精简等宽目录副标，宽容器右侧 `.record-context` 补充大写扩展名。
+6. **备注胶囊与敏感遮盖**：
+   - 备注（`.note-pill`）在窄容器下置于正文下方，文本记录自动压缩行数 `max(1, var(--lines) - 1)`，语义记录自动隐藏副标题；宽容器下移至右侧（`max-width: 28%`）并恢复完整行数与语义副标题。
+   - 开启「遮盖敏感内容」（`redactSecrets`）时，敏感记录在列表、搜索、卡片派生、图片路由与链接缓存中全面遮盖（仅显示「敏感内容已遮盖」，不派生任何标题、色块、文件胶囊、备注或锁图标）；关闭 `redactSecrets` 时正常显示内容，并在 `.meta-main` 中常驻展示 `.meta-lock` 锁图标提醒。
+
+### 5.3 元信息降噪规则
 - 有来源应用名（`Card.Source != ""`）时，普通文本省略冗余的 `文本 ·` 前缀；图片、文件或无来源记录保留类型标签。
-- 列表时间戳按本地时间分层格式化：当日显示 `HH:MM`，当年非当日显示 `MM-DD HH:MM`，跨年显示 `YYYY-MM-DD HH:MM`；完整 `Card.Meta` 继续保留供预览浮层与兼容场景使用。
-- 扩展信息 `.detail-meta`（行数、字数、格式、复用次数、分组）在宽容器（`@container (min-width: 560px)`）以极轻圆角标签紧随元信息展示。
+- 列表时间戳按本地时间分层格式化：当日显示 `HH:MM`，当年非当日显示 `MM-DD HH:MM`，跨年显示 `YYYY-MM-DD HH:MM`；列表中 `Card.Meta` 保留完整 `类型 · 来源 · MM-DD HH:MM` 供兼容使用，预览浮层仅在非图片记录顶部显示类型标签。
+- 扩展信息 `.detail-meta`（富文本格式 `HTML`/`RTF`、行数、字数、复用次数 `×N`、未按该分组筛选时的所属分组名）在宽容器（`≥ 560px`）以极轻圆角胶囊紧随元信息展示（`max-width: 44%`）。
 
-### 5.3 分割线、选中态与按需操作区
+### 5.4 分割线、选中态、按需操作区与键鼠交互
 - **分割线**：常态 `.record::after` 绘制左右内缩 `12px` 的 `1px` `--row-divider`；末尾项、悬停/选中项以及紧邻悬停/选中项上方的一项自动隐藏分割线，保证高光玻璃层边界干净。
-- **选中态**：`.record.selected` 浮起通透玻璃高光（浅色 `--row-selected` + `0.5px` 系统蓝微光与轻阴影；深色半透明亮玻璃层），浅色中央填充为 39% 至 19%。指针光仅在选中行的上边缘移动，离开后清除，减少动态效果时保持静态边光。鼠标移到记录上即选中并更新粘贴目标，保留搜索框输入焦点；方向键也能改选，跨页后继续聚焦或播报新记录。键盘焦点环向内错开镜面边，只有选中行的操作按钮进入 Tab 顺序。
-- **操作按钮按需显现**：`.record-actions` 常态 `opacity: 0; pointer-events: none`，仅在 `.record.selected`、`:hover` 或 `:focus-within` 时平滑淡入，且不触发行内布局抖动。
-- **静态状态标识**：非激活行右侧通过 `.status-marks` 展示极简已置顶/已收藏小图标，激活时与 `.record-actions` 交叉淡入淡出；敏感记录锁图标留在 `.meta-main` 中常驻可见。
+- **选中态与指针边光**：`.record.selected` 浮起通透玻璃高光；指针光（`80px × 12px` `--glint`）仅在鼠标悬停于选中行且未按住按键、未打开确认框时沿上边缘经 `requestAnimationFrame` 跟随，离开或面板隐藏后立即清除，`prefers-reduced-motion: reduce` 下保持静态边光。
+- **悬停与键盘选中**：
+  - 鼠标移到记录上即选中并更新粘贴目标，且不抢走搜索框输入焦点（若原焦点在另一条记录上则移回 `#scroll`）。
+  - `↑` / `↓` 切换选中并支持跨虚拟滚动页加载（切换后聚焦目标行；若搜索框持有焦点则向 `#selection-status` 播报新记录摘要）。
+  - `Enter` 粘贴当前选中项（若搜索防抖或列表请求尚未返回，自动入队 `queuedEnter`，结果就绪后立即粘贴）。
+  - `Space` 切换预览（受 `preview.spaceEnabled` 控制，输入态与按钮聚焦态不拦截）；`Delete` / `Backspace` 弹出删除确认框；`Esc` 优先关闭预览浮层，否则隐藏面板；`⌘F` / `Ctrl+F` 或非编辑态 `/` 聚焦搜索框。
+  - 键盘焦点环向内错开镜面边（`.record:focus-visible` `outline-offset: -3px`，`.record-actions button:focus-visible` `outline-offset: -2px`），仅选中行的操作按钮设置 `tabIndex = 0` 进入 Tab 顺序。
+- **操作按钮按需显现**：`.record-actions` 常态 `opacity: 0; pointer-events: none; transform: translateX(3px)`，仅在 `.record.selected`、`:hover` 或 `:focus-within` 时平滑淡入归位，且不触发行内布局抖动。按钮由前置「收藏」+ 可配置动作集（按 `itemActions` 与 `itemActionOrder` 过滤排序并按类型动态裁剪）+ 后置「更多菜单」组成。
+- **静态状态标识**：非激活行右侧通过 `.status-marks` 展示极简已置顶/已收藏实心小图标，激活时与 `.record-actions` 交叉淡入淡出。
+- **点击、右键与原生拖放**：单击/双击行为遵循 `autoPaste`，中键遵循 `middleClick`，右键打开原生 `ContextMenu`（可展开 `ContextSubmenu` 改分组及内联编辑备注），拖动 `.record` 拦截 HTML5 拖拽并触发原生系统拖放（向外部应用传递文本、文件列表或图片文件）。
 
 ---
 
-## 6. 滚动、浮层与约束边界
+## 6. 滚动、浮层、窗口交互与约束边界
 
-- **边缘渐隐与滚动条**：`#scroll` 仅在对应方向还有未展示内容时使用柔和的边缘渐隐；所有滚动区域使用双端一致的 `8px` 透明轨道 + `4px` 视觉宽度的圆角悬浮滑块（悬停显现）。
-- 仅图片记录支持悬停预览。链接记录默认在胶囊中直接展示网页标题、站点图标与网址；用户可在「历史与预览」关闭联网加载。
-- **次级浮层一致性**：`#preview` 预览浮层、`.menu` 右键菜单、`dialog` 确认框、`#notice` 提示条与设置页分组 `details` 统一使用 `--island` 磨砂玻璃语义；右键菜单悬停态采用系统强调色（普通项 `--accent`，删除项 `--danger`）。
-- **快捷键录制器**：偏好设置与首次引导页中的全局快捷键均采用 `.shortcut-recorder` 按键录制交互（不再手填文本）；macOS 以紧凑符号键帽（`⌃ ⌥ ⇧ ⌘`）呈现，Windows 以文字键帽（`Ctrl + Alt + Shift + Win`）呈现。录制态高亮 `--accent` 焦点环并通知原生壳（`shortcutRecord`）临时挂起全局热键，防止已注册快捷键截断录制；按键捕获使用 `KeyboardEvent.code`（规避 macOS Option 死键与输入法干扰），支持 `Esc` 取消、`Backspace/Delete` 或清除按钮清空。
-- **安全与无障碍**：
-  - 严守既有 CSP（无内联样式、无内联脚本），动态色值必须经校验后通过 CSSOM（`--swatch`）设置，图片走同源路由。
-  - 所有交互控件必须支持键盘导航与 `:focus-visible` 焦点环；`prefers-reduced-motion: reduce` 下禁用全部过渡动画。
+### 6.1 边缘渐隐与滚动条
+- `#scroll` 通过滚动事件与 `ResizeObserver` 动态维护 `data-above` / `data-below`，仅在对应方向仍有未展示内容时分别启用顶部 `18px` / 底部 `24px` 边缘渐隐。
+- `#scroll`、`#preview` 与 `.dialog-page section` 使用双端一致的 `8px` 透明轨道 + `4px` 视觉宽度的圆角悬浮滑块（常态透明、容器悬停显现）。
+
+### 6.2 预览浮层与联网链接元数据
+- **主面板内联居中预览（`#preview`）**：居中悬浮于主面板内（`width: min(540px, calc(100% - 32px))`，`max-height: calc(100% - 48px)`，`border-radius: 14px`，`backdrop-filter: blur(30px) saturate(160%)`）；不放置底部复制/关闭按钮，双击非控件区域直接粘贴当前预览记录。
+- **图片预览**：仅图片记录支持鼠标悬停延迟预览（受 `preview.imageHoverEnabled` 与 `300 / 500 / 1000 ms` 延迟配置控制，悬停操作按钮区不触发；指针移出记录后延迟 `240ms` 收起，移入 `#preview` 保持、移出即关；滚动或面板隐藏时立即关闭）。图片预览自动按图像尺寸收缩容器（`padding: 6px`、隐藏类型 `<small>`，`.preview-image` 上限 `min(640px, calc(100vw - 48px)) × calc(100vh - 60px)`）。
+- **文本与敏感记录预览**：通过 `Space` 或右键菜单打开；支持底部的 `#preview-mode` 切换「格式化」（HTML 经 `bluemonday` 白名单清洗、RTF 解析基础字符与段落样式、纯文本转义 `<pre>`）、「原文」（受 `showOriginalPreview` 控制）与「Markdown」（`goldmark` 渲染后经 `bluemonday` 清洗）。遮盖中的敏感记录提供「按住显示原文（`#reveal`）」交互，按住左键或 `Space`/`Enter` 时仅对当前选中项发起 `?reveal=1&id=...` 瞬时显示，松开、失焦、切项或隐藏窗口立即还原并中止请求。
+- **链接元数据边界**：公开非敏感链接默认在卡片中后台抓取并缓存网页标题与站点图标（内容哈希 PNG，经 `/link-icon/{id}` 同源输出），用户可在「历史与预览」关闭联网加载；关闭后立即取消抓取队列且相关路由返回 `404`。
+
+### 6.3 次级浮层与提示一致性
+- `#preview`、`dialog` 确认框、`#notice` 底部提示条、`.menu` 右键菜单与设置页折叠组 `details` 统一使用 `--island` 磨砂玻璃语义（其中 `dialog`/`#notice`/`.menu`/`details` 共用 `blur(24px) saturate(150%)` 与 `--card-shadow`）。
+- 右键菜单悬停与键盘聚焦态采用系统强调色白字（普通项 `--accent`，删除项 `--danger`）。
+- `#notice` 居中悬浮于底部 `10px`，默认 `5s` 自动消失；macOS 粘贴权限被拒时附加「打开授权设置」快捷按钮。
+
+### 6.4 快捷键录制器（`.shortcut-recorder`）
+- 偏好设置与首次引导页中的全局快捷键均采用按键录制交互（不再手填文本）；macOS 以紧凑符号键帽（`⌃ ⌥ ⇧ ⌘`）呈现，Windows 以文字键帽（`Ctrl + Alt + Shift + Win`）呈现，引导页底部摘要同步按当前平台键帽语义渲染。
+- 录制态高亮 `--accent` 焦点环并通知原生壳（`shortcutRecord`）临时挂起全局热键，防止已注册快捷键截断录制；按住修饰键时实时展示当前修饰键帽 + `…`。
+- 按键捕获使用 `KeyboardEvent.code`（规避 macOS Option 死键与输入法干扰），仅允许 `A–Z`、`0–9`、`Space`、`F1–F12`（除 `F1–F12` 外必须带至少一个修饰键）；支持 `Esc` 取消、`Backspace`/`Delete` 或清除按钮清空、同页快捷键去重校验，并在窗口失焦、隐藏或切换语言时自动退出录制并恢复热键绑定。
+
+### 6.5 窗口定位、非激活焦点与生命周期
+- **定位策略**：支持屏幕中央（`center`）、记住位置与尺寸（`remember`）、跟随鼠标（`followCursor`），均按光标所在显示器的可用工作区裁剪边界。
+- **焦点与外部点击收起**：
+  - macOS：`clipboard` 与 `context-menu` 使用非激活 `VitroPasteKeyPanel`（`makeKeyWindow` 支持悬停跟踪与搜索键入而不抢占前台应用激活态）；面板可见期间注册本地 + 全局 `NSEvent` monitor，点击剪贴板家族窗体之外即收起面板及子浮窗。
+  - Windows：`clipboard` 为 `WS_EX_NOACTIVATE` 非激活浮窗，常态通过 `WH_KEYBOARD_LL` 转发导航键、通过 `WH_MOUSE_LL` 监测外部点击收起；点击或聚焦输入控件时通过 `editBegin` / `editEnd` 切换编辑态。
+- **轻量模式**：开启 `lightweightMode` 时，除主面板外的窗口隐藏满 `idleDestroySeconds`（最小 `5s`，默认 `60s`）后自动释放（macOS 销毁窗体，Windows 释放 WebView2 控制器）。
+
+### 6.6 安全与无障碍边界
+- 严守既有 CSP（`default-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'`、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`、HTMX `allowEval: false`），无内联样式与内联脚本；双端内存资源处理器严格校验同源（`vitropaste://app` / `https://vitropaste.local`）。
+- 动态色值必须先经服务端正则与安全字符校验，再通过 CSSOM（`--swatch`）设置；所有图片与图标均经同源路由提供。
+- 所有交互控件必须支持键盘导航与 `:focus-visible` 焦点环，状态反馈使用 `aria-live="polite"`；`prefers-reduced-motion: reduce` 下禁用全部 CSS 过渡动画并关闭指针边光追踪。
 
 ---
 
 ## 7. 变更与同步流程
 
-1. 调整界面视觉、圆角、行高、材质透明度或新增组件形态时，先核对本契约，避免破坏同心几何、双端对比度与常态降噪原则。
+1. 调整界面视觉、圆角、行高、材质透明度、卡片形态或交互行为时，先核对本契约，避免破坏同心几何、双端对比度与常态降噪原则。
 2. 如需修改契约本身，在同一次提交中更新 `docs/design.md` 的对应章节与数值表。
 3. 改动 `internal/ui/pages/screens.templ` 后必须执行 `make generate`，提交前执行 `make check` 验证双端四架构构建与测试。

@@ -66,7 +66,7 @@ codesign --verify --all-architectures --deep --strict "$installed" &&
 pgrep -fl '^/Applications/VitroPaste[.]app/Contents/MacOS/vitropaste([[:space:]]|$)'
 ```
 
-版本号可能连续多次相同，`cmp` 能确认实际安装了本次构建。按本次改动验证用户操作。例如修改预览时，可在空白编辑器中放好光标，呼出历史窗口，用测试文本验证悬停、移出收起、双击粘贴以及插入位置。验收通过后可清理 `$build_dir`，保留旧版备份。
+版本号可能连续多次相同，`cmp` 能确认实际安装了本次构建。按本次改动验证用户操作。例如修改预览时，可在空白编辑器中放好光标，呼出历史窗口，用测试图片验证悬停预览与移出收起，用测试文本验证空格预览、双击粘贴以及插入位置。验收通过后可清理 `$build_dir`，保留旧版备份。
 
 ## 4. 需要回退时
 
