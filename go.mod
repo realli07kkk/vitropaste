@@ -6,9 +6,16 @@ require (
 	github.com/a-h/templ v0.3.1118
 	github.com/ebitengine/purego v0.11.3
 	github.com/go-macos/objc v0.13.0
+	github.com/mozillazg/go-pinyin v0.21.0
+	github.com/ncruces/go-sqlite3 v0.32.0
 	github.com/zzl/go-com v1.5.0
 	github.com/zzl/go-webview2 v0.0.0-20230129130204-9df4a7d166d5
 	github.com/zzl/go-win32api/v2 v2.1.0
 	github.com/zzl/go-winrtapi v1.0.0
 	golang.org/x/sys v0.50.0
+)
+
+require (
+	github.com/ncruces/julianday v1.0.0 // indirect
+	github.com/tetratelabs/wazero v1.11.0 // indirect
 )

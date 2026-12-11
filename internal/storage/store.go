@@ -1,0 +1,55 @@
+// Package storage 管理本地剪贴板历史数据库。
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/ncruces/go-sqlite3"
+	"github.com/ncruces/go-sqlite3/driver"
+	_ "github.com/ncruces/go-sqlite3/embed"
+)
+
+type Store struct {
+	db *sql.DB
+}
+
+// Open 打开调用方明确指定的数据库路径，并在返回前完成兼容性检查及迁移。
+func Open(ctx context.Context, path string) (*Store, error) {
+	if path == "" {
+		return nil, errors.New("empty history database path")
+	}
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return nil, err
+	}
+	db, err := driver.Open(path, func(conn *sqlite3.Conn) error {
+		return conn.Exec("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL")
+	})
+	if err != nil {
+		return nil, err
+	}
+	// 历史库只有一个可写连接，避免 Windows 上的多连接 WAL 写竞争。
+	db.SetMaxOpenConns(1)
+	var mode string
+	if err = db.QueryRowContext(ctx, "PRAGMA journal_mode=WAL").Scan(&mode); err == nil && mode != "wal" {
+		err = fmt.Errorf("could not enable WAL: journal mode %q", mode)
+	}
+	if err == nil {
+		err = migrate(ctx, db, path)
+	}
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("open history database %q: %w", path, err)
+	}
+	return &Store{db: db}, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }

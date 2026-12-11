@@ -30,3 +30,15 @@ Windows 需要 WebView2 Runtime，并在可执行文件旁放置同架构的 `We
 - macOS 已在 Apple Silicon 上运行真实 WKWebView，检查主窗 22 pt 圆角、预览 16 pt 圆角、预览几何、资源请求和主题往返。旧版系统的 NSVisualEffectView 回退仍待实测。
 - Windows 已实现非激活窗口、Composition WebView2、HostBackdrop、GaussianBlur、中性灰阶 Composite 叠层、圆角裁剪和预览局部定位。失焦采样、远程桌面回退、鼠标转发及与 macOS 的视觉对齐仍待 Windows 真机验收。
 - Windows 的 14 px 边缘折射和独立阴影层尚待实现。微软将 DisplacementMapEffect 列为 Windows.UI.Composition 不支持的效果，需要另行验证折射的渲染路径。[Win2D 效果文档](https://microsoft.github.io/Win2D/WinUI2/html/T_Microsoft_Graphics_Canvas_Effects_DisplacementMapEffect.htm)
+
+## M2 仓储开发
+
+`internal/storage.Open` 接收明确的数据库路径，创建或升级历史库。迁移使用 SQLx 兼容的版本记录及 SHA-384 校验和。升级已有版本时先生成同目录的 `.pre-upgrade` 快照；快照失败会记录日志并继续迁移。
+
+`Store.BackfillPinyin` 按批次补齐历史记录的全拼和首字母，保留原始更新时间。`Store.Search` 按关键词长度选择 FTS5 trigram 或转义 LIKE，先返回置顶记录。桌面演示目前仍使用内嵌示例，仓储测试使用独立临时数据库。
+
+可使用下列命令复测 5 万条合成短文本记录上的分页查询。
+
+```sh
+CGO_ENABLED=0 go test -run '^$' -bench BenchmarkSearch50k ./internal/storage
+```
