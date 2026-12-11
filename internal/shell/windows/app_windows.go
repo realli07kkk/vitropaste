@@ -3,9 +3,14 @@
 package windows
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/realli07kkk/vitropaste/internal/desktop"
+	"github.com/realli07kkk/vitropaste/internal/instance"
+	native "github.com/realli07kkk/vitropaste/internal/platform/windows"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -23,19 +28,29 @@ import (
 )
 
 type app struct {
-	router  http.Handler
-	windows map[win32.HWND]*window
-	preview *window
-	err     error
-	dark    *bool
+	hooks     panelHooks
+	env       *wv2.ICoreWebView2Environment
+	e3        *wv2.ICoreWebView2Environment3
+	router    http.Handler
+	windows   map[win32.HWND]*window
+	preview   *window
+	err       error
+	dark      *bool
+	session   *desktop.Session
+	board     *native.Board
+	clipboard *window
+	target    win32.HWND
+	tray      win32.NOTIFYICONDATAW
+	last      uint64
 }
 
 var _ shell.Window = (*window)(nil)
 
 type window struct {
-	app   *app
-	hwnd  win32.HWND
-	label shell.WindowLabel
+	initializing, requested bool
+	app                     *app
+	hwnd                    win32.HWND
+	label                   shell.WindowLabel
 	*scene
 	comp          *wv2.ICoreWebView2CompositionController
 	controller    *wv2.ICoreWebView2Controller
@@ -45,7 +60,7 @@ type window struct {
 	trackingMouse bool
 }
 
-func Run(router http.Handler) error {
+func Run(start desktop.Startup) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -64,7 +79,7 @@ func Run(router http.Handler) error {
 	defer com.UninitializeContext()
 	scope := com.NewScope()
 	defer scope.Leave()
-	a := &app{router: router, dark: systemDark(), windows: make(map[win32.HWND]*window)}
+	a := &app{dark: systemDark(), windows: make(map[win32.HWND]*window)}
 	err = checked(func() {
 		dispatcher()
 		c := compositor()
@@ -79,12 +94,17 @@ func Run(router http.Handler) error {
 			return
 		}
 		dpi := float64(win32.GetDpiForSystem()) / 96
-		for _, label := range []shell.WindowLabel{shell.Clipboard, shell.Preview} {
-			x, y, width, height := 160, 120, 420, 540
+		for _, spec := range shell.Windows {
+			label := spec.Label
+			x, y, width, height := 160, 120, spec.Width, spec.Height
 			if label == shell.Preview {
-				x, y, width, height = 490, 170, 360, 310
+				x, y = 490, 170
 			}
-			h, e := win32.CreateWindowEx(win32.WS_EX_NOREDIRECTIONBITMAP|win32.WS_EX_NOACTIVATE|win32.WS_EX_TOOLWINDOW, class, win32.StrToPwstr(shell.Name), win32.WS_POPUP, int32(float64(x)*dpi), int32(float64(y)*dpi), int32(float64(width)*dpi), int32(float64(height)*dpi), 0, 0, inst, nil)
+			ex := win32.WS_EX_NOREDIRECTIONBITMAP | win32.WS_EX_TOOLWINDOW
+			if !spec.Focusable {
+				ex |= win32.WS_EX_NOACTIVATE
+			}
+			h, e := win32.CreateWindowEx(ex, class, win32.StrToPwstr(shell.Name), win32.WS_POPUP, int32(float64(x)*dpi), int32(float64(y)*dpi), int32(float64(width)*dpi), int32(float64(height)*dpi), 0, 0, inst, nil)
 			if h == 0 {
 				a.err = fmt.Errorf("CreateWindowEx: %v", e)
 				return
@@ -93,6 +113,9 @@ func Run(router http.Handler) error {
 			hr, _, _ := windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute").Call(uintptr(h), 17, uintptr(unsafe.Pointer(&enabled)), 4)
 			w := &window{hwnd: h, app: a, label: label, scene: newScene(c, h, int32(hr) >= 0, label)}
 			a.windows[h] = w
+			if label == shell.Clipboard {
+				a.clipboard = w
+			}
 			if label == shell.Preview {
 				a.preview = w
 			}
@@ -113,6 +136,18 @@ func Run(router http.Handler) error {
 	if a.err != nil {
 		return a.err
 	}
+	a.session, a.router, err = start()
+	if err != nil {
+		return err
+	}
+	a.board, err = native.NewBoard(a.clipboard.hwnd)
+	if err != nil {
+		return err
+	}
+	if err = a.installSystem(); err != nil {
+		return err
+	}
+	defer a.removeSystem()
 	dir, err := paths.DevWebViewDir()
 	if err != nil {
 		return err
@@ -122,8 +157,18 @@ func Run(router http.Handler) error {
 			check("WebView2 environment", int32(hr))
 			scope.AddComPtr(env, true)
 			e3 := qi[wv2.ICoreWebView2Environment3](env, &wv2.IID_ICoreWebView2Environment3)
+			a.env, a.e3 = env, e3
 			for _, w := range a.windows {
-				w.initialize(env, e3)
+				if w.label == shell.Clipboard || w.label == shell.Preview || w.requested {
+					w.initialize(env, e3)
+				}
+			}
+			if !a.session.Launch.AutoLaunch {
+				if !a.session.Settings().Onboarding.Completed {
+					a.show(a.byLabel(shell.Onboarding))
+				} else {
+					a.show(a.clipboard)
+				}
 			}
 		})
 	}, true)
@@ -172,7 +217,7 @@ func (w *window) resize() {
 	size := winrt.Vector2{X: float32(r.Right), Y: float32(r.Bottom)}
 	w.setSize(w.root, size)
 	w.setSize(w.web, size)
-	if w.label == shell.Clipboard {
+	if w.label != shell.Preview {
 		w.rect = shell.Rect{Width: float64(r.Right) / scale, Height: float64(r.Bottom) / scale}
 		w.place(w.rect, shell.PanelRadius, scale)
 	} else {
@@ -207,6 +252,58 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 		return win32.DefWindowProc(h, m, wp, lp)
 	}
 	switch m {
+	case win32.WM_SHOWWINDOW:
+		if w.label == shell.Clipboard {
+			a.hooks.set(wp != 0, false)
+		}
+	case navMessage:
+		if w.view != nil && win32.IsWindowVisible(h) != 0 {
+			key, _ := json.Marshal(navKeys[uint32(wp)])
+			w.Emit(w.label, "navigation", key)
+		}
+		return 0
+	case outsideMessage:
+		if w.label == shell.Clipboard {
+			win32.ShowWindow(h, win32.SW_HIDE)
+			win32.ShowWindow(a.preview.hwnd, win32.SW_HIDE)
+		}
+		return 0
+	case win32.WM_CLIPBOARDUPDATE:
+		if a.board == nil {
+			return 0
+		}
+		if seq := a.board.Sequence(); seq != a.last {
+			a.last = seq
+			r, err := a.session.Capture(context.Background(), a.board)
+			if err != nil {
+				slog.Warn("clipboard read", "error", err)
+			} else if r.ID != "" {
+				a.changed()
+			}
+		}
+		return 0
+	case win32.WM_TIMER:
+		if a.session != nil {
+			a.session.Tick(func(r instance.Request) {
+				if r.Backup != "" {
+					a.show(a.byLabel(shell.Preference))
+				} else {
+					a.show(a.clipboard)
+				}
+			})
+		}
+		return 0
+	case win32.WM_HOTKEY:
+		switch wp {
+		case 1, 3:
+			a.toggle()
+		case 2:
+			a.show(a.byLabel(shell.Preference))
+		}
+		return 0
+	case trayMessage:
+		a.trayEvent(uint32(lp))
+		return 0
 	case win32.WM_SETTINGCHANGE:
 		if dark := systemDark(); dark != nil {
 			a.dark = dark
@@ -215,11 +312,7 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 			}
 		}
 	case win32.WM_CLOSE:
-		if w.label == shell.Preview {
-			win32.ShowWindow(h, win32.SW_HIDE)
-		} else {
-			win32.PostQuitMessage(0)
-		}
+		win32.ShowWindow(h, win32.SW_HIDE)
 		return 0
 	case win32.WM_SIZE:
 		w.resize()
@@ -231,7 +324,14 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 		}
 		return 0
 	case win32.WM_MOUSEACTIVATE:
-		return win32.LRESULT(win32.MA_NOACTIVATE)
+		ex, _ := win32.GetWindowLongPtrW(h, win32.GWL_EXSTYLE)
+		if ex&uintptr(win32.WS_EX_NOACTIVATE) != 0 {
+			return win32.LRESULT(win32.MA_NOACTIVATE)
+		}
+	case win32.WM_SETFOCUS:
+		if w.controller != nil {
+			w.controller.MoveFocus(0)
+		}
 	case win32.WM_SETCURSOR:
 		if w.comp != nil {
 			var c win32.HICON

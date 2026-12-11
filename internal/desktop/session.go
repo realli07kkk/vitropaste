@@ -1,0 +1,50 @@
+package desktop
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/realli07kkk/vitropaste/internal/instance"
+	"github.com/realli07kkk/vitropaste/internal/library"
+)
+
+type Startup func() (*Session, http.Handler, error)
+
+type Session struct {
+	*Engine
+	Primary                *instance.Primary
+	Launch                 instance.Request
+	PendingBackup          string
+	nextCheck, lastCleanup time.Time
+}
+
+func NewSession(lib *library.Library, p *instance.Primary, launch instance.Request) *Session {
+	return &Session{Engine: &Engine{Library: lib}, Primary: p, Launch: launch, PendingBackup: launch.Backup}
+}
+func (s *Session) Tick(show func(instance.Request)) {
+	now := time.Now()
+	if now.Before(s.nextCheck) {
+		return
+	}
+	s.nextCheck = now.Add(500 * time.Millisecond)
+	if s.Primary != nil {
+		if err := s.Primary.Drain(func(r instance.Request) error {
+			if r.Backup != "" {
+				s.PendingBackup = r.Backup
+			}
+			show(r)
+			return nil
+		}); err != nil {
+			slog.Error("read launch request", "error", err)
+		}
+	}
+	hours := s.Settings().Clipboard.History.CleanupIntervalHours
+	if s.lastCleanup.IsZero() || hours > 0 && now.Sub(s.lastCleanup).Hours() >= float64(hours) {
+		s.lastCleanup = now
+		if err := s.Cleanup(context.Background()); err != nil {
+			slog.Error("history cleanup", "error", err)
+		}
+	}
+}

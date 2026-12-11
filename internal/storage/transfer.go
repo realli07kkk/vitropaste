@@ -199,3 +199,9 @@ func (s *Store) Apps(ctx context.Context) ([]SourceApp, error) {
 	}
 	return apps, rows.Err()
 }
+
+func (s *Store) AppIcon(ctx context.Context, id string) (*string, error) {
+	var name *string
+	err := s.db.QueryRowContext(ctx, "SELECT icon_file FROM clipboard_apps WHERE id=?", id).Scan(&name)
+	return name, err
+}

@@ -47,7 +47,10 @@ type Window interface {
 }
 
 type Message struct {
+	Window WindowLabel
 	Action string
+	ID     string
+	Plain  bool
 	Rect   Rect
 	Dark   bool
 }
@@ -57,4 +60,26 @@ func Event(name string, payload json.RawMessage) ([]byte, error) {
 		Name    string          `json:"name"`
 		Payload json.RawMessage `json:"payload"`
 	}{name, payload})
+}
+
+type WindowSpec struct {
+	Label         WindowLabel
+	Path          string
+	Width, Height int
+	Focusable     bool
+}
+
+var Windows = []WindowSpec{
+	{Clipboard, "/", 420, 540, false}, {Preview, "/preview", 360, 310, false},
+	{Preference, "/preference", 760, 610, true}, {Onboarding, "/onboarding", 620, 470, true},
+	{Update, "/update", 500, 360, true}, {ContextMenu, "/context-menu", 240, 350, false}, {ContextSubmenu, "/context-submenu", 220, 260, false},
+}
+
+func Spec(label WindowLabel) (WindowSpec, bool) {
+	for _, s := range Windows {
+		if s.Label == label {
+			return s, true
+		}
+	}
+	return WindowSpec{}, false
 }

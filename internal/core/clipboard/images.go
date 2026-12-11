@@ -1,0 +1,80 @@
+package clipboard
+
+import (
+	"bytes"
+	"encoding/hex"
+	"errors"
+	"image"
+	"image/png"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/realli07kkk/vitropaste/internal/atomicfile"
+	"github.com/zeebo/blake3"
+	"golang.org/x/image/draw"
+)
+
+func ImagePath(resources, name string, thumb bool) (string, error) {
+	hash, ok := strings.CutSuffix(name, ".png")
+	if !ok || len(hash) != 64 {
+		return "", errors.New("invalid image name")
+	}
+	if _, err := hex.DecodeString(hash); err != nil {
+		return "", errors.New("invalid image digest")
+	}
+	dir := "origin"
+	if thumb {
+		dir = "thumbnails"
+	}
+	return filepath.Join(resources, "clipboard-images", dir, hash[:2], name), nil
+}
+func StorePNG(resources string, data []byte) (Entry, error) {
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return Entry{}, err
+	}
+	sum := blake3.Sum256(data)
+	name := hex.EncodeToString(sum[:]) + ".png"
+	dst, _ := ImagePath(resources, name, false)
+	if _, err = os.Stat(dst); errors.Is(err, os.ErrNotExist) {
+		err = atomicfile.Write(dst, func(w io.Writer) error { _, err := w.Write(data); return err })
+	}
+	if err != nil {
+		return Entry{}, err
+	}
+	width, height, size := int64(cfg.Width), int64(cfg.Height), int64(len(data))
+	return Entry{Kind: Image, Content: name, Width: &width, Height: &height, Size: &size}, nil
+}
+func Thumbnail(resources, name string) (string, error) {
+	dst, err := ImagePath(resources, name, true)
+	if err != nil {
+		return "", err
+	}
+	if _, err = os.Stat(dst); err == nil {
+		return dst, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	src, _ := ImagePath(resources, name, false)
+	f, err := os.Open(src)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	im, err := png.Decode(f)
+	if err != nil {
+		return "", err
+	}
+	b := im.Bounds()
+	long := max(b.Dx(), b.Dy())
+	var out image.Image = im
+	if long > 300 {
+		small := image.NewNRGBA(image.Rect(0, 0, max(1, b.Dx()*300/long), max(1, b.Dy()*300/long)))
+		draw.CatmullRom.Scale(small, small.Bounds(), im, b, draw.Src, nil)
+		out = small
+	}
+	err = atomicfile.Write(dst, func(w io.Writer) error { return png.Encode(w, out) })
+	return dst, err
+}

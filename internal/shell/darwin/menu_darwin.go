@@ -1,0 +1,73 @@
+//go:build !cgo
+
+package darwin
+
+import (
+	"github.com/go-macos/objc"
+	native "github.com/realli07kkk/vitropaste/internal/platform/darwin"
+	"github.com/realli07kkk/vitropaste/internal/shell"
+	"log/slog"
+)
+
+func (a *app) installSystem() error {
+	cfg := a.session.Settings()
+	if cfg.General.DockIcon {
+		msg(objc.App(), "setActivationPolicy:", 0)
+	}
+	var err error
+	a.keys, err = native.NewHotkeys(func(key uint32) {
+		switch key {
+		case 1:
+			a.toggle()
+		case 2:
+			a.show(shell.Preference)
+		}
+	})
+	if err != nil {
+		return err
+	}
+	for id, binding := range map[uint32]string{1: cfg.Shortcuts.OpenClipboard, 2: cfg.Shortcuts.OpenPreference} {
+		if err := a.keys.Bind(id, binding); err != nil {
+			slog.Warn("shortcut unavailable", "binding", binding, "error", err)
+		}
+	}
+	menuClass, err := objc.RegisterClass("VitroPasteStatusActions", objc.GetClass("NSObject"), []objc.MethodDef{
+		{Cmd: sel("show:"), Fn: func(_ id, _ objc.SEL, _ id) { a.show(shell.Clipboard) }},
+		{Cmd: sel("preferences:"), Fn: func(_ id, _ objc.SEL, _ id) { a.show(shell.Preference) }},
+		{Cmd: sel("pause:"), Fn: func(_ id, _ objc.SEL, item id) {
+			paused := !a.session.Paused()
+			a.session.Pause(paused)
+			if paused {
+				msg(item, "setTitle:", str("恢复记录"))
+			} else {
+				msg(item, "setTitle:", str("暂停记录"))
+			}
+		}},
+		{Cmd: sel("quit:"), Fn: func(_ id, _ objc.SEL, _ id) { a.quit() }},
+	})
+	if err != nil {
+		return err
+	}
+	target := msg(id(menuClass), "new")
+	menu := msg(alloc("NSMenu"), "initWithTitle:", str(shell.Name))
+	for _, v := range [][2]string{{"剪贴板", "show:"}, {"偏好设置", "preferences:"}, {"暂停记录", "pause:"}, {"退出 VitroPaste", "quit:"}} {
+		item := msg(alloc("NSMenuItem"), "initWithTitle:action:keyEquivalent:", str(v[0]), sel(v[1]), str(""))
+		msg(item, "setTarget:", target)
+		msg(menu, "addItem:", item)
+		msg(item, "release")
+	}
+	bar := msg(objc.ClassID("NSStatusBar"), "systemStatusBar")
+	a.status = msg(bar, "statusItemWithLength:", float64(-1))
+	msg(a.status, "retain")
+	button := msg(a.status, "button")
+	msg(button, "setToolTip:", str(shell.Name))
+	msg(button, "setTitle:", str("VP"))
+	msg(a.status, "setMenu:", menu)
+	msg(a.status, "setVisible:", cfg.General.TrayIcon)
+	msg(menu, "release")
+	a.last = a.board.Sequence()
+	if err := native.SetAutoStart(cfg.General.AutoStart); err != nil {
+		slog.Warn("login item sync", "error", err)
+	}
+	return nil
+}

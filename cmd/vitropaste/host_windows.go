@@ -3,9 +3,11 @@
 package main
 
 import (
-	"net/http"
-
+	"github.com/realli07kkk/vitropaste/internal/desktop"
+	native "github.com/realli07kkk/vitropaste/internal/platform/windows"
 	"github.com/realli07kkk/vitropaste/internal/shell/windows"
 )
 
-func run(h http.Handler) error { return windows.Run(h) }
+func run(start desktop.Startup) error                    { return windows.Run(start) }
+func locale() string                                     { return native.Locale() }
+func preflight(path string, args []string) (bool, error) { return native.ElevateIfNeeded(path, args) }

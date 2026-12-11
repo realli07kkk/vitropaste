@@ -50,3 +50,9 @@ CGO_ENABLED=0 go test -run '^$' -bench BenchmarkSearch50k ./internal/storage
 设置保存在当前环境的 `config/settings.json`。设置补丁递归合并对象，整体替换数组，校验通过后原子写入。开发和发布数据分别位于 `dev` 和 `prod`，启动时通过 `storage.json` 及目录标识解析自定义位置。
 
 历史库支持明文 ZIP 和密码加密的 `.vitropastebak`。导出包含一致的 SQLite 快照、设置和资源。合并保留本地同指纹记录，覆盖在私有暂存目录完成迁移、外键、FTS 和 WAL 检查后才切换。换库后自动回填拼音；替换未提交时，下次启动恢复原数据。
+
+## 原生桌面集成
+
+程序只在本机运行。启动时建立单实例锁，随后加载当前环境的设置与历史库。macOS 通过 NSPasteboard 变更计数接收新复制内容，Windows 使用窗口剪贴板变更通知。文本、HTML、RTF、文件列表和图片进入同一条采集管道。后台启动参数为 `--auto-launch`；重复的后台启动会静默退出。
+
+默认使用 Alt+C 呼出剪贴板，Alt+X 打开偏好设置。托盘和菜单栏提供暂停记录及退出入口。macOS 只有在许可检查和目标应用焦点确认通过后才发送定向粘贴事件。系统输入和托盘的 Windows 真机验收留到首个可用版本。

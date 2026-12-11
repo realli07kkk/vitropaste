@@ -3,7 +3,10 @@
 package windows
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	native "github.com/realli07kkk/vitropaste/internal/platform/windows"
 	"net/http"
 	"strings"
 	"unsafe"
@@ -16,6 +19,10 @@ import (
 )
 
 func (w *window) initialize(env *wv2.ICoreWebView2Environment, e3 *wv2.ICoreWebView2Environment3) {
+	if w.initializing || w.view != nil {
+		return
+	}
+	w.initializing = true
 	handler := wv2.NewICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandlerByFunc(func(hr com.Error, comp *wv2.ICoreWebView2CompositionController) com.Error {
 		return w.app.callback(func() {
 			check("Create composition controller", int32(hr))
@@ -30,14 +37,12 @@ func (w *window) initialize(env *wv2.ICoreWebView2Environment, e3 *wv2.ICoreWebV
 			com.AddToScope(w.view)
 			w.resize()
 			w.bind(env)
-			path := "/"
-			if w.label == shell.Preview {
-				path = "/preview"
-			}
+			spec, _ := shell.Spec(w.label)
+			path := spec.Path
 			check("Navigate", int32(w.view.Navigate(shell.WindowsOrigin+path)))
 			check("SetIsVisible", int32(w.controller.SetIsVisible(1)))
-			if w.label == shell.Clipboard {
-				win32.ShowWindow(w.hwnd, win32.SW_SHOWNOACTIVATE)
+			if w.requested {
+				w.app.show(w)
 			}
 		})
 	}, true)
@@ -103,6 +108,42 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 				return
 			}
 			switch m.Action {
+			case "drag":
+				p, err := w.app.session.DragPayload(context.Background(), m.ID)
+				if err == nil {
+					err = w.app.board.Drag(p)
+				}
+				if err != nil {
+					w.app.report(w, err)
+				}
+			case "copy", "paste":
+				cfg := w.app.session.Settings().Clipboard.Content
+				plain := m.Plain
+				if m.Action == "paste" {
+					if w.app.target == 0 || win32.IsWindow(w.app.target) == 0 {
+						w.app.report(w, errors.New("没有可粘贴的外部窗口"))
+						return
+					}
+					plain = plain || cfg.PastePlain
+				} else {
+					plain = plain || cfg.CopyPlain
+				}
+				err := w.app.session.Write(context.Background(), w.app.board, m.ID, plain)
+				if err == nil {
+					if m.Action == "paste" {
+						win32.ShowWindow(w.app.clipboard.hwnd, win32.SW_HIDE)
+						err = native.Paste(w.app.target)
+					} else if cfg.CopyThenHideWindow {
+						win32.ShowWindow(w.app.clipboard.hwnd, win32.SW_HIDE)
+					}
+				}
+				if err != nil {
+					w.app.report(w, err)
+				} else {
+					w.app.changed()
+				}
+			case "quit":
+				win32.PostQuitMessage(0)
 			case "theme":
 				w.app.dark = &m.Dark
 				for _, target := range w.app.windows {
@@ -113,7 +154,17 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 			case "geometry":
 				w.SyncPreviewGlass(m.Rect, shell.PreviewRadius)
 			case "preview":
-				win32.ShowWindow(w.app.preview.hwnd, win32.SW_SHOWNOACTIVATE)
+				w.app.show(w.app.preview)
+			case "window":
+				w.app.show(w.app.byLabel(m.Window))
+			case "editBegin":
+				if w.label == shell.Clipboard {
+					w.edit(true)
+				}
+			case "editEnd":
+				if w.label == shell.Clipboard {
+					w.edit(false)
+				}
 			case "close":
 				win32.PostMessage(w.hwnd, win32.WM_CLOSE, 0, 0)
 			}
