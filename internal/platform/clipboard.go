@@ -10,10 +10,11 @@ import (
 )
 
 type Payload struct {
-	Kind  clipboard.Kind
-	Text  clipboard.TextPayload
-	Files []clipboard.File
-	PNG   []byte
+	Concealed bool
+	Kind      clipboard.Kind
+	Text      clipboard.TextPayload
+	Files     []clipboard.File
+	PNG       []byte
 }
 type Board interface {
 	Sequence() uint64
@@ -62,7 +63,7 @@ func Select(c settings.Capture, f Formats) (Payload, error) {
 			}
 			if !readPlain {
 				var err error
-				text.Plain, err = f.Text("text", 0)
+				text.Plain, err = f.Text("text", uint64(c.MaxTextMB)<<20)
 				if err != nil {
 					return Payload{}, err
 				}
@@ -72,7 +73,7 @@ func Select(c settings.Capture, f Formats) (Payload, error) {
 				continue
 			}
 			if kind != "text" {
-				v, err := f.Text(kind, 0)
+				v, err := f.Text(kind, uint64(c.MaxTextMB)<<20)
 				if err != nil {
 					return Payload{}, err
 				}

@@ -1,0 +1,25 @@
+# VitroPaste 仓库指引
+
+## 协作约定
+
+- 修复前先用现有代码、测试或可复现的操作确认问题。优先小范围修改，兼顾已有历史库、设置和备份包的兼容性。
+
+## 修改入口
+
+- 剪贴板格式读取与写回在 `internal/platform/{darwin,windows}`，内容识别在 `internal/core/clipboard`，采集与复用策略在 `internal/desktop`。保留原文的空白及富文本源，使用纯文本识别链接、颜色和邮箱。写回防重使用与入库相同的内容。
+- 历史记录与索引在 `internal/storage`，备份导入在 `internal/library`。已发布的 SQL 迁移按原文校验 SHA-384。变更表结构或索引时，在 `internal/storage/migrations/` 新增顺序编号文件，并在 `migrations.go` 注册。验证旧库升级；合并备份时保留本机设置。
+- 窗口生命周期与玻璃几何在 `internal/shell/{darwin,windows}`。页面由 `internal/ui/router.go` 和 `internal/ui/pages/screens.templ` 渲染，交互和样式在 `internal/ui/assets/`。WebView 通过内存 Handler 加载同源资源。动态色值经校验后用 CSSOM 设置，图片走同源路由，保持现有 CSP。
+
+## 构建与验证
+
+- Go 版本以 `go.mod` 为准。保持 `CGO_ENABLED=0`，Makefile 已设置该变量。
+- 修改 `screens.templ` 后执行 `make generate`，将生成的 `screens_templ.go` 一并提交。直接编辑生成文件的改动会在下次生成时丢失。
+- 提交前运行 `make check`。它交叉编译 macOS 和 Windows 的 amd64、arm64 四个目标，并在当前主机执行 `go vet` 和单元测试。
+- 改动原生剪贴板时，可在 macOS 桌面会话运行 `VITROPASTE_NATIVE_TEST=1 CGO_ENABLED=0 go test -count=1 ./internal/platform/darwin`。测试使用独立命名剪贴板。涉及窗口命中、拖动、缩放或系统授权时，交付说明应区分已编译的平台和实际运行过的平台。
+
+## macOS 本地替换与签名
+
+1. 替换已安装的应用前，用 `codesign -dvv -r- /Applications/VitroPaste.app` 查看身份、Team ID 和 designated requirement，用 `codesign -d --entitlements - /Applications/VitroPaste.app` 查看实际权限。
+2. 本地证书签名使用 `make release-local`。当钥匙串有多个可用身份时，用 `MAC_SIGN_IDENTITY` 指定与旧版匹配的证书。分发版的 Hardened Runtime、entitlements 与公证流程见 `build/release.sh`。
+3. 对新包运行 `codesign --verify --all-architectures --deep --strict`，比对新旧签名要求、entitlements 和架构。验证后备份旧包、退出旧进程、替换并确认新进程从安装路径启动。
+4. 升级涉及存储迁移时，回退还需要对应的迁移前数据库快照。开发验证使用临时库或 `dev` 环境，保留用户的 `prod` 数据。

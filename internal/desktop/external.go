@@ -21,12 +21,21 @@ func (s *Session) ExternalTarget(ctx context.Context, id, action string) (target
 		if err != nil {
 			return err
 		}
+		plain := item.Content
+		if item.SearchText != nil {
+			plain = *item.SearchText
+		}
+		plain = strings.TrimSpace(plain)
+		kind := item.SubKind
+		if item.Kind == clipboard.Text {
+			kind = clipboard.SemanticKind(kind, plain)
+		}
 		switch action {
 		case "openLink":
-			if item.SubKind != "url" {
+			if kind != "url" {
 				break
 			}
-			target = item.Content
+			target = plain
 			if strings.HasPrefix(strings.ToLower(target), "www.") {
 				target = "https://" + target
 			}
@@ -35,8 +44,8 @@ func (s *Session) ExternalTarget(ctx context.Context, id, action string) (target
 				return nil
 			}
 		case "sendEmail":
-			if item.SubKind == "email" && !strings.ContainsAny(item.Content, "\r\n?#") {
-				target = "mailto:" + item.Content
+			if kind == "email" && !strings.ContainsAny(plain, "\r\n?#") {
+				target = "mailto:" + plain
 				return nil
 			}
 		case "reveal":
@@ -46,8 +55,8 @@ func (s *Session) ExternalTarget(ctx context.Context, id, action string) (target
 				return err
 			case item.Kind == clipboard.Files:
 				target, _, _ = strings.Cut(item.Content, "\n")
-			case item.SubKind == "path":
-				target = item.Content
+			case kind == "path":
+				target = plain
 			}
 			if filepath.IsAbs(target) {
 				return nil

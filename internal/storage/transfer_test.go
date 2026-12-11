@@ -29,8 +29,12 @@ func TestStagedMigrationAndIcons(t *testing.T) {
 	}
 	defer db.Close()
 	var version int
-	if err = db.QueryRow("SELECT max(version) FROM _sqlx_migrations").Scan(&version); err != nil || version != 2 {
+	if err = db.QueryRow("SELECT max(version) FROM _sqlx_migrations").Scan(&version); err != nil || version != len(migrations) {
 		t.Fatal(version, err)
+	}
+	var indexes int
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type='index' AND name IN ('idx_clipboard_items_pin_created','idx_clipboard_items_pin_used','idx_clipboard_items_pin_updated','idx_clipboard_items_group_id')").Scan(&indexes); err != nil || indexes != 4 {
+		t.Fatal(indexes, err)
 	}
 	s := openTest(t, filepath.Join(t.TempDir(), "app.db"))
 	icon := FileIcon{"doc", "macos", "one.png"}

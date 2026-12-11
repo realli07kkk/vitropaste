@@ -162,10 +162,10 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 				err := w.app.session.Write(context.Background(), w.app.board, m.ID, plain)
 				if err == nil {
 					if m.Action == "paste" {
-						win32.ShowWindow(w.app.clipboard.hwnd, win32.SW_HIDE)
+						w.app.hideClipboard()
 						err = native.Paste(w.app.target)
 					} else if cfg.CopyThenHideWindow {
-						win32.ShowWindow(w.app.clipboard.hwnd, win32.SW_HIDE)
+						w.app.hideClipboard()
 					}
 				}
 				if err != nil {
@@ -201,8 +201,17 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 					w.Emit(w.label, "release", v)
 				}
 				w.appearance()
+			case "dragPanel":
+				win32.ReleaseCapture()
+				win32.SendMessage(w.hwnd, win32.WM_NCLBUTTONDOWN, uintptr(win32.HTCAPTION), 0)
 			case "geometry":
 				w.SyncPreviewGlass(m.Rect, shell.PreviewRadius)
+			case "togglePreview":
+				if win32.IsWindowVisible(w.app.preview.hwnd) != 0 {
+					win32.ShowWindow(w.app.preview.hwnd, win32.SW_HIDE)
+				} else {
+					w.app.show(w.app.preview)
+				}
 			case "preview":
 				w.app.show(w.app.preview)
 			case "window":
@@ -223,10 +232,19 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 					w.app.report(w, err)
 					return
 				}
+				if m.Action == "pause" {
+					w.app.syncPause()
+				}
 				if r.Settings {
 					w.app.refreshPreferences()
 				}
 				if r.Changed {
+					switch m.Action {
+					case "createGroup", "updateGroup", "deleteGroup", "import", "move", "resetLocation":
+						if clipboard := w.app.clipboard; clipboard != nil {
+							clipboard.Emit(shell.Clipboard, "groupsChanged", nil)
+						}
+					}
 					w.app.changed()
 					w.Emit(w.label, "changed", json.RawMessage("null"))
 				}

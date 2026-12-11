@@ -74,6 +74,12 @@ func Paste(target win32.HWND) error {
 	if win32.GetForegroundWindow() != target {
 		win32.SetForegroundWindow(target)
 	}
+	for deadline := time.Now().Add(180 * time.Millisecond); win32.GetAsyncKeyState(int32(win32.VK_MENU)) < 0; {
+		if time.Now().After(deadline) {
+			return errors.New("请松开 Alt 后再粘贴")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	for n := 0; n < 26; n++ {
 		if win32.GetForegroundWindow() == target {
 			input := make([]win32.INPUT, 4)

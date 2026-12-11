@@ -55,9 +55,9 @@ func (s *Store) Record(ctx context.Context, entry clipboard.Entry, origin Origin
 		appID = &app.ID
 	}
 	var result RecordResult
-	err = tx.QueryRowContext(ctx, `UPDATE clipboard_items SET use_count=use_count+1,updated_at=?
+	err = tx.QueryRowContext(ctx, `UPDATE clipboard_items SET use_count=use_count+1,updated_at=?,is_sensitive=MAX(is_sensitive,?)
 		WHERE id=(SELECT id FROM clipboard_items WHERE content_hash=? ORDER BY created_at DESC,rowid DESC LIMIT 1)
-		RETURNING id`, now, hash).Scan(&result.ID)
+		RETURNING id`, now, entry.Sensitive, hash).Scan(&result.ID)
 	switch {
 	case err == nil:
 		result.Deduplicated = true

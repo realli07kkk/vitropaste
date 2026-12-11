@@ -75,18 +75,14 @@ func (e *Engine) Capture(ctx context.Context, b platform.Board) (result storage.
 		if b.Sequence() != seq {
 			return nil
 		}
+		if p.Concealed && !cfg.Clipboard.Sensitive.CollectSecrets {
+			return nil
+		}
 		var entry clipboard.Entry
 		var ok bool
 		switch p.Kind {
 		case clipboard.Text:
-			policy := cfg.TextPolicy()
-			if cfg.Clipboard.Content.CopyPlain {
-				if !cfg.Clipboard.Capture.Text {
-					return nil
-				}
-				policy.Order = []clipboard.TextFormat{clipboard.PlainText}
-			}
-			entry, ok = clipboard.PrepareText(p.Text, policy)
+			entry, ok = clipboard.PrepareText(p.Text, cfg.TextPolicy())
 		case clipboard.Files:
 			entry, ok = clipboard.PrepareFiles(p.Files)
 		case clipboard.Image:
@@ -102,6 +98,7 @@ func (e *Engine) Capture(ctx context.Context, b platform.Board) (result storage.
 		if !ok || e.guard.Consume(entry.Kind, entry.Content) {
 			return nil
 		}
+		entry.Sensitive = entry.Sensitive || p.Concealed
 		cacheIcons(ctx, d, b, p, origin)
 		result, err = d.Store.Record(ctx, entry, origin)
 		return err
@@ -128,7 +125,7 @@ func (e *Engine) Write(ctx context.Context, b platform.Board, id string, plain b
 			return err
 		}
 		if p.Kind == clipboard.Text {
-			e.guard.Suppress(clipboard.Text, strings.TrimSpace(p.Text.Plain))
+			e.guard.Suppress(clipboard.Text, p.Text.Plain)
 			if p.Text.HTML != "" {
 				e.guard.Suppress(clipboard.Text, p.Text.HTML)
 			}

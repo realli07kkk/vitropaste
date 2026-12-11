@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/realli07kkk/vitropaste/internal/atomicfile"
+	"github.com/realli07kkk/vitropaste/internal/core/clipboard"
 	"github.com/realli07kkk/vitropaste/internal/library"
 	"github.com/realli07kkk/vitropaste/internal/platform"
 	"github.com/realli07kkk/vitropaste/internal/storage"
@@ -77,6 +78,9 @@ func cacheIcons(ctx context.Context, d *library.Data, b platform.Board, p platfo
 			key = "file"
 		}
 		if _, err := d.Store.FileIcon(ctx, key, origin.Platform); !errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if clipboard.NetworkPath(f.Path) {
 			continue
 		}
 		data := r.Icon(f.Path, false)

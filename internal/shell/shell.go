@@ -21,8 +21,12 @@ const (
 	MacOrigin                  = "vitropaste://app"
 	WindowsOrigin              = "https://vitropaste.local"
 	PanelRadius                = 22
-	PreviewRadius              = 16
+	PreviewRadius              = 14
 )
+
+func (l WindowLabel) FitsContent() bool {
+	return l == Preview || l == ContextMenu || l == ContextSubmenu
+}
 
 func LocalURL(origin, raw string) bool {
 	u, err := url.Parse(raw)

@@ -53,6 +53,12 @@ func TestRealHistorySurfaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Select(id)
+	if strings.Contains(get("/fragments/list?q=client_secret"), id) {
+		t.Fatal("redacted body matched search")
+	}
+	if !strings.Contains(get("/fragments/preview?reveal=1&id="+id), secret) || strings.Contains(get("/fragments/preview?reveal=1&id=wrong"), secret) {
+		t.Fatal("invalid single-record reveal scope")
+	}
 	for _, p := range []string{"/fragments/list", "/fragments/preview", "/fragments/preview?mode=source"} {
 		body := get(p)
 		if strings.Contains(body, secret) || !strings.Contains(body, "Sensitive content hidden") {

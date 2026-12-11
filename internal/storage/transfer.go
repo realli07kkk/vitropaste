@@ -146,7 +146,7 @@ func (s *Store) MergeStaged(ctx context.Context, path string) (MergeResult, erro
 			return MergeResult{}, err
 		}
 	}
-	cols := transferTables[3].columns
+	cols := transferTables[3].columns + ",search_pinyin,search_pinyin_initials,search_pinyin_version"
 	// 同一备份内也可能包含重复指纹。优先保留最早、且 id 未被现用库占用的记录。
 	query := `INSERT INTO main.clipboard_items (` + cols + `) SELECT ` + cols + ` FROM (
 		SELECT i.*,row_number() OVER(PARTITION BY kind,content_hash ORDER BY created_at,rowid) AS pick

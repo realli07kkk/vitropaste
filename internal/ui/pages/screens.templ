@@ -9,7 +9,7 @@ import (
 
 templ Page(s Screen) {
 	<!DOCTYPE html>
-	<html lang={ string(s.L) } data-glass="true" data-theme={ s.Config.Appearance.Theme } data-window={ string(s.Label) }>
+	<html lang={ string(s.L) } data-glass="true" data-platform={ runtime.GOOS } data-theme={ s.Config.Appearance.Theme } data-window={ string(s.Label) }>
 		<head>
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -65,7 +65,7 @@ templ brand(s Screen, title string) {
 
 templ clipboardPage(s Screen) {
 	<main id="panel" data-menu={ string(shell.ContextMenu) } data-focus={ strconv.FormatBool(s.Config.Clipboard.Search.DefaultFocus) } data-clear={ strconv.FormatBool(s.Config.Clipboard.Search.ClearOnHide) } data-top={ strconv.FormatBool(s.Config.Clipboard.Window.ScrollToTopOnOpen) } data-range={ s.Config.Clipboard.Window.SelectRangeOnOpen } data-category={ s.Config.Clipboard.Window.SelectCategoryOnOpen } data-group={ s.Config.Clipboard.Window.SelectGroupOnOpen } data-click={ s.Config.Clipboard.Content.AutoPaste } data-middle={ s.Config.Clipboard.Content.MiddleClick } data-hover={ strconv.FormatBool(s.Config.Clipboard.Preview.HoverEnabled) } data-hover-image={ strconv.FormatBool(s.Config.Clipboard.Preview.ImageHoverEnabled) } data-delay={ s.Config.Clipboard.Preview.HoverDelayMS } data-space={ strconv.FormatBool(s.Config.Clipboard.Preview.SpaceEnabled) }>
-		<header class="toolbar">
+		<header class="toolbar island">
 			<div class="brandline">
 				<span class="brand">VitroPaste</span>
 				<button data-action="pause" aria-pressed={ strconv.FormatBool(s.Paused) }>
@@ -105,7 +105,7 @@ templ clipboardPage(s Screen) {
 			</form>
 		</header>
 		<section id="scroll" tabindex="0" aria-label={ s.T("历史记录", "Clipboard history") }><div id="history" hx-get="/fragments/list" hx-include="#filters" hx-sync="this:replace" hx-trigger="load, refreshHistory from:body, historyChanged from:body, visible from:body"></div></section>
-		<footer>
+		<footer class="island">
 			<span id="counter"></span>
 			<button data-action="preview">
 				{ s.T("预览","Preview") }
@@ -134,7 +134,7 @@ templ Rows(l List) {
 			</div>
 		}
 		for _,c:=range l.Cards {
-			<article class="card record" tabindex="-1" data-id={ c.ID } data-kind={ c.Kind } data-pinned={ strconv.FormatBool(c.Pinned) } data-favorite={ strconv.FormatBool(c.Favorite) } draggable="true">
+			<article class="card record" tabindex="-1" data-has-note={ strconv.FormatBool(c.Note!="") } data-id={ c.ID } data-kind={ c.Kind } data-pinned={ strconv.FormatBool(c.Pinned) } data-favorite={ strconv.FormatBool(c.Favorite) } draggable="true">
 				<div class="meta">
 					if c.Icon!="" {
 						<img src={ c.Icon } alt=""/>
@@ -143,7 +143,10 @@ templ Rows(l List) {
 						{ c.Meta }
 					</small>
 					<span>
-						if c.Pinned {
+						if c.Sensitive && !l.Config.Clipboard.Sensitive.RedactSecrets {
+ <span aria-label={ l.T("敏感记录","Sensitive record") }>🔒</span>
+ }
+ if c.Pinned {
 							{ l.T("置顶","Pinned") }
 						}
 						if c.Favorite {
@@ -151,7 +154,26 @@ templ Rows(l List) {
 						}
 					</span>
 				</div>
-				if c.Image!="" {
+				if c.Color!="" {
+ <div class="color-row"><span class="color-swatch" data-color={ c.Color }></span><code>{ c.Summary }</code></div>
+ } else if len(c.Files)>0 {
+ <div class="file-chips">
+ for _, f:= range c.Files {
+ <span class="file-chip">
+ if f.IconURL!="" {
+ <img src={ f.IconURL } alt=""/>
+ } else if f.Directory {
+ <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5h6l2 2h8v9H2z"></path></svg>
+ } else {
+ <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2h8l4 4v12H4z"></path></svg>
+ }
+ <span>{ f.Name }</span></span>
+ }
+ if c.ExtraFiles>0 {
+ <span class="file-chip">{ "+"+strconv.Itoa(c.ExtraFiles) }</span>
+ }
+ </div>
+ } else if c.Image!="" {
 					<img class="record-image" src={ c.Image } alt={ l.T("图片缩略图", "Image thumbnail") }/>
 				} else {
 					<p>
@@ -159,16 +181,16 @@ templ Rows(l List) {
 					</p>
 				}
 				if c.Note!="" {
-					<small class="note">
+					<small class="note-pill">
 						{ c.Note }
 					</small>
 				}
-				<div class="quick">
+				<div class="action-pill">
 					for _, cmd := range c.Actions {
 						<button data-action={ cmd.Action } data-value={ cmd.Value } data-plain={ strconv.FormatBool(cmd.Plain) } data-confirm={ confirmText(l.Screen, cmd.Confirm) }>{ cmd.Label }</button>
 					}
-				</div>
 				<button class="more" data-action="menu" aria-label={ l.T("记录操作", "Item actions") }>···</button>
+ </div>
 			</article>
 		}
 		<div class="spacer after"></div>
@@ -184,19 +206,26 @@ templ PreviewContent(d Detail) {
 		<small>
 			{ d.Card.Meta }
 		</small>
-		if d.Card.Image!="" {
+		if d.Card.Color!="" {
+ <span class="color-swatch" data-color={ d.Card.Color }></span>
+ }
+ if d.Card.Image!="" {
 			<img class="preview-image" src={ d.Card.Image } alt={ d.T("图片预览", "Image preview") }/>
 		} else {
 			<div class="rich">
 				@templ.Raw(d.Body)
 			</div>
 		}
-		if d.Card.Kind=="text" {
+		if d.Masked {
+ <button id="reveal" data-id={ d.Card.ID }>{ d.T("按住显示原文","Hold to reveal") }</button>
+ } else if d.Card.Kind=="text" {
 			<select id="preview-mode" aria-label={ d.T("预览方式", "Preview mode") }>
 				for _,o:=range []Choice{{"formatted",d.T("格式化","Formatted")},{"source",d.T("原文","Source")},{"markdown","Markdown"}} {
-					<option value={ o.Value } selected?={ d.Mode==o.Value }>
+					if o.Value!="source" || d.Config.Clipboard.Content.ShowOriginalPreview {
+ <option value={ o.Value } selected?={ d.Mode==o.Value }>
 						{ o.Label }
 					</option>
+ }
 				}
 			</select>
 		}
@@ -290,7 +319,11 @@ templ field(f Field) {
 			case "checkbox":
 				<input type="checkbox" data-setting={ f.Path } checked?={ f.Value=="true" }/>
 			default:
-				<input type={ f.Type } data-setting={ f.Path } value={ f.Value }/>
+				if f.Type=="number" {
+ <input type="number" min={ numericMin(f.Path) } max={ numericMax(f.Path) } data-setting={ f.Path } value={ f.Value }/>
+ } else {
+ <input type={ f.Type } data-setting={ f.Path } value={ f.Value }/>
+ }
 		}
 	</label>
 }
@@ -411,7 +444,7 @@ templ preferences(s Screen) {
 				</button>
 			</details>
 		</section>
-		<footer>
+		<footer class="island">
 			<span>
 				VitroPaste { s.Version }
 			</span>
@@ -475,7 +508,7 @@ templ onboarding(s Screen) {
 				</form>
 			</details>
 		</section>
-		<footer>
+		<footer class="island">
 			<span>
 				{ s.Config.Shortcuts.OpenClipboard }
 			</span>
@@ -499,7 +532,7 @@ templ updates(s Screen) {
 			@field(Field{Path: "update.includeNightly", Label: s.T("包含 Nightly 版本", "Include nightly releases"), Type: "checkbox", Value: strconv.FormatBool(s.Config.Update.IncludeNightly)})
 			<div id="release" aria-live="polite"></div>
 		</section>
-		<footer>
+		<footer class="island">
 			<button data-action="checkUpdate">
 				{ s.T("立即检查","Check now") }
 			</button>

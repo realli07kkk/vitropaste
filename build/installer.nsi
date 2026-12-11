@@ -34,6 +34,32 @@ Section
 SectionEnd
 Section "Uninstall"
   SetShellVarContext current
+  FindWindow $0 "VitroPastePanel" "VitroPaste"
+  StrCmp $0 0 un_cleanup
+  ; WM_APP + 20
+  SendMessage $0 0x8014 0 0 /TIMEOUT=2000
+  StrCpy $1 50
+  un_wait:
+    Sleep 100
+    FindWindow $0 "VitroPastePanel" "VitroPaste"
+    StrCmp $0 0 un_cleanup
+    IntOp $1 $1 - 1
+    IntCmp $1 0 un_busy un_busy un_wait
+  un_busy:
+    MessageBox MB_OK "Quit VitroPaste from its system tray menu, then run the uninstaller again."
+    Abort
+  un_cleanup:
+  nsExec::ExecToStack '"$SYSDIR\schtasks.exe" /Query /TN VitroPasteAdmin'
+  Pop $0
+  Pop $1
+  StrCmp $0 0 0 un_shortcuts
+  nsExec::ExecToStack '"$SYSDIR\schtasks.exe" /Delete /TN VitroPasteAdmin /F'
+  Pop $0
+  Pop $1
+  StrCmp $0 0 un_shortcuts
+  MessageBox MB_OK "Removing the VitroPaste administrator task requires permission. Run the uninstaller as administrator."
+  Abort
+  un_shortcuts:
   Delete "$SMPROGRAMS\VitroPaste.lnk"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "VitroPaste"
   ReadRegStr $0 HKCU "Software\Classes\.vitropastebak" ""

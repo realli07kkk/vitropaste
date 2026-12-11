@@ -29,6 +29,7 @@ var (
 	iidSource    = guid("{2D8F9DDC-4339-4EB9-9216-F9DEB75658A2}")
 	iidInterop   = guid("{2FC57384-A068-44D7-A331-30982FCF7177}")
 	gaussianBlur = guid("{1FEB6D69-2FE6-4AC9-8C58-1D7F93E7A6A5}")
+	saturation   = guid("{5CB2D9CF-327D-459F-A0CE-40C0B2086BF7}")
 	composite    = guid("{48FC9F51-F6AC-48F1-8B58-3B28AC46F76D}")
 )
 
@@ -174,6 +175,7 @@ func glassEffect(c *winrt.ICompositor, host *winrt.ICompositionBrush, matrix *[6
 		return qi[win32.IUnknown](p, &iidSource)
 	}
 	blur := effect(gaussianBlur, []*win32.IUnknown{floatValue(26), uintValue(1), uintValue(1)}, source("Backdrop"))
+	blur = effect(saturation, []*win32.IUnknown{floatValue(1.42)}, blur)
 	if matrix != nil {
 		var array func(*winrt.IPropertyValueStatics, uint32, *float32, **win32.IUnknown) int32
 		purego.RegisterFunc(&array, box.Vtbl().CreateSingleArray)
@@ -187,7 +189,7 @@ func glassEffect(c *winrt.ICompositor, host *winrt.ICompositionBrush, matrix *[6
 	check("Composition effect graph", f.Get_ExtendedError().Value)
 	b := create[winrt.ICompositionEffectBrush]("CreateBrush", f.Vtbl().CreateBrush, f)
 	if tint == nil {
-		tint = create[winrt.ICompositionColorBrush]("Create tint", c.Vtbl().CreateColorBrushWithColor, c, 0xffffff38)
+		tint = create[winrt.ICompositionColorBrush]("Create tint", c.Vtbl().CreateColorBrushWithColor, c, 0xfffbf826)
 	}
 	bind := func(name string, brush *winrt.ICompositionBrush) {
 		h := winrt.NewHStr(name)
@@ -203,9 +205,9 @@ func (s *scene) setTint(dark bool) {
 	if s.tint == nil {
 		return
 	}
-	color := uintptr(0xffffff38)
+	color := uintptr(0xfffbf826)
 	if dark {
-		color = 0x1a1a1a4d
+		color = 0x16100c38
 	}
 	if s.fallback {
 		// 无桌面采样时提高中性底板的不透明度，保证文字对比度。

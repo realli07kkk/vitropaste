@@ -139,9 +139,9 @@ func (b *Library) Import(ctx context.Context, file, password string, merge bool)
 		return storage.MergeResult{}, err
 	}
 	defer os.RemoveAll(incoming)
-	return b.installImport(ctx, d, incoming, merge)
+	return b.installImport(ctx, d, incoming, merge, false)
 }
-func (b *Library) installImport(ctx context.Context, d *Data, incoming string, merge bool) (storage.MergeResult, error) {
+func (b *Library) installImport(ctx context.Context, d *Data, incoming string, merge, legacy bool) (storage.MergeResult, error) {
 	root := d.Layout.Root
 	work, err := os.MkdirTemp(root, ".vitropaste-swap-*")
 	if err != nil {
@@ -170,16 +170,18 @@ func (b *Library) installImport(ctx context.Context, d *Data, incoming string, m
 		if err = copyTree(filepath.Join(incoming, "resources"), filepath.Join(next, "resources"), true); err != nil {
 			return storage.MergeResult{}, err
 		}
-		cfg, err := settings.Open(filepath.Join(next, "config", "settings.json"), b.locale)
-		if err != nil {
-			return storage.MergeResult{}, err
-		}
-		raw, err := os.ReadFile(filepath.Join(incoming, "config", "settings.json"))
-		if err != nil {
-			return storage.MergeResult{}, err
-		}
-		if err = cfg.Update(raw); err != nil {
-			return storage.MergeResult{}, err
+		if legacy {
+			cfg, err := settings.Open(filepath.Join(next, "config", "settings.json"), b.locale)
+			if err != nil {
+				return storage.MergeResult{}, err
+			}
+			raw, err := os.ReadFile(filepath.Join(incoming, "config", "settings.json"))
+			if err != nil {
+				return storage.MergeResult{}, err
+			}
+			if err = cfg.Update(raw); err != nil {
+				return storage.MergeResult{}, err
+			}
 		}
 	} else {
 		if err = os.Rename(incoming, next); err != nil {
@@ -350,7 +352,7 @@ func (b *Library) ImportLegacy(ctx context.Context, file, mode string) (storage.
 	if err = atomicfile.Write(filepath.Join(stage, "config", "settings.json"), func(w io.Writer) error { _, err := w.Write(meta); return err }); err != nil {
 		return storage.MergeResult{}, err
 	}
-	return b.installImport(ctx, d, stage, true)
+	return b.installImport(ctx, d, stage, true, true)
 }
 
 func (b *Library) SearchRevision() uint64 { return b.searchRevision.Load() }

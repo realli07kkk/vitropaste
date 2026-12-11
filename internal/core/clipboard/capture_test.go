@@ -16,10 +16,10 @@ func TestTextRepresentations(t *testing.T) {
 		order        []TextFormat
 		content, sub string
 	}{
-		{DefaultTextPolicy().Order, p.HTML, "html"}, {[]TextFormat{RTF, PlainText}, p.RTF, "rtf"}, {[]TextFormat{PlainText}, "重庆银行", ""},
+		{DefaultTextPolicy().Order, p.HTML, "html"}, {[]TextFormat{RTF, PlainText}, p.RTF, "rtf"}, {[]TextFormat{PlainText}, p.Plain, ""},
 	} {
 		e, ok := PrepareText(p, TextPolicy{Order: tc.order})
-		if !ok || e.Content != tc.content || e.SubKind != tc.sub || *e.SearchText != "重庆银行" || *e.Summary != "重庆银行" || *e.Size != int64(len(e.Content)) {
+		if !ok || e.Content != tc.content || e.SubKind != tc.sub || *e.SearchText != p.Plain || *e.Summary != "重庆银行" || *e.Size != int64(len(e.Content)) {
 			t.Fatalf("unexpected entry: %+v", e)
 		}
 	}
@@ -87,5 +87,19 @@ func TestWritebackConsumption(t *testing.T) {
 	g.pending = []pendingWrite{{hash: Fingerprint(Text, content), expires: time.Now().Add(-time.Second)}}
 	if g.Consume(Text, content) || len(g.pending) != 0 {
 		t.Fatal("expired writeback survived")
+	}
+}
+
+func TestCodeAndRichSemantics(t *testing.T) {
+	const code = "    first()\n    second()\n"
+	entry, ok := PrepareText(TextPayload{Plain: code}, DefaultTextPolicy())
+	if !ok || entry.Content != code || *entry.SearchText != code {
+		t.Fatal(entry)
+	}
+	for plain, want := range map[string]string{"https://example.org": "url", "#abc": "color"} {
+		e, ok := PrepareText(TextPayload{Plain: plain, HTML: "<b>" + plain + "</b>"}, DefaultTextPolicy())
+		if !ok || e.SubKind != "html" || SemanticKind(e.SubKind, *e.SearchText) != want {
+			t.Fatal(e)
+		}
 	}
 }

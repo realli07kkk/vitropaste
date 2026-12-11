@@ -68,6 +68,9 @@ func create[T any](name string, fn uintptr, object win32.IUnknownObject, args ..
 
 type scene struct {
 	edges           []edge
+	edgeDPI         float32
+	edgeCompositor  *winrt.ICompositor
+	edgeHost        *winrt.ICompositionBrush
 	shadow          *winrt.IVisual
 	fallback        bool
 	webTarget       *winrt.IContainerVisual
@@ -123,6 +126,7 @@ func newScene(c *winrt.ICompositor, hwnd win32.HWND, backdrop bool, label shell.
 			brush, s.tint = glassEffect(c, back, nil, nil)
 			if label == shell.Clipboard || label == shell.Preview {
 				if err := checked(func() { s.buildEdges(c, sprite, back, float32(win32.GetDpiForWindow(hwnd))/96) }); err != nil {
+					s.edges = nil
 					slog.Warn("edge optics unavailable", "error", err)
 				}
 			}
@@ -141,7 +145,7 @@ func newScene(c *winrt.ICompositor, hwnd win32.HWND, backdrop bool, label shell.
 	clip := create[winrt.ICompositionGeometricClip]("CreateGeometricClipWithGeometry", c6.Vtbl().CreateGeometricClipWithGeometry, c6, ptr(g))
 	clipping := qi[winrt.ICompositionClip](clip, &winrt.IID_ICompositionClip)
 	s.glass.Put_Clip(clipping)
-	if label != shell.Preview {
+	if !label.FitsContent() {
 		s.web.Put_Clip(clipping)
 	}
 	shadow := create[winrt.ISpriteVisual]("shadow visual", c.Vtbl().CreateSpriteVisual, c)
@@ -178,7 +182,12 @@ func (s *scene) place(r shell.Rect, radius, scale float64) {
 	s.setSize(s.shadow, winrt.Vector2{X: size.X - 2*inset, Y: size.Y - 2*inset})
 	s.setOffset(s.shadow, winrt.Vector3{X: float32(r.X*scale) + inset, Y: float32(r.Y*scale) + inset + 2})
 	s.shadow.Put_IsVisible(true)
-	band := min(float32(14*scale), size.X/2, size.Y/2)
+	if len(s.edges) > 0 && s.edgeDPI != float32(scale) {
+		if err := checked(func() { s.updateEdgeBrushes(float32(scale)) }); err != nil {
+			slog.Warn("edge DPI update", "error", err)
+		}
+	}
+	band := min(float32(15*scale), size.X/2, size.Y/2)
 	for _, e := range s.edges {
 		x, w := edgeSpan(e.dx, size.X, band)
 		y, h := edgeSpan(e.dy, size.Y, band)
@@ -187,51 +196,69 @@ func (s *scene) place(r shell.Rect, radius, scale float64) {
 	}
 }
 
-// 八块局部仿射采样覆盖四边和四角。在靠中心的边界采样偏移归零，中心仅保留原生材质。
+// 各轴分为外缘、过渡区和中心。两段缩放在 6px 交界处共享同一个采样位移。
 type edge struct {
 	dx, dy int
 	visual *winrt.IVisual
+	sprite *winrt.ISpriteVisual
 }
 
 func edgeSpan(side int, extent, band float32) (float32, float32) {
+	outer := band * 6 / 15
 	switch side {
+	case -2:
+		return 0, outer
 	case -1:
-		return 0, band
+		return outer, band - outer
 	case 1:
-		return extent - band, band
+		return extent - band, band - outer
+	case 2:
+		return extent - outer, outer
 	default:
 		return band, extent - 2*band
 	}
 }
+func edgeTransform(side int, dpi float32) (scale, offset float32) {
+	transition := float32(9*.09) * dpi
+	switch side {
+	case -2:
+		return 1.26, -6*.26*dpi - transition
+	case -1:
+		return 1.09, -transition
+	case 1:
+		return 1.09, 0
+	case 2:
+		return 1.26, transition
+	default:
+		return 1, 0
+	}
+}
+func (s *scene) updateEdgeBrushes(dpi float32) {
+	com.WithScope(func() {
+		for _, e := range s.edges {
+			sx, tx := edgeTransform(e.dx, dpi)
+			sy, ty := edgeTransform(e.dy, dpi)
+			m := [6]float32{sx, 0, 0, sy, tx, ty}
+			brush, _ := glassEffect(s.edgeCompositor, s.edgeHost, &m, s.tint)
+			e.sprite.Put_Brush(brush)
+		}
+	})
+	s.edgeDPI = dpi
+}
 func (s *scene) buildEdges(c *winrt.ICompositor, parent *winrt.ISpriteVisual, host *winrt.ICompositionBrush, dpi float32) {
 	children := qi[winrt.IContainerVisual](parent, &winrt.IID_IContainerVisual).Get_Children()
-	var patches []edge
-	for y := -1; y <= 1; y++ {
-		for x := -1; x <= 1; x++ {
+	s.edgeCompositor, s.edgeHost = c, host
+	for y := -2; y <= 2; y++ {
+		for x := -2; x <= 2; x++ {
 			if x == 0 && y == 0 {
 				continue
 			}
-			m := [6]float32{1, 0, 0, 1, 0, 0}
-			if x != 0 {
-				m[0] = 1.20
-			}
-			if x < 0 {
-				m[4] = -2.8 * dpi
-			}
-			if y != 0 {
-				m[3] = 1.20
-			}
-			if y < 0 {
-				m[5] = -2.8 * dpi
-			}
-			surface := create[winrt.ISpriteVisual]("edge visual", c.Vtbl().CreateSpriteVisual, c)
-			brush, _ := glassEffect(c, host, &m, s.tint)
-			surface.Put_Brush(brush)
-			patches = append(patches, edge{x, y, qi[winrt.IVisual](surface, &winrt.IID_IVisual)})
+			sprite := create[winrt.ISpriteVisual]("edge visual", c.Vtbl().CreateSpriteVisual, c)
+			s.edges = append(s.edges, edge{x, y, qi[winrt.IVisual](sprite, &winrt.IID_IVisual), sprite})
 		}
 	}
-	for _, patch := range patches {
-		children.InsertAtTop(patch.visual)
+	s.updateEdgeBrushes(dpi)
+	for _, e := range s.edges {
+		children.InsertAtTop(e.visual)
 	}
-	s.edges = patches
 }

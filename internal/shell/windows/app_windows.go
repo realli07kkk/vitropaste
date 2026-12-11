@@ -228,7 +228,7 @@ func (w *window) resize() {
 	size := winrt.Vector2{X: float32(r.Right), Y: float32(r.Bottom)}
 	w.setSize(w.root, size)
 	w.setSize(w.web, size)
-	if w.label != shell.Preview {
+	if !w.label.FitsContent() {
 		w.rect = shell.Rect{Width: float64(r.Right) / scale, Height: float64(r.Bottom) / scale}
 		w.place(w.rect, shell.PanelRadius, scale)
 	} else {
@@ -239,7 +239,7 @@ func (w *window) resize() {
 	}
 }
 func (w *window) SyncPreviewGlass(r shell.Rect, radius float64) {
-	if w.label == shell.Preview {
+	if w.label.FitsContent() {
 		w.rect = r
 		w.place(r, radius, w.scale())
 	}
@@ -264,6 +264,9 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 	}
 	switch m {
 	case win32.WM_SHOWWINDOW:
+		if wp == 0 && w.label == shell.Preview && w.view != nil {
+			w.Emit(w.label, "hidden", nil)
+		}
 		if w.label == shell.Clipboard {
 			a.hooks.set(wp != 0, false)
 			if wp == 0 && a.session != nil {
@@ -283,8 +286,7 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 		return 0
 	case outsideMessage:
 		if w.label == shell.Clipboard {
-			win32.ShowWindow(h, win32.SW_HIDE)
-			win32.ShowWindow(a.preview.hwnd, win32.SW_HIDE)
+			a.hideClipboard()
 		}
 		return 0
 	case win32.WM_CLIPBOARDUPDATE:
@@ -346,8 +348,20 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 				target.appearance()
 			}
 		}
+	case uninstallMessage:
+		win32.PostQuitMessage(0)
+		return 0
 	case win32.WM_CLOSE:
-		win32.ShowWindow(h, win32.SW_HIDE)
+		if w == a.clipboard {
+			a.hideClipboard()
+		} else {
+			win32.ShowWindow(h, win32.SW_HIDE)
+		}
+		return 0
+	case win32.WM_DPICHANGED:
+		suggested := (*win32.RECT)(unsafe.Pointer(lp))
+		win32.SetWindowPos(h, 0, suggested.Left, suggested.Top, suggested.Right-suggested.Left, suggested.Bottom-suggested.Top, win32.SWP_NOZORDER|win32.SWP_NOACTIVATE)
+		w.resize()
 		return 0
 	case win32.WM_SIZE:
 		w.resize()
@@ -380,16 +394,13 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 		win32.ScreenToClient(h, &p)
 		x, y := float64(p.X)/w.scale(), float64(p.Y)/w.scale()
 		r := float64(shell.PanelRadius)
-		if w.label == shell.Preview {
+		if w.label.FitsContent() {
 			r = shell.PreviewRadius
 		}
 		dx := max(w.rect.X+r-x, 0, x-(w.rect.X+w.rect.Width-r))
 		dy := max(w.rect.Y+r-y, 0, y-(w.rect.Y+w.rect.Height-r))
 		if dx*dx+dy*dy > r*r || !w.rect.Valid() {
 			return ^uintptr(0)
-		}
-		if w.label == shell.Clipboard && y < 48 && x < w.rect.Width-130 {
-			return win32.LRESULT(win32.HTCAPTION)
 		}
 		if w.label == shell.Clipboard && x > w.rect.Width-16 && y > w.rect.Height-16 {
 			return win32.LRESULT(win32.HTBOTTOMRIGHT)

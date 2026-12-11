@@ -5,7 +5,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"image/color"
+	"image"
+	"image/draw"
 	"image/png"
 	"strconv"
 	"strings"
@@ -78,6 +79,24 @@ func dibPNG(dib []byte) ([]byte, error) {
 	if offset > len(dib) {
 		return nil, errors.New("invalid bitmap palette")
 	}
+	// BI_BITFIELDS 的标准 BGRX 掩码可无损表示为 40 字节的 BI_RGB。
+	if bits == 32 && le.Uint32(dib[16:]) == 3 && len(dib) >= 52 && le.Uint32(dib[40:]) == 0xff0000 && le.Uint32(dib[44:]) == 0xff00 && le.Uint32(dib[48:]) == 0xff && (header < 56 || le.Uint32(dib[52:]) == 0) {
+		normalized := make([]byte, 40, 40+len(dib)-offset)
+		copy(normalized, dib[:40])
+		le.PutUint32(normalized, 40)
+		le.PutUint32(normalized[16:], 0)
+		le.PutUint32(normalized[32:], 0)
+		dib = append(normalized, dib[offset:]...)
+		offset = 40
+	}
+	width, height := int64(int32(le.Uint32(dib[4:]))), int64(int32(le.Uint32(dib[8:])))
+	if height < 0 {
+		height = -height
+	}
+	stride := (width*int64(bits) + 31) / 32 * 4
+	if width <= 0 || height <= 0 || stride <= 0 || height > int64(len(dib)-offset)/stride {
+		return nil, errors.New("invalid bitmap dimensions")
+	}
 	file := make([]byte, 14)
 	copy(file, "BM")
 	le.PutUint32(file[2:], uint32(14+len(dib)))
@@ -106,11 +125,14 @@ func pngDIB(data []byte) ([]byte, error) {
 	le.PutUint16(buf[12:], 1)
 	le.PutUint16(buf[14:], 24)
 	le.PutUint32(buf[20:], uint32(h*stride))
+	opaque := image.NewRGBA(b)
+	draw.Draw(opaque, b, image.White, image.Point{}, draw.Src)
+	draw.Draw(opaque, b, im, b.Min, draw.Over)
 	for y := 0; y < h; y++ {
 		row := buf[40+(h-y-1)*stride:]
 		for x := 0; x < w; x++ {
-			c := color.NRGBAModel.Convert(im.At(b.Min.X+x, b.Min.Y+y)).(color.NRGBA)
-			copy(row[x*3:], []byte{c.B, c.G, c.R})
+			i := y*opaque.Stride + x*4
+			row[3*x], row[3*x+1], row[3*x+2] = opaque.Pix[i+2], opaque.Pix[i+1], opaque.Pix[i]
 		}
 	}
 	return buf, nil

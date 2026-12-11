@@ -17,12 +17,15 @@ type pendingAlias struct {
 	alias pinyin.Alias
 }
 
+// SQLite 的文本 substr 会在 NUL 终止。此时保留足够字节供 Derive 截取完整字符。
+const pinyinPrefix = `CASE WHEN instr(search_text,char(0))>0 THEN substr(CAST(search_text AS BLOB),1,4*?) ELSE substr(search_text,1,?) END`
+
 // BackfillPinyin 可在后台运行。每批独立提交，取消或重启后按版本跳过已完成的行。
 func (s *Store) BackfillPinyin(ctx context.Context) (int64, error) {
 	var cursor, updated int64
 	for {
-		rows, err := s.db.QueryContext(ctx, `SELECT rowid,id,substr(CAST(search_text AS BLOB),1,?)
-			FROM clipboard_items WHERE rowid>? AND search_pinyin_version<? ORDER BY rowid LIMIT 200`, 4*pinyin.MaxRunes, cursor, pinyin.Version)
+		rows, err := s.db.QueryContext(ctx, `SELECT rowid,id,`+pinyinPrefix+`
+			FROM clipboard_items WHERE rowid>? AND search_pinyin_version<? ORDER BY rowid LIMIT 200`, pinyin.MaxRunes, pinyin.MaxRunes, cursor, pinyin.Version)
 		if err != nil {
 			return updated, err
 		}
@@ -74,14 +77,14 @@ func (s *Store) writeAliases(ctx context.Context, batch []pendingAlias) (int64, 
 	defer tx.Rollback()
 	// 同时复查版本和原文前缀，避免覆盖读取后被修改的内容。NULL 和空串的别名相同。
 	stmt, err := tx.PrepareContext(ctx, `UPDATE clipboard_items SET search_pinyin=?,search_pinyin_initials=?,search_pinyin_version=?
-		WHERE rowid=? AND id=? AND search_pinyin_version<? AND hex(substr(CAST(search_text AS BLOB),1,?)) = hex(?)`)
+		WHERE rowid=? AND id=? AND search_pinyin_version<? AND CAST(COALESCE(`+pinyinPrefix+`, '') AS BLOB) = CAST(? AS BLOB)`)
 	if err != nil {
 		return 0, err
 	}
 	defer stmt.Close()
 	var updated int64
 	for _, r := range batch {
-		res, err := stmt.ExecContext(ctx, r.alias.Full, r.alias.Initials, pinyin.Version, r.rowid, r.id, pinyin.Version, 4*pinyin.MaxRunes, r.text)
+		res, err := stmt.ExecContext(ctx, r.alias.Full, r.alias.Initials, pinyin.Version, r.rowid, r.id, pinyin.Version, pinyin.MaxRunes, pinyin.MaxRunes, string(r.text))
 		if err != nil {
 			return 0, err
 		}

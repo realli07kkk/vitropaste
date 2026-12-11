@@ -20,7 +20,14 @@ type Screen struct {
 
 func (s Screen) T(zh, en string) string { return s.L.Text(zh, en) }
 
+type FileChip struct {
+	Name, IconURL string
+	Directory     bool
+}
 type Card struct {
+	Color                                      string
+	Files                                      []FileChip
+	ExtraFiles                                 int
 	Actions                                    []Command
 	SubKind                                    string
 	ID, Kind, Summary, Meta, Image, Icon, Note string
@@ -33,6 +40,7 @@ type List struct {
 	Offset, Height int
 }
 type Detail struct {
+	Masked bool
 	Screen
 	Card                               Card
 	Body, Original, Mode, GroupID, Tab string
@@ -189,4 +197,20 @@ func confirmText(s Screen, confirm bool) string {
 		return s.T("删除这条记录？", "Delete this record?")
 	}
 	return ""
+}
+
+func numericMin(path string) string {
+	if path == "clipboard.window.idleDestroySeconds" {
+		return "5"
+	}
+	return "0"
+}
+func numericMax(path string) string {
+	switch path {
+	case "clipboard.display.textMaxLines", "clipboard.display.fileMaxCount":
+		return "255"
+	case "clipboard.display.imageMaxHeight":
+		return "65535"
+	}
+	return "4294967295"
 }

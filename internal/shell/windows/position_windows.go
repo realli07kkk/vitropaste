@@ -64,7 +64,7 @@ func (a *app) releaseIdle() {
 			w.hiddenAt = time.Now()
 			continue
 		}
-		if time.Since(w.hiddenAt) < time.Duration(cfg.IdleDestroySeconds)*time.Second {
+		if time.Since(w.hiddenAt) < time.Duration(max(5, cfg.IdleDestroySeconds))*time.Second {
 			continue
 		}
 		w.controller.Close()

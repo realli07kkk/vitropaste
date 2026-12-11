@@ -32,7 +32,17 @@ var (
 	colorFunction = regexp.MustCompile(`(?i)^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color(?:-mix)?|(?:repeating-)?(?:linear|radial|conic)-gradient)\(.+\)$`)
 )
 
-func textSubKind(text string) string {
+// SemanticKind 保留富文本的存储格式，同时为展示和外部动作识别纯文本类型。
+func SemanticKind(stored, plain string) string {
+	if stored == "" || stored == "html" || stored == "rtf" {
+		if kind := DetectTextKind(plain); kind != "" {
+			return kind
+		}
+	}
+	return stored
+}
+func DetectTextKind(text string) string {
+	text = strings.TrimSpace(text)
 	switch {
 	case urlPattern.MatchString(text):
 		return "url"
@@ -40,7 +50,7 @@ func textSubKind(text string) string {
 		return "email"
 	case hexColor.MatchString(text) || isColorFunction(text):
 		return "color"
-	case filepath.IsAbs(text):
+	case filepath.IsAbs(text) && !NetworkPath(text):
 		if _, err := os.Stat(text); err == nil {
 			return "path"
 		}
@@ -48,8 +58,13 @@ func textSubKind(text string) string {
 	return ""
 }
 
+// NetworkPath 检查 Windows 分隔符的所有组合，避免自动探测网络共享。
+func NetworkPath(text string) bool {
+	return len(text) >= 2 && strings.ContainsRune(`/\`, rune(text[0])) && strings.ContainsRune(`/\`, rune(text[1]))
+}
+
 func isColorFunction(text string) bool {
-	if !colorFunction.MatchString(text) || strings.ContainsAny(text, ";<>") {
+	if !colorFunction.MatchString(text) || strings.ContainsAny(text, `;<>\'"@!`) || strings.Contains(text, "/*") {
 		return false
 	}
 	lower := strings.ToLower(text)

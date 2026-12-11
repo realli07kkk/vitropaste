@@ -128,7 +128,7 @@ func (a *app) makeWindow(label shell.WindowLabel) (*window, error) {
 	w := &window{label: label}
 	style := uintptr(1 << 7)
 	if spec.Focusable {
-		style = 1 | 2 | 4 | 8
+		style = 1 | 2 | 4 | 8 | (1 << 15)
 	}
 	panelType := "NSPanel"
 	if label == shell.Clipboard || label == shell.ContextMenu {
@@ -141,6 +141,10 @@ func (a *app) makeWindow(label shell.WindowLabel) (*window, error) {
 	if w.panel == 0 {
 		return nil, errors.New("NSPanel initialization failed")
 	}
+	if spec.Focusable {
+		msg(w.panel, "setTitlebarAppearsTransparent:", true)
+		msg(w.panel, "setTitleVisibility:", uintptr(1))
+	}
 	msg(w.panel, "setFloatingPanel:", !spec.Focusable)
 	msg(w.panel, "setBecomesKeyOnlyIfNeeded:", true)
 	msg(w.panel, "setTitle:", str(shell.Name))
@@ -150,7 +154,7 @@ func (a *app) makeWindow(label shell.WindowLabel) (*window, error) {
 		msg(w.panel, "setLevel:", 3)
 	}
 	msg(w.panel, "setOpaque:", false)
-	msg(w.panel, "setHasShadow:", label == shell.Clipboard)
+	msg(w.panel, "setHasShadow:", true)
 	msg(w.panel, "setBackgroundColor:", msg(objc.ClassID("NSColor"), "clearColor"))
 	host := msg(w.panel, "contentView")
 	cfg := msg(alloc("WKWebViewConfiguration"), "init")
@@ -184,14 +188,12 @@ func (w *window) attachGlass(host id, frame objc.NSRect) {
 		msg(w.glass, "setStyle:", 0)
 	} else {
 		w.glass = msg(alloc("NSVisualEffectView"), "initWithFrame:", frame)
+		msg(w.glass, "setMaterial:", uintptr(13))
 		msg(w.glass, "setBlendingMode:", 0)
 		msg(w.glass, "setState:", 1)
 	}
-	if w.label != shell.Preview {
+	if !w.label.FitsContent() {
 		radius := float64(shell.PanelRadius)
-		if w.label == shell.ContextMenu || w.label == shell.ContextSubmenu {
-			radius = 12
-		}
 		w.radius(radius)
 		msg(w.glass, "setAutoresizingMask:", 18)
 		clip(host, radius)
@@ -221,7 +223,7 @@ func (w *window) radius(radius float64) {
 	}
 }
 func (w *window) SyncPreviewGlass(r shell.Rect, radius float64) {
-	if w.label != shell.Preview {
+	if !w.label.FitsContent() {
 		return
 	}
 	if !r.Valid() {
@@ -233,6 +235,7 @@ func (w *window) SyncPreviewGlass(r shell.Rect, radius float64) {
 	w.radius(radius)
 	msg(w.glass, "setFrame:", f)
 	msg(w.glass, "setHidden:", false)
+	msg(w.panel, "invalidateShadow")
 }
 func (w *window) Emit(label shell.WindowLabel, name string, data json.RawMessage) error {
 	if label != w.label {
@@ -344,6 +347,12 @@ func (a *app) command(w *window, m shell.Message) {
 		a.applyTheme(w)
 	case "geometry":
 		w.SyncPreviewGlass(m.Rect, shell.PreviewRadius)
+	case "togglePreview":
+		if v := a.windows[shell.Preview]; v != nil && objc.Send[bool](v.panel, sel("isVisible")) {
+			a.hide(v)
+		} else {
+			a.show(shell.Preview)
+		}
 	case "preview":
 		a.show(shell.Preview)
 	case "window":
@@ -370,10 +379,19 @@ func (a *app) command(w *window, m shell.Message) {
 			a.report(w, err)
 			return
 		}
+		if m.Action == "pause" {
+			a.syncPause()
+		}
 		if r.Settings {
 			a.refreshPreferences()
 		}
 		if r.Changed {
+			switch m.Action {
+			case "createGroup", "updateGroup", "deleteGroup", "import", "move", "resetLocation":
+				if clipboard := a.windows[shell.Clipboard]; clipboard != nil {
+					clipboard.Emit(shell.Clipboard, "groupsChanged", nil)
+				}
+			}
 			a.changed()
 			w.Emit(w.label, "changed", json.RawMessage("null"))
 		}
@@ -538,7 +556,8 @@ func (a *app) refreshPreferences() {
 	a.configTheme()
 	for _, w := range a.windows {
 		a.applyTheme(w)
-		w.Emit(w.label, "preferencesChanged", json.RawMessage("null"))
+		data, _ := json.Marshal(cfg)
+		w.Emit(w.label, "preferencesChanged", data)
 	}
 	a.localizeMenu()
 	msg(a.status, "setVisible:", cfg.General.TrayIcon)

@@ -15,6 +15,7 @@ import (
 
 type Input struct {
 	check, request func() bool
+	createSource   func(int32) uintptr
 	createEvent    func(uintptr, uint16, bool) uintptr
 	setFlags       func(uintptr, uint64)
 	post           func(int32, uintptr)
@@ -33,6 +34,7 @@ func NewInput() (*Input, error) {
 	i := new(Input)
 	purego.RegisterLibFunc(&i.check, h, "CGPreflightPostEventAccess")
 	purego.RegisterLibFunc(&i.request, h, "CGRequestPostEventAccess")
+	purego.RegisterLibFunc(&i.createSource, h, "CGEventSourceCreate")
 	purego.RegisterLibFunc(&i.createEvent, h, "CGEventCreateKeyboardEvent")
 	purego.RegisterLibFunc(&i.setFlags, h, "CGEventSetFlags")
 	purego.RegisterLibFunc(&i.post, h, "CGEventPostToPid")
@@ -87,7 +89,12 @@ func (i *Input) Paste(pid int32, panel id) error {
 			if err := i.CheckPaste(pid); err != nil {
 				return err
 			}
-			down, up := i.createEvent(0, 9, true), i.createEvent(0, 9, false)
+			source := i.createSource(-1)
+			if source == 0 {
+				return errors.New("无法创建粘贴事件源")
+			}
+			defer i.release(source)
+			down, up := i.createEvent(source, 9, true), i.createEvent(source, 9, false)
 			if down != 0 {
 				defer i.release(down)
 			}

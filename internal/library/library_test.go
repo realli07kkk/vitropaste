@@ -98,6 +98,9 @@ func TestBackupRoundTrip(t *testing.T) {
 	}
 	dst, _ := newLibrary(t)
 	capture(t, dst, "other")
+	if err := dst.With(func(d *Data) error { return d.Settings.Update([]byte(`{"appearance":{"theme":"dark"}}`)) }); err != nil {
+		t.Fatal(err)
+	}
 	result, err := dst.Import(ctx, plain, "", true)
 	if err != nil || result.Imported != 1 || result.Skipped != 0 {
 		t.Fatal(result, err)
@@ -107,6 +110,12 @@ func TestBackupRoundTrip(t *testing.T) {
 		t.Fatal(result, err)
 	}
 	checkCount(t, dst, 2, 3)
+	dst.With(func(d *Data) error {
+		if d.Settings.Snapshot().Appearance.Theme != "dark" {
+			t.Fatal("merge overwrote local theme")
+		}
+		return nil
+	})
 	// 两代历史签名只影响前缀长度，之后沿用相同的长度字段、JSON 头和密文。
 	data, err := os.ReadFile(enc)
 	if err != nil {

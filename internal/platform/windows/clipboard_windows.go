@@ -21,13 +21,13 @@ import (
 )
 
 type Board struct {
-	owner          win32.HWND
-	html, rtf, png uint32
+	owner                                     win32.HWND
+	html, rtf, png, excluded, history, ignore uint32
 }
 
 func NewBoard(h win32.HWND) (*Board, error) {
 	b := &Board{owner: h}
-	for name, target := range map[string]*uint32{"HTML Format": &b.html, "Rich Text Format": &b.rtf, "PNG": &b.png} {
+	for name, target := range map[string]*uint32{"HTML Format": &b.html, "Rich Text Format": &b.rtf, "PNG": &b.png, "ExcludeClipboardContentFromMonitorProcessing": &b.excluded, "CanIncludeInClipboardHistory": &b.history, "Clipboard Viewer Ignore": &b.ignore} {
 		id, err := win32.RegisterClipboardFormatW(win32.StrToPwstr(name))
 		if id == 0 {
 			return nil, err
@@ -42,7 +42,21 @@ func (b *Board) Read(c settings.Capture) (platform.Payload, error) {
 		return platform.Payload{}, err
 	}
 	defer win32.CloseClipboard()
-	return platform.Select(c, b)
+	if ok, _ := win32.IsClipboardFormatAvailable(b.ignore); ok != 0 {
+		return platform.Payload{}, nil
+	}
+	history, err := readMem(b.history, 64)
+	if err != nil {
+		return platform.Payload{}, err
+	}
+	hasHistory, _ := win32.IsClipboardFormatAvailable(b.history)
+	if hasHistory != 0 && (len(history) < 4 || binary.LittleEndian.Uint32(history) == 0) {
+		return platform.Payload{}, nil
+	}
+	concealed, _ := win32.IsClipboardFormatAvailable(b.excluded)
+	p, err := platform.Select(c, b)
+	p.Concealed = concealed != 0
+	return p, err
 }
 func readMem(format uint32, limit uint64) ([]byte, error) {
 	if ok, _ := win32.IsClipboardFormatAvailable(format); ok == 0 {
@@ -70,6 +84,9 @@ func (b *Board) Text(format string, limit uint64) (string, error) {
 		id = b.html
 	case "rtf":
 		id = b.rtf
+	}
+	if format == "text" && limit > 0 {
+		limit = 2*limit + 2
 	}
 	data, err := readMem(id, limit)
 	if err != nil || len(data) == 0 {
@@ -110,8 +127,12 @@ func (b *Board) Files() ([]clipboard.File, error) {
 			continue
 		}
 		path := windows.UTF16ToString(p)
-		st, err := os.Stat(path)
-		out = append(out, clipboard.File{Path: path, Directory: err == nil && st.IsDir()})
+		dir := false
+		if !clipboard.NetworkPath(path) {
+			st, err := os.Stat(path)
+			dir = err == nil && st.IsDir()
+		}
+		out = append(out, clipboard.File{Path: path, Directory: dir})
 	}
 	return out, nil
 }
@@ -121,12 +142,14 @@ func (b *Board) Image(limit uint64) ([]byte, error) {
 		return data, err
 	}
 	for _, id := range []uint32{17, 8} {
-		dib, err := readMem(id, 0)
+		dib, err := readMem(id, limit*8)
 		if err != nil {
 			return nil, err
 		}
 		if len(dib) > 0 {
-			return dibPNG(dib)
+			if png, err := dibPNG(dib); err == nil {
+				return png, nil
+			}
 		}
 	}
 	return nil, nil

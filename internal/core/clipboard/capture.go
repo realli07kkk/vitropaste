@@ -58,7 +58,7 @@ func DefaultTextPolicy() TextPolicy {
 // PrepareText 以系统提供的纯文本建立摘要和索引，完整保留选中的富文本源。
 func PrepareText(payload TextPayload, policy TextPolicy) (Entry, bool) {
 	plain := strings.TrimSpace(payload.Plain)
-	if plain == "" {
+	if plain == "" || policy.MaxBytes > 0 && uint64(len(payload.Plain)) > policy.MaxBytes {
 		return Entry{}, false
 	}
 	for _, format := range policy.Order {
@@ -69,7 +69,7 @@ func PrepareText(payload TextPayload, policy TextPolicy) (Entry, bool) {
 		case RTF:
 			content, subKind = payload.RTF, string(RTF)
 		case PlainText:
-			content = plain
+			content = payload.Plain
 		default:
 			continue
 		}
@@ -84,7 +84,7 @@ func PrepareText(payload TextPayload, policy TextPolicy) (Entry, bool) {
 			return Entry{}, false
 		}
 		if format == PlainText {
-			subKind = textSubKind(plain)
+			subKind = DetectTextKind(plain)
 		}
 		summary := plain
 		n := 0
@@ -96,7 +96,7 @@ func PrepareText(payload TextPayload, policy TextPolicy) (Entry, bool) {
 			n++
 		}
 		size := int64(len(content))
-		return Entry{Kind: Text, Content: content, SubKind: subKind, SearchText: &plain, Summary: &summary, Size: &size, Sensitive: sensitive}, true
+		return Entry{Kind: Text, Content: content, SubKind: subKind, SearchText: &payload.Plain, Summary: &summary, Size: &size, Sensitive: sensitive}, true
 	}
 	return Entry{}, false
 }

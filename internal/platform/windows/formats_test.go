@@ -29,6 +29,9 @@ func TestRichClipboardWireFormats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if color.NRGBAModel.Convert(decoded.At(0, 0)) != (color.NRGBA{255, 255, 255, 255}) {
+		t.Fatal("transparent pixel not composited on white")
+	}
 	if color.NRGBAModel.Convert(decoded.At(1, 0)) != (color.NRGBA{R: 127, B: 200, A: 255}) {
 		t.Fatal("bitmap changed")
 	}

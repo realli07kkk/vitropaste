@@ -59,12 +59,12 @@ func TestCapturePipeline(t *testing.T) {
 	}
 	b.origin.App = nil
 	b.fail = 3
-	b.p = platform.Payload{Kind: clipboard.Text, Text: clipboard.TextPayload{Plain: "会议", RTF: "{\\rtf1 sample}"}}
+	b.p = platform.Payload{Kind: clipboard.Text, Text: clipboard.TextPayload{Plain: "    会议\n    纪要\n", RTF: "{\\rtf1 sample}"}}
 	r, err := e.Capture(ctx, b)
 	if err != nil || r.ID == "" || b.reads != 4 {
 		t.Fatal(r, err, b.reads)
 	}
-	if err = e.Write(ctx, b, r.ID, true); err != nil || b.p.Text.RTF != "" || b.p.Text.Plain != "会议" {
+	if err = e.Write(ctx, b, r.ID, true); err != nil || b.p.Text.RTF != "" || b.p.Text.Plain != "    会议\n    纪要\n" {
 		t.Fatal(b.p, err)
 	}
 	if duplicate, err := e.Capture(ctx, b); err != nil || duplicate.ID != "" {

@@ -33,7 +33,7 @@ func TestMemoryRoutes(t *testing.T) {
 			{"GET", "/", 200, "text/html", "VitroPaste"},
 			{"GET", "/preview", 200, "text/html", `id="preview"`},
 			{"GET", "/fragments/preview", 200, "text/html", "收起预览"},
-			{"GET", "/assets/glass.css", 200, "text/css", "148deg"},
+			{"GET", "/assets/glass.css", 200, "text/css", "142deg"},
 			{"GET", "/assets/app.js", 200, "javascript", "ResizeObserver"},
 			{"GET", "/assets/htmx.min.js", 200, "javascript", "htmx"},
 			{"HEAD", "/", 200, "text/html", ""},

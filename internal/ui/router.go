@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -52,6 +53,7 @@ func NewRouter(session *desktop.Session) *Router {
 	}
 	r.mux.HandleFunc("GET /image/{id}", r.image)
 	r.mux.HandleFunc("GET /icon/{id}", r.icon)
+	r.mux.HandleFunc("GET /file-icon", r.fileIcon)
 	for _, name := range []string{"glass.css", "app.js", "htmx.min.js"} {
 		path := "assets/" + name
 		r.mux.HandleFunc("GET /"+path, func(w http.ResponseWriter, q *http.Request) { http.ServeFileFS(w, q, files, path) })
@@ -93,7 +95,7 @@ func (r *Router) list(w http.ResponseWriter, q *http.Request) {
 		limit = 30
 	}
 	r.render(w, q, shell.Clipboard, func(s pages.Screen, d *library.Data) (templ.Component, error) {
-		query := storage.ListQuery{Keyword: v.Get("q"), Tab: v.Get("tab"), GroupID: v.Get("group"), Offset: max(0, offset), Limit: limit, Sort: s.Config.Clipboard.Content.Sort}
+		query := storage.ListQuery{ExcludeSensitiveSearch: s.Config.Clipboard.Sensitive.RedactSecrets, Keyword: v.Get("q"), Tab: v.Get("tab"), GroupID: v.Get("group"), Offset: max(0, offset), Limit: limit, Sort: s.Config.Clipboard.Content.Sort}
 		page, err := d.Store.Window(q.Context(), query)
 		if err != nil {
 			return nil, err
@@ -105,7 +107,7 @@ func (r *Router) list(w http.ResponseWriter, q *http.Request) {
 				return nil, err
 			}
 		}
-		m := pages.List{Screen: s, Total: page.Total, Offset: query.Offset, Height: max(100, 56+int(s.Config.Clipboard.Display.TextMaxLines)*18, 62+int(s.Config.Clipboard.Display.ImageMaxHeight))}
+		m := pages.List{Screen: s, Total: page.Total, Offset: query.Offset, Height: max(110, 58+int(s.Config.Clipboard.Display.TextMaxLines)*22, 62+int(s.Config.Clipboard.Display.ImageMaxHeight))}
 		for _, i := range page.Items {
 			c := pages.Card{ID: i.ID, Kind: i.Kind, Meta: kindLabel(s, i.Kind), Pinned: i.Pinned, Favorite: i.Favorite, Sensitive: i.Sensitive}
 			if i.AppName != nil {
@@ -127,11 +129,7 @@ func (r *Router) list(w http.ResponseWriter, q *http.Request) {
 				case "image":
 					c.Image = "/image/" + i.ID + "?thumbnail=1"
 				case "files":
-					names := strings.Split(i.DisplayContent, "\n")
-					for j := range names {
-						names[j] = filepath.Base(names[j])
-					}
-					c.Summary = strings.Join(names[:min(len(names), max(1, int(s.Config.Clipboard.Display.FileMaxCount)))], " · ")
+					c.Files, c.ExtraFiles = fileChips(q.Context(), d, i, max(1, int(s.Config.Clipboard.Display.FileMaxCount)))
 				default:
 					if i.Summary != nil {
 						c.Summary = *i.Summary
@@ -139,6 +137,12 @@ func (r *Router) list(w http.ResponseWriter, q *http.Request) {
 				}
 			}
 			c.SubKind = i.SubKind
+			if i.Kind == "text" && i.Summary != nil && len([]rune(*i.Summary)) < 256 {
+				c.SubKind = clipboard.SemanticKind(i.SubKind, *i.Summary)
+			}
+			if c.SubKind == "color" && clipboard.DetectTextKind(c.Summary) == "color" {
+				c.Color = strings.TrimSpace(c.Summary)
+			}
 			c.Actions = s.Commands(c, query.Tab)
 			m.Cards = append(m.Cards, c)
 		}
@@ -167,7 +171,12 @@ func (r *Router) detail(w http.ResponseWriter, q *http.Request, label shell.Wind
 			if err == nil {
 				m.Card = pages.Card{ID: i.ID, Kind: string(i.Kind), Meta: kindLabel(s, string(i.Kind)), Pinned: i.Pinned, Favorite: i.Favorite, Sensitive: i.Sensitive}
 				m.Card.SubKind = i.SubKind
-				if i.Sensitive && s.Config.Clipboard.Sensitive.RedactSecrets {
+				if i.Kind == clipboard.Text && i.SearchText != nil {
+					m.Card.SubKind = clipboard.SemanticKind(i.SubKind, *i.SearchText)
+				}
+				m.Masked = i.Sensitive && s.Config.Clipboard.Sensitive.RedactSecrets
+				reveal := label == shell.Preview && q.URL.Query().Get("reveal") == "1" && q.URL.Query().Get("id") == id
+				if m.Masked && !reveal {
 					m.Body = s.T("敏感内容已遮盖", "Sensitive content hidden")
 				} else {
 					if i.Note != nil {
@@ -175,10 +184,22 @@ func (r *Router) detail(w http.ResponseWriter, q *http.Request, label shell.Wind
 					}
 					if i.Kind == clipboard.Image {
 						m.Card.Image = "/image/" + i.ID
+						if m.Masked && reveal {
+							m.Card.Image += "?reveal=1"
+						}
 					} else {
 						plain := i.Content
 						if i.SearchText != nil && i.Kind == clipboard.Text {
 							plain = *i.SearchText
+						}
+						if m.Card.SubKind == "color" && clipboard.DetectTextKind(plain) == "color" {
+							m.Card.Color = strings.TrimSpace(plain)
+						}
+						if m.Mode == "source" && !s.Config.Clipboard.Content.ShowOriginalPreview {
+							m.Mode = "formatted"
+						}
+						if m.Masked && reveal {
+							m.Mode = "source"
 						}
 						m.Body = richtext.Preview(i.SubKind, i.Content, plain, m.Mode)
 					}
@@ -202,6 +223,56 @@ func (r *Router) image(w http.ResponseWriter, q *http.Request) {
 		return clipboard.ImagePath(d.Layout.Resources(), i.Content, false)
 	})
 }
+func fileChips(ctx context.Context, d *library.Data, item storage.ListItem, limit int) ([]pages.FileChip, int) {
+	paths := strings.Split(item.DisplayContent, "\n")
+	types := strings.Split(item.FileTypes, ",")
+	var chips []pages.FileChip
+	for i, path := range paths[:min(len(paths), limit)] {
+		if item.Platform == "windows" {
+			path = strings.ReplaceAll(path, `\`, "/")
+		}
+		chip := pages.FileChip{Name: filepath.Base(path), Directory: i < len(types) && types[i] == "d"}
+		key := strings.ToLower(filepath.Ext(chip.Name))
+		if chip.Directory {
+			key = "directory"
+		} else if key == "" {
+			key = "file"
+		}
+		if _, err := d.Store.FileIcon(ctx, key, item.Platform); err == nil {
+			chip.IconURL = "/file-icon?platform=" + url.QueryEscape(item.Platform) + "&key=" + url.QueryEscape(key)
+		}
+		chips = append(chips, chip)
+	}
+	return chips, len(paths) - len(chips)
+}
+func (r *Router) fileIcon(w http.ResponseWriter, q *http.Request) {
+	v := q.URL.Query()
+	platform, key := v.Get("platform"), v.Get("key")
+	if (platform != "macos" && platform != "windows") || key == "" || len(key) > 255 || strings.ContainsAny(key, `/\`) {
+		http.NotFound(w, q)
+		return
+	}
+	err := r.session.Library.With(func(d *library.Data) error {
+		name, err := d.Store.FileIcon(q.Context(), key, platform)
+		if err != nil {
+			return err
+		}
+		if filepath.Base(name) != name || !filepath.IsLocal(name) || !strings.HasSuffix(name, ".png") {
+			return sql.ErrNoRows
+		}
+		f, err := os.Open(filepath.Join(d.Layout.Resources(), "file-icons", name))
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		w.Header().Set("Content-Type", "image/png")
+		http.ServeContent(w, q, name, time.Time{}, f)
+		return nil
+	})
+	if err != nil {
+		http.NotFound(w, q)
+	}
+}
 func (r *Router) icon(w http.ResponseWriter, q *http.Request) {
 	r.servePNG(w, q, func(ctx context.Context, d *library.Data, i storage.Item) (string, error) {
 		if i.SourceAppID == nil {
@@ -223,7 +294,7 @@ func (r *Router) servePNG(w http.ResponseWriter, q *http.Request, locate func(co
 		if err != nil {
 			return err
 		}
-		if i.Sensitive && d.Settings.Snapshot().Clipboard.Sensitive.RedactSecrets {
+		if i.Sensitive && d.Settings.Snapshot().Clipboard.Sensitive.RedactSecrets && !(i.Kind == clipboard.Image && q.URL.Query().Get("reveal") == "1" && r.session.Selected() == i.ID) {
 			return sql.ErrNoRows
 		}
 		path, err := locate(q.Context(), d, i)

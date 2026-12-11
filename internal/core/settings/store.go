@@ -85,10 +85,15 @@ func Open(path, locale string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.document, err = Document(data, "")
+	s.document, err = Document(data, s.locale)
 	if err != nil {
 		slog.Warn("invalid settings, using defaults", "path", path, "error", err)
-		s.document, _ = Document([]byte("{}"), "")
+		if err := atomicfile.Write(path+".bak", func(w io.Writer) error { _, err := w.Write(data); return err }); err != nil {
+			return nil, err
+		}
+		if err := s.save([]byte("{}")); err != nil {
+			return nil, err
+		}
 	}
 	return s, nil
 }

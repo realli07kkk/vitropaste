@@ -10,9 +10,12 @@ import (
 	"github.com/zzl/go-win32api/v2/win32"
 	"golang.org/x/sys/windows"
 	"log/slog"
+	"strconv"
 	"unsafe"
 )
 
+// 与 NSIS 卸载器约定，走正常消息循环退出并关闭数据库。
+const uninstallMessage = win32.WM_APP + 20
 const trayMessage = win32.WM_APP + 17
 
 func (a *app) byLabel(label shell.WindowLabel) *window {
@@ -112,9 +115,16 @@ func (a *app) show(w *window) {
 		}
 	}
 }
+func (a *app) hideClipboard() {
+	for _, label := range []shell.WindowLabel{shell.ContextSubmenu, shell.ContextMenu, shell.Preview, shell.Clipboard} {
+		if w := a.byLabel(label); w != nil {
+			win32.ShowWindow(w.hwnd, win32.SW_HIDE)
+		}
+	}
+}
 func (a *app) toggle() {
 	if win32.IsWindowVisible(a.clipboard.hwnd) != 0 {
-		win32.ShowWindow(a.clipboard.hwnd, win32.SW_HIDE)
+		a.hideClipboard()
 	} else {
 		a.show(a.clipboard)
 	}
@@ -161,6 +171,7 @@ func (a *app) trayEvent(m uint32) {
 			a.show(a.byLabel(shell.Preference))
 		case 3:
 			a.session.Pause(!a.session.Paused())
+			a.syncPause()
 		case 4:
 			win32.PostQuitMessage(0)
 		}
@@ -199,7 +210,8 @@ func (a *app) refreshPreferences() {
 	for _, w := range a.windows {
 		if w.view != nil {
 			w.appearance()
-			w.Emit(w.label, "preferencesChanged", json.RawMessage("null"))
+			data, _ := json.Marshal(cfg)
+			w.Emit(w.label, "preferencesChanged", data)
 		}
 	}
 	for i, v := range []string{cfg.Shortcuts.OpenClipboard, cfg.Shortcuts.OpenPreference} {
@@ -234,5 +246,11 @@ func (a *app) taskbar(visible bool) {
 	if next != ex {
 		win32.SetWindowLongPtrW(h, win32.GWL_EXSTYLE, next)
 		win32.SetWindowPos(h, 0, 0, 0, 0, 0, win32.SWP_NOMOVE|win32.SWP_NOSIZE|win32.SWP_NOZORDER|win32.SWP_NOACTIVATE|win32.SWP_FRAMECHANGED)
+	}
+}
+
+func (a *app) syncPause() {
+	if w := a.clipboard; w != nil {
+		w.Emit(w.label, "paused", []byte(strconv.FormatBool(a.session.Paused())))
 	}
 }

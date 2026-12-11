@@ -13,13 +13,13 @@ import (
 
 // ListItem 只携带列表所需的元数据，完整正文留在数据库。
 type ListItem struct {
-	SubKind, DisplayContent         string
-	Note, GroupID, AppName, AppIcon *string
-	UseCount                        int64
-	UpdatedAt                       string
-	ID, Kind                        string
-	Summary                         *string
-	Pinned, Favorite, Sensitive     bool
+	Platform, FileTypes, SubKind, DisplayContent string
+	Note, GroupID, AppName, AppIcon              *string
+	UseCount                                     int64
+	UpdatedAt                                    string
+	ID, Kind                                     string
+	Summary                                      *string
+	Pinned, Favorite, Sensitive                  bool
 }
 
 type Page struct {
@@ -29,9 +29,10 @@ type Page struct {
 }
 
 type ListQuery struct {
-	Keyword, GroupID string
-	Kind             clipboard.Kind
-	Favorite, Pinned *bool
+	ExcludeSensitiveSearch bool
+	Keyword, GroupID       string
+	Kind                   clipboard.Kind
+	Favorite, Pinned       *bool
 	// Tab 显式指定时优先于 Kind 和 Favorite；自定义分组和置顶仍可叠加。
 	Tab           string
 	Sort          string
@@ -77,6 +78,10 @@ func (s *Store) query(ctx context.Context, q ListQuery, count bool) (Page, error
 	expr, args := searchFilter(q.Keyword)
 	var filters []string
 	if expr != "" {
+		if q.ExcludeSensitiveSearch {
+			expr = "((is_sensitive=0 AND (" + expr + ")) OR (is_sensitive=1 AND instr(lower(note),lower(?))>0))"
+			args = append(args, strings.TrimSpace(q.Keyword))
+		}
 		filters = append(filters, expr)
 	}
 	if q.Kind != "" {
@@ -99,7 +104,7 @@ func (s *Store) query(ctx context.Context, q ListQuery, count bool) (Page, error
 	if len(filters) > 0 {
 		where = " WHERE " + strings.Join(filters, " AND ")
 	}
-	query := `SELECT i.id,kind,summary,is_pinned,is_favorite,is_sensitive,COALESCE(sub_kind,''),CASE WHEN kind='text' THEN '' ELSE content END,note,group_id,a.name,a.icon_file,use_count,i.updated_at FROM clipboard_items i LEFT JOIN clipboard_apps a ON a.id=i.source_app_id`
+	query := `SELECT i.id,i.platform,COALESCE(file_types,''),kind,summary,is_pinned,is_favorite,is_sensitive,COALESCE(sub_kind,''),CASE WHEN kind='text' THEN '' ELSE content END,note,group_id,a.name,a.icon_file,use_count,i.updated_at FROM clipboard_items i LEFT JOIN clipboard_apps a ON a.id=i.source_app_id`
 	// rowid 和时间戳始终指向历史记录，来源应用可为空。
 	where = strings.ReplaceAll(where, "rowid IN", "i.rowid IN")
 	order = strings.ReplaceAll(strings.ReplaceAll(order, "created_at", "i.created_at"), "updated_at", "i.updated_at")
@@ -130,7 +135,7 @@ func (s *Store) query(ctx context.Context, q ListQuery, count bool) (Page, error
 			break
 		}
 		var item ListItem
-		if err := rows.Scan(&item.ID, &item.Kind, &item.Summary, &item.Pinned, &item.Favorite, &item.Sensitive, &item.SubKind, &item.DisplayContent, &item.Note, &item.GroupID, &item.AppName, &item.AppIcon, &item.UseCount, &item.UpdatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Platform, &item.FileTypes, &item.Kind, &item.Summary, &item.Pinned, &item.Favorite, &item.Sensitive, &item.SubKind, &item.DisplayContent, &item.Note, &item.GroupID, &item.AppName, &item.AppIcon, &item.UseCount, &item.UpdatedAt); err != nil {
 			return Page{}, err
 		}
 		page.Items = append(page.Items, item)
