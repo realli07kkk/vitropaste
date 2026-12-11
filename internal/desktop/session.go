@@ -2,8 +2,10 @@ package desktop
 
 import (
 	"context"
+	"github.com/realli07kkk/vitropaste/internal/plugins"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 type Startup func() (*Session, http.Handler, error)
 
 type Session struct {
+	Plugins      *plugins.Manager
 	lastRevision uint64
 	SelectionTab string
 
@@ -28,7 +31,9 @@ type Session struct {
 }
 
 func NewSession(lib *library.Library, p *instance.Primary, launch instance.Request) *Session {
-	return &Session{Engine: &Engine{Library: lib}, Primary: p, Launch: launch, PendingBackup: launch.Backup}
+	var config string
+	lib.With(func(d *library.Data) error { config = filepath.Join(d.Layout.Anchor, "plugins.json"); return nil })
+	return &Session{Plugins: plugins.Open(config), Engine: &Engine{Library: lib}, Primary: p, Launch: launch, PendingBackup: launch.Backup}
 }
 func (s *Session) Tick(show func(instance.Request)) {
 	now := time.Now()

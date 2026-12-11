@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"github.com/realli07kkk/vitropaste/internal/core/i18n"
 	native "github.com/realli07kkk/vitropaste/internal/platform/windows"
+	"github.com/realli07kkk/vitropaste/internal/plugins"
 	"github.com/realli07kkk/vitropaste/internal/shell"
 	"github.com/zzl/go-win32api/v2/win32"
 	"golang.org/x/sys/windows"
@@ -48,6 +49,7 @@ func (a *app) installSystem() error {
 			slog.Warn("shortcut unavailable", "binding", v, "error", err)
 		}
 	}
+	a.syncPluginKeys(nil)
 	module, _ := win32.GetModuleHandle(nil)
 	icon, _ := win32.LoadIcon(module, win32.MAKEINTRESOURCE(1))
 	if icon == 0 {
@@ -70,6 +72,7 @@ func (a *app) installSystem() error {
 	return nil
 }
 func (a *app) removeSystem() {
+	a.pluginBindings.Reset(nil, a.bindPluginKey)
 	a.hooks.close()
 	a.bindWinV(false)
 	h := a.clipboard.hwnd
@@ -165,6 +168,9 @@ func (a *app) trayEvent(m uint32) {
 		for i, v := range []string{lang.Text("剪贴板", "Clipboard"), lang.Text("偏好设置", "Preferences"), pause, lang.Text("退出 VitroPaste", "Quit VitroPaste")} {
 			win32.AppendMenuW(menu, win32.MF_STRING, uintptr(i+1), win32.StrToPwstr(v))
 		}
+		for i, act := range a.pluginBindings.Actions {
+			win32.AppendMenuW(menu, win32.MF_STRING, uintptr(plugins.FirstActionID+i), win32.StrToPwstr(act.Title))
+		}
 		var pt win32.POINT
 		win32.GetCursorPos(&pt)
 		if h := native.Target(); h != 0 {
@@ -182,6 +188,8 @@ func (a *app) trayEvent(m uint32) {
 			a.syncPause()
 		case 4:
 			win32.PostQuitMessage(0)
+		default:
+			a.runPlugin(int(id))
 		}
 	}
 }
@@ -209,6 +217,7 @@ func (w *window) edit(on bool) {
 }
 
 func (a *app) syncHotkeys(notify *window) {
+	defer a.syncPluginKeys(notify)
 	cfg := a.session.Settings()
 	target := notify
 	if target == nil {
@@ -227,6 +236,7 @@ func (a *app) setShortcutRecording(active bool, notify *window) {
 			return
 		}
 		a.recording = true
+		a.pluginBindings.Reset(nil, a.bindPluginKey)
 		for i := int32(1); i <= 2; i++ {
 			_ = native.Bind(a.clipboard.hwnd, i, "")
 		}
@@ -288,5 +298,40 @@ func (a *app) taskbar(visible bool) {
 func (a *app) syncPause() {
 	if w := a.clipboard; w != nil {
 		w.Emit(w.label, "paused", []byte(strconv.FormatBool(a.session.Paused())))
+	}
+}
+
+func (a *app) bindPluginKey(id int, value string) error {
+	return native.Bind(a.clipboard.hwnd, int32(id), value)
+}
+func (a *app) syncPluginKeys(w *window) {
+	if err := a.pluginBindings.Reset(a.session.Plugins.Snapshot().Actions(), a.bindPluginKey); err != nil {
+		if w != nil {
+			a.report(w, err)
+		} else {
+			slog.Warn("plugin shortcut", "error", err)
+		}
+	}
+}
+func (a *app) runPlugin(id int) {
+	if key := a.pluginBindings.Key(id); key != "" {
+		if err := a.session.Plugins.Start(key); err != nil {
+			a.report(a.clipboard, err)
+		}
+	}
+}
+func (a *app) pollPlugin() {
+	notice, changed := a.session.PollPlugin(a.board)
+	if notice == "" {
+		return
+	}
+	data, _ := json.Marshal(notice)
+	for _, w := range []*window{a.clipboard, a.byLabel(shell.Preference)} {
+		if w != nil {
+			w.Emit(w.label, "notice", data)
+		}
+	}
+	if changed {
+		a.changed()
 	}
 }

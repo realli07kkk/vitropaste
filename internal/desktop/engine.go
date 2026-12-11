@@ -21,11 +21,13 @@ import (
 )
 
 type Engine struct {
-	Library *library.Library
-	mu      sync.Mutex
-	guard   clipboard.WritebackGuard
-	links   linkQueue
-	paused  atomic.Bool
+	Library        *library.Library
+	mu             sync.Mutex
+	guard          clipboard.WritebackGuard
+	pluginSequence uint64
+	pluginImage    string
+	links          linkQueue
+	paused         atomic.Bool
 }
 
 func (e *Engine) Paused() bool { return e.paused.Load() }
@@ -35,6 +37,14 @@ func (e *Engine) Settings() settings.Settings {
 	e.Library.With(func(d *library.Data) error { cfg = d.Settings.Snapshot(); return nil })
 	return cfg
 }
+func excludedSource(cfg settings.Settings, origin storage.Origin) bool {
+	return origin.App != nil && slices.ContainsFunc(cfg.Clipboard.Filters.ExcludedAppIDs, func(id string) bool {
+		if runtime.GOOS == "windows" {
+			return strings.EqualFold(id, origin.App.ID)
+		}
+		return id == origin.App.ID
+	})
+}
 func (e *Engine) Capture(ctx context.Context, b platform.Board) (result storage.RecordResult, err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -42,15 +52,15 @@ func (e *Engine) Capture(ctx context.Context, b platform.Board) (result storage.
 		return result, nil
 	}
 	seq := b.Sequence()
+	ownImage := e.pluginImage
+	if seq != e.pluginSequence {
+		ownImage = ""
+	}
+	e.pluginImage = ""
 	origin := b.Foreground()
 	err = e.Library.With(func(d *library.Data) error {
 		cfg := d.Settings.Snapshot()
-		if origin.App != nil && slices.ContainsFunc(cfg.Clipboard.Filters.ExcludedAppIDs, func(id string) bool {
-			if runtime.GOOS == "windows" {
-				return strings.EqualFold(id, origin.App.ID)
-			}
-			return id == origin.App.ID
-		}) {
+		if excludedSource(cfg, origin) {
 			return nil
 		}
 		var p platform.Payload
@@ -87,6 +97,9 @@ func (e *Engine) Capture(ctx context.Context, b platform.Board) (result storage.
 		case clipboard.Files:
 			entry, ok = clipboard.PrepareFiles(p.Files)
 		case clipboard.Image:
+			if ownImage != "" && ownImage == clipboard.PNGName(p.PNG) {
+				return nil
+			}
 			if max := uint64(cfg.Clipboard.Capture.MaxImageMB) << 20; max > 0 && uint64(len(p.PNG)) > max {
 				return nil
 			}

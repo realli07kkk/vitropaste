@@ -63,6 +63,7 @@ func launch(args []string) error {
 	var session *desktop.Session
 	defer func() {
 		if session != nil {
+			session.Plugins.Close()
 			session.CancelLinkPreviews()
 		}
 		if lib != nil {

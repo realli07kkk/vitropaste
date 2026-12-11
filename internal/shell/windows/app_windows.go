@@ -10,6 +10,7 @@ import (
 	"github.com/realli07kkk/vitropaste/internal/desktop"
 	"github.com/realli07kkk/vitropaste/internal/instance"
 	native "github.com/realli07kkk/vitropaste/internal/platform/windows"
+	"github.com/realli07kkk/vitropaste/internal/plugins"
 	"log/slog"
 	"math"
 	"net/http"
@@ -30,22 +31,23 @@ import (
 )
 
 type app struct {
-	winVHook  win32.HHOOK
-	winVProc  uintptr
-	hooks     panelHooks
-	env       *wv2.ICoreWebView2Environment
-	e3        *wv2.ICoreWebView2Environment3
-	router    http.Handler
-	windows   map[win32.HWND]*window
-	err       error
-	dark      *bool
-	session   *desktop.Session
-	board     *native.Board
-	clipboard *window
-	target    win32.HWND
-	tray      win32.NOTIFYICONDATAW
-	recording bool
-	last      uint64
+	pluginBindings plugins.Bindings
+	winVHook       win32.HHOOK
+	winVProc       uintptr
+	hooks          panelHooks
+	env            *wv2.ICoreWebView2Environment
+	e3             *wv2.ICoreWebView2Environment3
+	router         http.Handler
+	windows        map[win32.HWND]*window
+	err            error
+	dark           *bool
+	session        *desktop.Session
+	board          *native.Board
+	clipboard      *window
+	target         win32.HWND
+	tray           win32.NOTIFYICONDATAW
+	recording      bool
+	last           uint64
 }
 
 var _ shell.Window = (*window)(nil)
@@ -439,6 +441,7 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 			a.releaseIdle()
 		}
 		if a.session != nil {
+			a.pollPlugin()
 			a.session.Tick(func(r instance.Request) {
 				if r.Backup != "" {
 					a.show(a.byLabel(shell.Preference))
@@ -464,6 +467,8 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 			a.toggle()
 		case 2:
 			a.show(a.byLabel(shell.Preference))
+		default:
+			a.runPlugin(int(wp))
 		}
 		return 0
 	case trayMessage:

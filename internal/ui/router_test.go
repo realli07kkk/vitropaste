@@ -32,6 +32,7 @@ func TestMemoryRoutes(t *testing.T) {
 		}{
 			{"GET", "/", 200, "text/html", `class="search-clear"`},
 			{"GET", "/preference", 200, "text/html", `class="shortcut-recorder"`},
+			{"GET", "/fragments/plugins", 200, "text/html", `id="pluginFolder"`},
 			{"GET", "/onboarding", 200, "text/html", `class="shortcut-recorder"`},
 			{"GET", "/preview", 200, "text/html", `id="preview"`},
 			{"GET", "/fragments/preview", 200, "text/html", "选一条记录即可预览"},

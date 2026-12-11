@@ -3,9 +3,11 @@
 package darwin
 
 import (
+	"encoding/json"
 	"github.com/go-macos/objc"
 	"github.com/realli07kkk/vitropaste/internal/core/i18n"
 	native "github.com/realli07kkk/vitropaste/internal/platform/darwin"
+	"github.com/realli07kkk/vitropaste/internal/plugins"
 	"github.com/realli07kkk/vitropaste/internal/shell"
 	"log/slog"
 	"strconv"
@@ -23,6 +25,8 @@ func (a *app) installSystem() error {
 			a.toggle()
 		case 2:
 			a.show(shell.Preference)
+		default:
+			a.runPlugin(int(key))
 		}
 	})
 	if err != nil {
@@ -42,6 +46,7 @@ func (a *app) installSystem() error {
 			a.session.Pause(paused)
 			a.syncPause()
 		}},
+		{Cmd: sel("plugin:"), Fn: func(_ id, _ objc.SEL, item id) { a.runPlugin(int(msg(item, "tag"))) }},
 		{Cmd: sel("quit:"), Fn: func(_ id, _ objc.SEL, _ id) { a.quit() }},
 	})
 	if err != nil {
@@ -71,6 +76,8 @@ func (a *app) installSystem() error {
 	msg(a.status, "setVisible:", cfg.General.TrayIcon)
 	msg(menu, "release")
 	a.localizeMenu()
+	a.syncPluginMenu()
+	a.syncPluginKeys(nil)
 	a.last = a.board.Sequence()
 	if err := native.SetAutoStart(cfg.General.AutoStart); err != nil {
 		slog.Warn("login item sync", "error", err)
@@ -94,5 +101,53 @@ func (a *app) syncPause() {
 	a.localizeMenu()
 	if w := a.windows[shell.Clipboard]; w != nil {
 		w.Emit(w.label, "paused", []byte(strconv.FormatBool(a.session.Paused())))
+	}
+}
+
+func (a *app) syncPluginMenu() {
+	menu := msg(a.status, "menu")
+	for int(msg(menu, "numberOfItems")) > 4 {
+		msg(menu, "removeItemAtIndex:", 4)
+	}
+	target := msg(msg(menu, "itemAtIndex:", 0), "target")
+	for i, act := range a.session.Plugins.Snapshot().Actions() {
+		item := msg(alloc("NSMenuItem"), "initWithTitle:action:keyEquivalent:", str(act.Title), sel("plugin:"), str(""))
+		msg(item, "setTag:", plugins.FirstActionID+i)
+		msg(item, "setTarget:", target)
+		msg(menu, "addItem:", item)
+		msg(item, "release")
+	}
+}
+
+func (a *app) bindPluginKey(id int, value string) error { return a.keys.Bind(uint32(id), value) }
+func (a *app) syncPluginKeys(w *window) {
+	if err := a.pluginBindings.Reset(a.session.Plugins.Snapshot().Actions(), a.bindPluginKey); err != nil {
+		if w != nil {
+			a.report(w, err)
+		} else {
+			slog.Warn("plugin shortcut", "error", err)
+		}
+	}
+}
+func (a *app) runPlugin(id int) {
+	if key := a.pluginBindings.Key(id); key != "" {
+		if err := a.session.Plugins.Start(key); err != nil {
+			a.report(a.windows[shell.Clipboard], err)
+		}
+	}
+}
+func (a *app) pollPlugin() {
+	notice, changed := a.session.PollPlugin(a.board)
+	if notice == "" {
+		return
+	}
+	data, _ := json.Marshal(notice)
+	for _, w := range []*window{a.windows[shell.Clipboard], a.windows[shell.Preference]} {
+		if w != nil {
+			w.Emit(w.label, "notice", data)
+		}
+	}
+	if changed {
+		a.changed()
 	}
 }

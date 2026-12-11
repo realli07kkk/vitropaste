@@ -110,8 +110,10 @@ function receive({name,payload}) {
       ? (en ? `Opened ${path}.` : `已打开「${path}」。`)
       : message);
   }
+  if (name === "pluginsChanged" && $("#plugins")) htmx.ajax("GET","/fragments/plugins",{target:"#plugins",swap:"innerHTML"});
   if (name === "navigation") navigate(payload);
   if (name === "chosen") {
+    if (payload.field === "pluginFolder" && page === "preference") {send({action:"pluginDirectory",path:payload.path});return;}
     const input=document.getElementById(payload.field);
     if (input) {input.value=payload.path;const group=input.closest("details");if (group) group.open=true;}
   }
@@ -302,6 +304,7 @@ for (const name of ["htmx:sendError","htmx:timeout"]) {
 }
 document.addEventListener("htmx:afterSwap", e => {
   decorate();
+  if(e.detail.target.id==="plugins")initShortcutRecorders();
   if (e.detail.target.id !== "history") return;
   layout();
   if (previewID && !Array.from(scroller.querySelectorAll(".record")).some(row => row.dataset.id === previewID)) closePreview();
@@ -778,7 +781,8 @@ function commitShortcut(rec, value) {
     return;
   }
   send({action: "shortcutRecord", flag: false});
-  sendSetting(rec.dataset.setting, value);
+  if(rec.dataset.setting.startsWith("plugin/"))send({action:"pluginShortcut",id:rec.dataset.setting.slice(7),value});
+  else sendSetting(rec.dataset.setting, value);
 }
 document.addEventListener("click", e => {
   const clear = e.target.closest(".shortcut-clear");

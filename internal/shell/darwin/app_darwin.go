@@ -10,6 +10,7 @@ import (
 	"github.com/realli07kkk/vitropaste/internal/desktop"
 	"github.com/realli07kkk/vitropaste/internal/instance"
 	native "github.com/realli07kkk/vitropaste/internal/platform/darwin"
+	"github.com/realli07kkk/vitropaste/internal/plugins"
 	"log/slog"
 	"net/http"
 	"os"
@@ -35,23 +36,24 @@ type window struct {
 	label              shell.WindowLabel
 }
 type app struct {
-	outside       outsideClicks
-	pasteGranted  *bool
-	lastIdleCheck time.Time
-	bindings      [2]string
-	recording     bool
-	delegate      id
-	windows       map[shell.WindowLabel]*window
-	handler       id
-	router        http.Handler
-	dark          *bool
-	session       *desktop.Session
-	board         *native.Board
-	input         *native.Input
-	keys          *native.Hotkeys
-	status        id
-	target        int32
-	last          uint64
+	pluginBindings plugins.Bindings
+	outside        outsideClicks
+	pasteGranted   *bool
+	lastIdleCheck  time.Time
+	bindings       [2]string
+	recording      bool
+	delegate       id
+	windows        map[shell.WindowLabel]*window
+	handler        id
+	router         http.Handler
+	dark           *bool
+	session        *desktop.Session
+	board          *native.Board
+	input          *native.Input
+	keys           *native.Hotkeys
+	status         id
+	target         int32
+	last           uint64
 }
 
 func Run(start desktop.Startup) error {
@@ -386,6 +388,11 @@ func (a *app) command(w *window, m shell.Message) {
 		if m.Action == "pause" {
 			a.syncPause()
 		}
+		if r.Plugins {
+			a.syncPluginKeys(w)
+			a.syncPluginMenu()
+			w.Emit(w.label, "pluginsChanged", json.RawMessage("null"))
+		}
 		if r.Settings {
 			a.refreshPreferences(w)
 		}
@@ -502,6 +509,7 @@ func (a *app) report(w *window, err error) {
 	w.Emit(w.label, "notice", data)
 }
 func (a *app) tick() {
+	a.pollPlugin()
 	if a.session.SearchUpdated() {
 		a.changed()
 	}
@@ -560,6 +568,7 @@ func (a *app) shortcutWindowVisible() bool {
 	return false
 }
 func (a *app) syncHotkeys(notify *window) {
+	defer a.syncPluginKeys(notify)
 	cfg := a.session.Settings()
 	for i, value := range [2]string{cfg.Shortcuts.OpenClipboard, cfg.Shortcuts.OpenPreference} {
 		if value != a.bindings[i] {
@@ -581,6 +590,7 @@ func (a *app) setShortcutRecording(active bool, notify *window) {
 			return
 		}
 		a.recording = true
+		a.pluginBindings.Reset(nil, a.bindPluginKey)
 		for i := range a.bindings {
 			_ = a.keys.Bind(uint32(i+1), "")
 			a.bindings[i] = ""

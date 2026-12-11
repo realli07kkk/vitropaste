@@ -236,6 +236,10 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 				if m.Action == "pause" {
 					w.app.syncPause()
 				}
+				if r.Plugins {
+					w.app.syncPluginKeys(w)
+					w.Emit(w.label, "pluginsChanged", json.RawMessage("null"))
+				}
 				if r.Settings {
 					w.app.refreshPreferences(w)
 				}

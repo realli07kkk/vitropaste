@@ -1,0 +1,13 @@
+{
+  "protocolVersion": 1,
+  "id": "color-chip",
+  "name": "Color Chip",
+  "version": "1.0.0",
+  "entrypoints": {
+    "darwin-arm64": "bin/darwin-arm64/color-chip",
+    "darwin-amd64": "bin/darwin-amd64/color-chip",
+    "windows-arm64": "bin/windows-arm64/color-chip.exe",
+    "windows-amd64": "bin/windows-amd64/color-chip.exe"
+  },
+  "commands": [{ "id": "generate", "title": "生成蓝色色卡" }]
+}

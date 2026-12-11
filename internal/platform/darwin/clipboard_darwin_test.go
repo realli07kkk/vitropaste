@@ -7,12 +7,17 @@ import (
 	"github.com/realli07kkk/vitropaste/internal/core/paths"
 	"github.com/realli07kkk/vitropaste/internal/core/settings"
 	"github.com/realli07kkk/vitropaste/internal/desktop"
+	"github.com/realli07kkk/vitropaste/internal/instance"
 	"github.com/realli07kkk/vitropaste/internal/library"
 	"github.com/realli07kkk/vitropaste/internal/platform"
+	"github.com/realli07kkk/vitropaste/internal/shell"
+	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func TestPrivatePasteboard(t *testing.T) {
@@ -76,6 +81,83 @@ func TestPrivatePasteboard(t *testing.T) {
 		got, err = board.Read(cfg)
 		if err != nil || !bytes.Equal(got.PNG, png) {
 			t.Fatal(got.Kind, err)
+		}
+	})
+}
+
+// 使用独立命名剪贴板，覆盖用户选择目录后从插件命令到系统图片和历史记录的完整路径。
+func TestPrivatePasteboardPlugin(t *testing.T) {
+	if os.Getenv("VITROPASTE_NATIVE_TEST") != "1" {
+		t.Skip("requires a macOS desktop session")
+	}
+	root := t.TempDir()
+	dir := filepath.Join(root, "color-chip")
+	sample := filepath.Join("..", "..", "..", "examples", "plugins", "color-chip")
+	entry := filepath.Join(dir, "bin", "darwin-"+runtime.GOARCH, "color-chip")
+	if err := os.MkdirAll(filepath.Dir(entry), 0700); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(sample, "plugin.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "plugin.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("go", "build", "-o", entry, filepath.Join(sample, "main.go")).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	layout, err := paths.Resolve(t.TempDir(), "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := library.Open(t.Context(), layout, "zh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	s := desktop.NewSession(lib, nil, instance.Request{})
+	defer s.Plugins.Close()
+	for _, m := range []shell.Message{
+		{Action: "pluginDirectory", Path: root}, {Action: "pluginEnable", ID: "color-chip"},
+		{Action: "pluginRun", ID: "color-chip/generate"},
+	} {
+		if _, err := s.Apply(t.Context(), shell.Preference, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := objc.Load(objc.AppKit); err != nil {
+		t.Fatal(err)
+	}
+	objc.AutoreleasePool(func() {
+		board := &Board{send(class("NSPasteboard"), "pasteboardWithUniqueName")}
+		defer send(board.pb, "releaseGlobally")
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			msg, saved := s.PollPlugin(board)
+			if msg != "" {
+				if !saved {
+					t.Fatal(msg)
+				}
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("plugin timed out")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		p, err := board.Read(s.Settings().Clipboard.Capture)
+		if err != nil || p.Kind != clipboard.Image {
+			t.Fatal(p.Kind, err)
+		}
+		cfg, err := png.DecodeConfig(bytes.NewReader(p.PNG))
+		if err != nil || cfg.Width != 64 || cfg.Height != 64 {
+			t.Fatal(cfg, err)
+		}
+		if r, err := s.Capture(t.Context(), board); err != nil || r.ID != "" {
+			t.Fatal("duplicate history", r, err)
 		}
 	})
 }

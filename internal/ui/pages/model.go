@@ -4,12 +4,14 @@ import (
 	"github.com/realli07kkk/vitropaste/internal/core/i18n"
 	"github.com/realli07kkk/vitropaste/internal/core/settings"
 	"github.com/realli07kkk/vitropaste/internal/shell"
+"github.com/realli07kkk/vitropaste/internal/plugins"
 	"github.com/realli07kkk/vitropaste/internal/storage"
 	"slices"
 	"strconv"
 )
 
 type Screen struct {
+Plugins plugins.Snapshot
 	L                         i18n.Language
 	Label                     shell.WindowLabel
 	Config                    settings.Settings

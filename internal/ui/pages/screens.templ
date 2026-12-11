@@ -429,6 +429,40 @@ templ field(s Screen, f Field) {
 	}
 }
 
+templ PluginSettings(s Screen) {
+	<label>{ s.T("本地插件目录", "Local plugin directory") }
+		<input id="pluginFolder" value={ s.Plugins.Directory } readonly/>
+	</label>
+	<button type="button" data-action="choose" data-mode="folder" data-field="pluginFolder">{ s.T("选择目录","Choose folder") }</button>
+	if s.Plugins.Directory!="" {
+		<button data-action="pluginRescan">{ s.T("重新扫描","Rescan") }</button>
+		<button data-action="pluginDirectory">{ s.T("移除目录","Remove folder") }</button>
+	}
+	if s.Plugins.Problem!="" {
+		<p role="status">{ s.Plugins.Problem }</p>
+	} else if s.Plugins.Directory!="" && len(s.Plugins.Plugins)==0 {
+		<p>{ s.T("未找到插件。每个插件子目录应包含 plugin.json。","No plugins found. Each plugin folder must contain plugin.json.") }</p>
+	}
+	for _,p:=range s.Plugins.Plugins {
+		<div data-id={ p.ID }>
+			<h3>{ p.Name } { p.Version }</h3>
+			if p.Problem!="" {
+				<p>{ p.Problem }</p>
+			} else if s.Plugins.Enabled[p.ID] {
+				<button data-action="pluginDisable">{ s.T("停用","Disable") }</button>
+				for _,c:=range p.Commands {
+					<div data-id={ p.ID+"/"+c.ID }>
+						<button data-action="pluginRun">{ c.Title }</button>
+						@field(s,Field{Path:"plugin/"+p.ID+"/"+c.ID,Type:"shortcut",Label:c.Title+" · "+s.T("快捷键","Shortcut"),Value:s.Plugins.Shortcuts[p.ID+"/"+c.ID]})
+					</div>
+				}
+			} else {
+				<button data-action="pluginEnable" data-confirm={ s.T("启用后，此插件将以当前账户权限运行。信任此插件及其更新？","This plugin will run with your account privileges. Trust this plugin and its updates?") }>{ s.T("启用","Enable") }</button>
+			}
+		</div>
+	}
+}
+
 templ preferences(s Screen) {
 	<main class="dialog-page">
 		@brand(s, s.T("偏好设置", "Preferences"))
@@ -436,6 +470,7 @@ templ preferences(s Screen) {
 			if runtime.GOOS=="darwin" {
 				<details><summary>{ s.T("粘贴权限","Paste permission") }</summary><p class="permission-state" aria-live="polite"></p><button data-action="permission">{ s.T("检查并授权","Check permission") }</button></details>
 			}
+			<details><summary>{ s.T("插件","Plugins") }</summary><div id="plugins">@PluginSettings(s)</div></details>
 			for i,group:=range s.Fields() {
 				<details open?={ i==0 }>
 					<summary>

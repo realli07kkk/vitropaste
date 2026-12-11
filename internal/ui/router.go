@@ -47,6 +47,9 @@ func NewRouter(session *desktop.Session) *Router {
 		})
 	}
 	r.mux.HandleFunc("GET /fragments/list", r.list)
+	r.mux.HandleFunc("GET /fragments/plugins", func(w http.ResponseWriter, q *http.Request) {
+		r.render(w, q, shell.Preference, func(s pages.Screen, d *library.Data) (templ.Component, error) { return pages.PluginSettings(s), nil })
+	})
 	for _, label := range []shell.WindowLabel{shell.Preview, shell.ContextMenu, shell.ContextSubmenu} {
 		spec, _ := shell.Spec(label)
 		r.mux.HandleFunc("GET /fragments"+spec.Path, func(w http.ResponseWriter, q *http.Request) { r.detail(w, q, label) })
@@ -77,6 +80,9 @@ func (r *Router) render(w http.ResponseWriter, q *http.Request, label shell.Wind
 			return err
 		}
 		s := pages.Screen{L: i18n.Language(cfg.Appearance.Language), Label: label, Config: cfg, Groups: groups, Root: d.Layout.Root, BackupPath: r.session.PendingBackup, Version: desktop.Version, Paused: r.session.Paused()}
+		if label == shell.Preference {
+			s.Plugins = r.session.Plugins.Snapshot()
+		}
 		component, err = fn(s, d)
 		return err
 	})

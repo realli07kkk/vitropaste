@@ -30,13 +30,17 @@ func ImagePath(resources, name string, thumb bool) (string, error) {
 	}
 	return filepath.Join(resources, "clipboard-images", dir, hash[:2], name), nil
 }
+func PNGName(data []byte) string {
+	sum := blake3.Sum256(data)
+	return hex.EncodeToString(sum[:]) + ".png"
+}
+
 func StorePNG(resources string, data []byte) (Entry, error) {
 	cfg, err := png.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return Entry{}, err
 	}
-	sum := blake3.Sum256(data)
-	name := hex.EncodeToString(sum[:]) + ".png"
+	name := PNGName(data)
 	dst, _ := ImagePath(resources, name, false)
 	if _, err = os.Stat(dst); errors.Is(err, os.ErrNotExist) {
 		err = atomicfile.Write(dst, func(w io.Writer) error { _, err := w.Write(data); return err })

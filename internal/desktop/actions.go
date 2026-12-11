@@ -15,6 +15,7 @@ import (
 )
 
 type Outcome struct {
+	Plugins                  bool
 	Choice                   string
 	Changed, Settings, Close bool
 	Show                     shell.WindowLabel
@@ -32,6 +33,25 @@ func (s *Session) Select(id string) { s.selectionMu.Lock(); s.selection = id; s.
 func (s *Session) Apply(ctx context.Context, label shell.WindowLabel, m shell.Message) (Outcome, error) {
 	result := Outcome{}
 	switch m.Action {
+	case "pluginDirectory", "pluginRescan", "pluginEnable", "pluginDisable", "pluginRun", "pluginShortcut":
+		if label != shell.Preference {
+			return result, errors.New("plugin settings require preferences")
+		}
+		result.Plugins = true
+		switch m.Action {
+		case "pluginDirectory":
+			return result, s.Plugins.Directory(m.Path)
+		case "pluginEnable", "pluginDisable":
+			return result, s.Plugins.Enable(m.ID, m.Action == "pluginEnable")
+		case "pluginShortcut":
+			return result, s.setPluginShortcut(m.ID, m.Value)
+		case "pluginRun":
+			result.Plugins = false
+			return result, s.Plugins.Start(m.ID)
+		default:
+			s.Plugins.Rescan()
+			return result, nil
+		}
 	case "settings", "finish":
 		if label != shell.Preference && label != shell.Onboarding && label != shell.Clipboard && label != shell.Update {
 			return result, errors.New("invalid settings window")
