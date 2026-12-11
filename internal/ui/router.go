@@ -137,7 +137,7 @@ func (r *Router) list(w http.ResponseWriter, q *http.Request) {
 			}
 		}
 		for _, i := range page.Items {
-			kind := kindLabel(s, i.Kind)
+			kind := kindLabel(s, i.Kind, i.IsLink)
 			c := pages.Card{ID: i.ID, Kind: i.Kind, KindLabel: kind, Meta: kind, Pinned: i.Pinned, Favorite: i.Favorite, Sensitive: i.Sensitive}
 			if i.AppName != nil {
 				c.Source = *i.AppName
@@ -164,12 +164,12 @@ func (r *Router) list(w http.ResponseWriter, q *http.Request) {
 		return pages.Rows(m), nil
 	})
 }
-func kindLabel(s pages.Screen, k string) string {
-	switch k {
-	case "image":
+func kindLabel(s pages.Screen, k string, link bool) string {
+	switch {
+	case k == "image":
 		return s.T("图片", "Image")
-	case "files":
-		return s.T("文件", "Files")
+	case link:
+		return s.T("链接", "Link")
 	default:
 		return s.T("文本", "Text")
 	}
@@ -196,12 +196,18 @@ func (r *Router) detail(w http.ResponseWriter, q *http.Request, label shell.Wind
 				return nil, err
 			}
 			if err == nil {
-				m.Card = pages.Card{ID: i.ID, Kind: string(i.Kind), Meta: kindLabel(s, string(i.Kind)), Pinned: i.Pinned, Favorite: i.Favorite, Sensitive: i.Sensitive}
+				m.Card = pages.Card{ID: i.ID, Kind: string(i.Kind), Pinned: i.Pinned, Favorite: i.Favorite, Sensitive: i.Sensitive}
 				m.Card.SubKind = i.SubKind
 				if i.Kind == clipboard.Text && i.SearchText != nil {
 					m.Card.SubKind = clipboard.SemanticKind(i.SubKind, *i.SearchText)
 				}
 				m.Masked = i.Sensitive && s.Config.Clipboard.Sensitive.RedactSecrets
+				plain := i.Content
+				if i.SearchText != nil && i.Kind == clipboard.Text {
+					plain = *i.SearchText
+				}
+				link := !m.Masked && i.Kind == clipboard.Text && (i.SearchText != nil || (i.SubKind != "html" && i.SubKind != "rtf")) && clipboard.IsLink(plain)
+				m.Card.Meta = kindLabel(s, string(i.Kind), link)
 				reveal := label == shell.Preview && q.URL.Query().Get("reveal") == "1" && q.URL.Query().Get("id") == id
 				if m.Masked && !reveal {
 					m.Body = s.T("敏感内容已遮盖", "Sensitive content hidden")
@@ -215,10 +221,6 @@ func (r *Router) detail(w http.ResponseWriter, q *http.Request, label shell.Wind
 							m.Card.Image += "?reveal=1"
 						}
 					} else {
-						plain := i.Content
-						if i.SearchText != nil && i.Kind == clipboard.Text {
-							plain = *i.SearchText
-						}
 						if m.Card.SubKind == "color" && clipboard.DetectTextKind(plain) == "color" {
 							m.Card.Color = strings.TrimSpace(plain)
 						}

@@ -211,7 +211,7 @@ func (s Settings) validate() error {
 	}{
 		{s.Appearance.Theme, "auto light dark"}, {s.Appearance.Language, "zh-CN en-US"}, {s.Update.Frequency, "daily weekly monthly"},
 		{c.Window.Position, "center remember followCursor"}, {c.Window.SelectRangeOnOpen, "preserve all favorite"},
-		{c.Window.SelectCategoryOnOpen, "preserve all text image files"}, {c.Preview.HoverDelayMS, "ms300 ms500 ms1000"},
+		{c.Window.SelectCategoryOnOpen, "preserve all text image link"}, {c.Preview.HoverDelayMS, "ms300 ms500 ms1000"},
 		{c.History.Retention.Unit, "forever hours days weeks months"}, {c.Content.Sort, "updatedAtDesc createdAtDesc useCountDesc"},
 		{c.Content.AutoPaste, "disabled singleClickPaste doubleClickPaste singleClickCopy doubleClickCopy"},
 		{c.Content.MiddleClick, "disabled singleClickPaste singleClickPastePlain singleClickCopy singleClickCopyPlain"},

@@ -41,6 +41,10 @@ func SemanticKind(stored, plain string) string {
 	}
 	return stored
 }
+
+// IsLink 判断整段纯文本是否为单个网址。
+func IsLink(text string) bool { return urlPattern.MatchString(strings.TrimSpace(text)) }
+
 func DetectTextKind(text string) string {
 	text = strings.TrimSpace(text)
 	switch {

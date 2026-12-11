@@ -17,7 +17,7 @@ func TestLocalCardEnrichment(t *testing.T) {
 	c := pages.Card{}
 	enrichCard(&c, s, i, "")
 	if c.Title != "example.org / docs / … / get" || c.Subtitle != "https://example.org/docs/api/one/get?q=1" ||
-		c.SubKind != "url" || c.DetailMeta != "HTML · ×5 · Design" || c.Note != note {
+		c.SubKind != "url" || c.DetailMeta != "×5 · Design" || c.Note != note {
 		t.Fatalf("link: %#v", c)
 	}
 	c = pages.Card{}

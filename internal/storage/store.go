@@ -12,6 +12,8 @@ import (
 	"github.com/ncruces/go-sqlite3"
 	"github.com/ncruces/go-sqlite3/driver"
 	_ "github.com/ncruces/go-sqlite3/embed"
+
+	"github.com/realli07kkk/vitropaste/internal/core/clipboard"
 )
 
 type Store struct {
@@ -35,6 +37,11 @@ func openAt(ctx context.Context, path string, keepSnapshot bool) (*Store, error)
 		return nil, err
 	}
 	db, err := driver.Open(path, func(conn *sqlite3.Conn) error {
+		if err := conn.CreateFunction("is_link", 1, sqlite3.DETERMINISTIC|sqlite3.DIRECTONLY, func(ctx sqlite3.Context, args ...sqlite3.Value) {
+			ctx.ResultBool(clipboard.IsLink(args[0].Text()))
+		}); err != nil {
+			return err
+		}
 		return conn.Exec("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL")
 	})
 	if err != nil {

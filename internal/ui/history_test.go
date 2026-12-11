@@ -109,7 +109,7 @@ func TestCachedLinkCardAndAssetPrivacy(t *testing.T) {
 	}
 	origin := storage.Origin{Platform: "macos"}
 	const address = "https://example.org/article"
-	entry, _ := clipboard.PrepareText(clipboard.TextPayload{Plain: address}, clipboard.DefaultTextPolicy())
+	entry, _ := clipboard.PrepareText(clipboard.TextPayload{Plain: address, HTML: "<span>" + address + "</span>"}, clipboard.DefaultTextPolicy())
 	var icon bytes.Buffer
 	if err := png.Encode(&icon, image.NewNRGBA(image.Rect(0, 0, 2, 2))); err != nil {
 		t.Fatal(err)
@@ -136,6 +136,15 @@ func TestCachedLinkCardAndAssetPrivacy(t *testing.T) {
 		return d.Store.SaveLinkPreview(ctx, id, address, storage.LinkPreview{Title: "Birch <tree>", IconFile: file, ImageFile: file, ExpiresAt: now.Add(time.Hour).Unix()}, false, now)
 	}); err != nil {
 		t.Fatal(err)
+	}
+	for _, path := range []string{"/fragments/list?tab=link", "/fragments/preview?id=" + id} {
+		w := get(path)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), ">Link<") || strings.Contains(w.Body.String(), ">HTML<") {
+			t.Fatalf("missing link label in %s: %s", path, w.Body)
+		}
+	}
+	if strings.Contains(get("/fragments/list?tab=text").Body.String(), id) {
+		t.Fatal("link also appears in text")
 	}
 	search := "/fragments/list?q=birch"
 	page := get(search)

@@ -220,12 +220,10 @@ templ Rows(l List) {
 						if c.Source != "" {
 							<span class="meta-source">{ c.Source }</span>
 						}
-						if c.Source == "" || c.Kind != "text" {
-							if c.Source != "" {
-								<span class="meta-sep" aria-hidden="true">·</span>
-							}
-							<span class="meta-kind">{ c.KindLabel }</span>
+						if c.Source != "" {
+							<span class="meta-sep" aria-hidden="true">·</span>
 						}
+						<span class="meta-kind">{ c.KindLabel }</span>
 						if c.Time != "" {
 							<span class="meta-sep" aria-hidden="true">·</span>
 							<span class="meta-time">{ c.Time }</span>

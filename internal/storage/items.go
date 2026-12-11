@@ -23,7 +23,7 @@ type ListItem struct {
 	UpdatedAt                                    string
 	ID, Kind                                     string
 	Summary                                      *string
-	Pinned, Favorite, Sensitive                  bool
+	Pinned, Favorite, Sensitive, IsLink          bool
 }
 
 type Page struct {
@@ -64,7 +64,9 @@ func (s *Store) query(ctx context.Context, q ListQuery, count bool) (Page, error
 	case "favorite":
 		favorite := true
 		q.Kind, q.Favorite = "", &favorite
-	case "text", "image", "files":
+	case "text", "link":
+		q.Kind, q.Favorite = "", nil
+	case "image", "files":
 		q.Kind, q.Favorite = clipboard.Kind(q.Tab), nil
 	default:
 		return Page{}, errors.New("unknown history tab")
@@ -82,6 +84,18 @@ func (s *Store) query(ctx context.Context, q ListQuery, count bool) (Page, error
 	}
 	expr, args := searchFilter(q.Keyword)
 	var filters []string
+	// 旧富文本也按纯文本识别；遮盖中的记录不通过链接筛选透露内容。
+	link := "CASE WHEN kind='text'"
+	if q.ExcludeSensitiveSearch {
+		link += " AND is_sensitive=0"
+	}
+	link += " THEN is_link(" + plainText + ") ELSE 0 END"
+	switch q.Tab {
+	case "link":
+		filters = append(filters, link)
+	case "text":
+		filters = append(filters, "kind IN ('text','files') AND NOT ("+link+")")
+	}
 	if expr != "" {
 		if q.IncludeLinkPreviews {
 			expr = "(" + expr + " OR (i.is_sensitive=0 AND i.id IN (SELECT l.item_id FROM link_preview_items l JOIN link_previews p ON p.url_hash=l.url_hash WHERE p.status='ready' AND instr(lower(p.title),lower(?))>0)))"
@@ -123,7 +137,7 @@ func (s *Store) query(ctx context.Context, q ListQuery, count bool) (Page, error
 		i.width,i.height,i.size,
 		CASE WHEN kind='text' THEN length(` + displayText + `) ELSE 0 END,
 		CASE WHEN kind='text' THEN 1+octet_length(` + displayText + `)-octet_length(replace(` + displayText + `,char(10),'')) ELSE 0 END,
-		CASE WHEN kind='text' AND is_sensitive=0 AND octet_length(` + plainText + `)<=8192 THEN ` + plainText + ` ELSE '' END
+		CASE WHEN kind='text' AND is_sensitive=0 AND octet_length(` + plainText + `)<=8192 THEN ` + plainText + ` ELSE '' END, ` + link + `
 		FROM clipboard_items i LEFT JOIN clipboard_apps a ON a.id=i.source_app_id` + linkJoin
 	// rowid 和时间戳始终指向历史记录，来源应用可为空。
 	where = strings.ReplaceAll(where, "rowid IN", "i.rowid IN")
@@ -160,7 +174,7 @@ func (s *Store) query(ctx context.Context, q ListQuery, count bool) (Page, error
 			p := &item.Link
 			cols = append(cols, &p.Title, &p.SiteName, &p.Description, &p.IconFile, &p.ImageFile, &p.ExpiresAt)
 		}
-		cols = append(cols, &item.ID, &item.Platform, &item.FileTypes, &item.Kind, &item.Summary, &item.Pinned, &item.Favorite, &item.Sensitive, &item.SubKind, &item.DisplayContent, &item.Note, &item.GroupID, &item.AppName, &item.AppIcon, &item.UseCount, &item.UpdatedAt, &item.Width, &item.Height, &item.Size, &item.TextCharacters, &item.TextLines, &item.SemanticText)
+		cols = append(cols, &item.ID, &item.Platform, &item.FileTypes, &item.Kind, &item.Summary, &item.Pinned, &item.Favorite, &item.Sensitive, &item.SubKind, &item.DisplayContent, &item.Note, &item.GroupID, &item.AppName, &item.AppIcon, &item.UseCount, &item.UpdatedAt, &item.Width, &item.Height, &item.Size, &item.TextCharacters, &item.TextLines, &item.SemanticText, &item.IsLink)
 		if err := rows.Scan(cols...); err != nil {
 			return Page{}, err
 		}

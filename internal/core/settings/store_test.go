@@ -56,6 +56,13 @@ func TestUpdates(t *testing.T) {
 	}
 }
 
+func TestLegacyFilesCategoryOpensText(t *testing.T) {
+	data, err := Document([]byte(`{"clipboard":{"window":{"selectCategoryOnOpen":"files"}},"appearance":{"theme":"dark"}}`), "zh")
+	if err != nil || !bytes.Contains(data, []byte(`"selectCategoryOnOpen": "text"`)) || !bytes.Contains(data, []byte(`"theme": "dark"`)) {
+		t.Fatal(string(data), err)
+	}
+}
+
 func TestFailedPublishLeavesSnapshot(t *testing.T) {
 	root := t.TempDir()
 	config := filepath.Join(root, "config")

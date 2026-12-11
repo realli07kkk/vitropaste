@@ -63,6 +63,12 @@ func Document(data []byte, locale string) ([]byte, error) {
 	if err = merge(m, patch, true); err != nil {
 		return nil, err
 	}
+	// 旧版的文件类别现在归入文本，保留其余偏好与扩展字段。
+	cb, _ := m["clipboard"].(map[string]any)
+	window, _ := cb["window"].(map[string]any)
+	if window["selectCategoryOnOpen"] == "files" {
+		window["selectCategoryOnOpen"] = "text"
+	}
 	full, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return nil, err

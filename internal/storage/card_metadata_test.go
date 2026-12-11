@@ -39,3 +39,44 @@ func TestCardMetadataUsesPlainTextAndBoundsSemanticData(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryCategories(t *testing.T) {
+	s := openTest(t, filepath.Join(t.TempDir(), "clipboard.db"))
+	for _, tc := range []struct {
+		kind                    clipboard.Kind
+		format, plain, category string
+	}{
+		{clipboard.Text, "html", "# Review\n**需求**", "text"},
+		{clipboard.Text, "html", "做一个可交互的html", "text"},
+		{clipboard.Text, "html", "参考 https://example.org", "text"},
+		{clipboard.Text, "rtf", " https://example.org ", "link"},
+		{clipboard.Text, "", "www.example.org", "link"},
+		{clipboard.Files, "", "/tmp/a.txt", "text"},
+		{clipboard.Image, "", "a.png", "image"},
+	} {
+		entry := clipboard.Entry{Kind: tc.kind, SubKind: tc.format, Content: tc.plain}
+		if tc.format != "" {
+			entry.SearchText = &tc.plain
+			entry.Content = "<span>" + tc.plain + "</span>"
+		}
+		res, err := s.Record(t.Context(), entry, Origin{Platform: "macos"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tab := range []string{"text", "image", "link"} {
+			page, err := s.Window(t.Context(), ListQuery{Tab: tab, Limit: 20})
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, item := range page.Items {
+				if item.ID == res.ID {
+					found = true
+				}
+			}
+			if found != (tab == tc.category) {
+				t.Errorf("%q in %s: %t", tc.plain, tab, found)
+			}
+		}
+	}
+}

@@ -60,9 +60,6 @@ func enrichCard(c *pages.Card, s pages.Screen, i storage.ListItem, group string)
 			plain = strings.TrimSpace(c.Summary)
 		}
 		c.SubKind = clipboard.SemanticKind(i.SubKind, plain)
-		if i.SubKind == "html" || i.SubKind == "rtf" {
-			meta = append(meta, strings.ToUpper(i.SubKind))
-		}
 		if i.TextLines > 1 {
 			meta = append(meta, fmt.Sprintf(s.T("%d 行", "%d lines"), i.TextLines))
 		}
