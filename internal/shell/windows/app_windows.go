@@ -43,6 +43,7 @@ type app struct {
 	clipboard *window
 	target    win32.HWND
 	tray      win32.NOTIFYICONDATAW
+	recording bool
 	last      uint64
 }
 
@@ -351,6 +352,9 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 		if w == a.clipboard {
 			a.hideClipboard()
 		} else {
+			if (w.label == shell.Preference || w.label == shell.Onboarding) && a.recording {
+				a.setShortcutRecording(false, nil)
+			}
 			win32.ShowWindow(h, win32.SW_HIDE)
 		}
 		return 0

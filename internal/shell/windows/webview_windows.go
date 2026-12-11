@@ -222,6 +222,8 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 				if w.label == shell.Clipboard || w.label == shell.ContextMenu {
 					w.edit(false)
 				}
+			case "shortcutRecord":
+				w.app.setShortcutRecording(m.Flag, w)
 			case "close":
 				win32.PostMessage(w.hwnd, win32.WM_CLOSE, 0, 0)
 			default:
@@ -234,7 +236,7 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 					w.app.syncPause()
 				}
 				if r.Settings {
-					w.app.refreshPreferences()
+					w.app.refreshPreferences(w)
 				}
 				if r.Changed {
 					switch m.Action {

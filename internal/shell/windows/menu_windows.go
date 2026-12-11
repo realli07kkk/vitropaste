@@ -200,7 +200,38 @@ func (w *window) edit(on bool) {
 	}
 }
 
-func (a *app) refreshPreferences() {
+func (a *app) syncHotkeys(notify *window) {
+	cfg := a.session.Settings()
+	target := notify
+	if target == nil {
+		target = a.clipboard
+	}
+	for i, v := range []string{cfg.Shortcuts.OpenClipboard, cfg.Shortcuts.OpenPreference} {
+		if err := native.Bind(a.clipboard.hwnd, int32(i+1), v); err != nil {
+			a.report(target, err)
+		}
+	}
+}
+
+func (a *app) setShortcutRecording(active bool, notify *window) {
+	if active {
+		if a.recording {
+			return
+		}
+		a.recording = true
+		for i := int32(1); i <= 2; i++ {
+			_ = native.Bind(a.clipboard.hwnd, i, "")
+		}
+		return
+	}
+	if !a.recording {
+		return
+	}
+	a.recording = false
+	a.syncHotkeys(notify)
+}
+
+func (a *app) refreshPreferences(notify *window) {
 	cfg := a.session.Settings()
 	a.dark = systemDark()
 	if cfg.Appearance.Theme != "auto" {
@@ -214,11 +245,8 @@ func (a *app) refreshPreferences() {
 			w.Emit(w.label, "preferencesChanged", data)
 		}
 	}
-	for i, v := range []string{cfg.Shortcuts.OpenClipboard, cfg.Shortcuts.OpenPreference} {
-		if err := native.Bind(a.clipboard.hwnd, int32(i+1), v); err != nil {
-			a.report(a.clipboard, err)
-		}
-	}
+	a.recording = false
+	a.syncHotkeys(notify)
 	if err := a.bindWinV(cfg.Shortcuts.WinV); err != nil {
 		a.report(a.clipboard, err)
 	}

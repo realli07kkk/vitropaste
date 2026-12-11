@@ -39,6 +39,7 @@ type app struct {
 	pasteGranted  *bool
 	lastIdleCheck time.Time
 	bindings      [2]string
+	recording     bool
 	delegate      id
 	windows       map[shell.WindowLabel]*window
 	handler       id
@@ -330,7 +331,7 @@ func (a *app) command(w *window, m shell.Message) {
 		if objc.GetClass("NSGlassEffectView") != 0 {
 			var tint id
 			if !m.Dark {
-				tint = msg(objc.ClassID("NSColor"), "colorWithSRGBRed:green:blue:alpha:", 0.76, 0.80, 0.86, 0.10)
+				tint = msg(objc.ClassID("NSColor"), "colorWithSRGBRed:green:blue:alpha:", 0.98, 0.99, 1.0, 0.14)
 			}
 			msg(w.glass, "setTintColor:", tint)
 		}
@@ -369,6 +370,8 @@ func (a *app) command(w *window, m shell.Message) {
 		if w.label == shell.Clipboard {
 			msg(w.panel, "resignKeyWindow")
 		}
+	case "shortcutRecord":
+		a.setShortcutRecording(m.Flag, w)
 	case "close":
 		a.hide(w)
 	case "dragPanel":
@@ -385,7 +388,7 @@ func (a *app) command(w *window, m shell.Message) {
 			a.syncPause()
 		}
 		if r.Settings {
-			a.refreshPreferences()
+			a.refreshPreferences(w)
 		}
 		if r.Changed {
 			switch m.Action {
@@ -504,6 +507,9 @@ func (a *app) tick() {
 	if time.Since(a.lastIdleCheck) > time.Second {
 		a.releaseIdle()
 		a.refreshPermission()
+		if a.recording && !a.shortcutWindowVisible() {
+			a.setShortcutRecording(false, nil)
+		}
 		a.lastIdleCheck = time.Now()
 	}
 	a.session.Tick(func(r instance.Request) {
@@ -544,17 +550,52 @@ func (a *app) configTheme() {
 		a.dark = &d
 	}
 }
-func (a *app) refreshPreferences() {
+func (a *app) shortcutWindowVisible() bool {
+	for _, label := range []shell.WindowLabel{shell.Preference, shell.Onboarding} {
+		if w := a.windows[label]; w != nil && objc.Send[bool](w.panel, sel("isVisible")) {
+			return true
+		}
+	}
+	return false
+}
+func (a *app) syncHotkeys(notify *window) {
 	cfg := a.session.Settings()
 	for i, value := range [2]string{cfg.Shortcuts.OpenClipboard, cfg.Shortcuts.OpenPreference} {
 		if value != a.bindings[i] {
 			if err := a.keys.Bind(uint32(i+1), value); err != nil {
-				a.report(a.windows[shell.Clipboard], err)
+				target := notify
+				if target == nil {
+					target = a.windows[shell.Clipboard]
+				}
+				a.report(target, err)
 			} else {
 				a.bindings[i] = value
 			}
 		}
 	}
+}
+func (a *app) setShortcutRecording(active bool, notify *window) {
+	if active {
+		if a.recording {
+			return
+		}
+		a.recording = true
+		for i := range a.bindings {
+			_ = a.keys.Bind(uint32(i+1), "")
+			a.bindings[i] = ""
+		}
+		return
+	}
+	if !a.recording {
+		return
+	}
+	a.recording = false
+	a.syncHotkeys(notify)
+}
+func (a *app) refreshPreferences(notify *window) {
+	cfg := a.session.Settings()
+	a.recording = false
+	a.syncHotkeys(notify)
 	a.configTheme()
 	for _, w := range a.windows {
 		a.applyTheme(w)

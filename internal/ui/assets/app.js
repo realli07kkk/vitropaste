@@ -116,16 +116,18 @@ function receive({name,payload}) {
   if (name === "openPreview") openPreview(payload);
   if (name === "hidden" && panel) closePreview();
   if (name === "visible" && preview) endReveal();
-  if (name === "hidden" || name === "selection") { endReveal(); queuedEnter = false; }
+  if (name === "hidden" || name === "selection") { stopRecording(true, true); endReveal(); queuedEnter = false; }
   if (name === "preferencesChanged") {
     const c = payload.clipboard;
-    if (page === "preference") {
+    if (page === "preference" || page === "onboarding") {
       document.querySelectorAll("[data-setting]").forEach(el=>{
         const value=el.dataset.setting.split(".").reduce((obj,k)=>obj?.[k],payload);
         if(value===undefined)return;
-        if(el.type==="checkbox")el.checked=value;
+        if(el.classList.contains("shortcut-recorder")){if(el!==activeRecorder)renderShortcut(el,String(value||""));}
+        else if(el.type==="checkbox")el.checked=value;
         else if(document.activeElement!==el)el.value=Array.isArray(value)?value.join("\n"):value;
       });
+      syncShortcutSummaries(payload);
     }
     if (panel) {
       Object.assign(panel.dataset, {
@@ -222,8 +224,10 @@ async function updateLanguage(language) {
   const dialog=$("#confirm");
   if(!dialog.open) dialog.replaceChildren(...doc.querySelector("#confirm").childNodes);
   if (!panel && $(".dialog-page")) {
+    stopRecording(true, true);
     $(".dialog-page").replaceChildren(...doc.querySelector(".dialog-page").childNodes);
     htmx.process($(".dialog-page"));
+    initShortcutRecorders();
   }
   if ($("#menu") || (preview && !panel)) htmx.trigger(document.body,"selection");
   if(panel) refresh();
@@ -393,15 +397,19 @@ document.addEventListener("keydown",e=>{if(panel && !e.isComposing && !$("#confi
  if(e.isComposing||e.keyCode===229||$("#confirm").open||e.metaKey||e.ctrlKey||e.altKey)return;
   if(e.target.closest("button,a") && ["Enter"," "].includes(e.key))return;
   if(editing(e.target)&&!(e.target===filters?.q&&["ArrowDown","ArrowUp","Escape","Enter"].includes(e.key)))return;if(navigate(e.key))e.preventDefault();});
+function sendSetting(path, value) {
+  const patch = {}; let at = patch; const keys = path.split(".");
+  keys.slice(0, -1).forEach(k => { at[k] = {}; at = at[k]; });
+  at[keys.at(-1)] = value;
+  send({action: "settings", patch});
+}
 document.addEventListener("change",e=>{
   const el=e.target;if(el.id==="preview-mode" && panel){loadPreview(el.value);return;}
   if(el.id==="preview-mode"){htmx.ajax("GET","/fragments/preview?mode="+encodeURIComponent(el.value),{target:"#preview",swap:"innerHTML"});return;}
   if(!el.dataset.setting || !el.reportValidity())return;
   let value=el.type==="checkbox"?el.checked:el.type==="number"?Number(el.value):el.value;
   if(el.dataset.list)value=el.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
-  const patch={};let at=patch;const keys=el.dataset.setting.split(".");
-  keys.slice(0,-1).forEach(k=>{at[k]={};at=at[k];});at[keys.at(-1)]=value;
-  send({action:"settings",patch});
+  sendSetting(el.dataset.setting, value);
 });
 document.addEventListener("submit",async e=>{
   const form=e.target;if(!form.dataset.command)return;e.preventDefault();
@@ -510,4 +518,211 @@ for(const event of ["pointerup","pointercancel","lostpointercapture","focusout"]
 window.addEventListener("blur",endReveal);
 document.addEventListener("keydown",e=>{if(e.target.id==="reveal" && [" ","Enter"].includes(e.key)){e.preventDefault();if(!e.repeat)reveal(e.target);}});
 document.addEventListener("keyup",e=>{if(e.target.id==="reveal")endReveal();});
+
+/* 双端统一的快捷键录制器（macOS 键帽符号 / Windows 键帽文字，使用 e.code 避开 Option 死键与输入法干扰） */
+const isMac = root.dataset.platform === "darwin";
+let activeRecorder = null;
+function parseShortcutParts(raw) {
+  const state = {ctrl: false, alt: false, shift: false, superKey: false, key: ""};
+  for (const part of String(raw || "").split("+")) {
+    const token = part.trim().toUpperCase();
+    if (!token) continue;
+    if (token === "CTRL" || token === "CONTROL") state.ctrl = true;
+    else if (token === "ALT" || token === "OPTION") state.alt = true;
+    else if (token === "SHIFT") state.shift = true;
+    else if (["WIN", "SUPER", "COMMAND", "CMD", "META"].includes(token)) state.superKey = true;
+    else state.key = token === "SPACE" ? "Space" : token;
+  }
+  return state;
+}
+function formatShortcutCanonical(state) {
+  if (!state.key) return "";
+  const parts = [];
+  if (state.ctrl) parts.push("Ctrl");
+  if (state.alt) parts.push("Alt");
+  if (state.shift) parts.push("Shift");
+  if (state.superKey) parts.push(isMac ? "Cmd" : "Win");
+  parts.push(state.key);
+  return parts.join("+");
+}
+function shortcutIdentity(raw) {
+  const s = parseShortcutParts(raw);
+  if (!s.key) return "";
+  return [s.ctrl ? "ctrl" : "", s.alt ? "alt" : "", s.shift ? "shift" : "", s.superKey ? "super" : "", s.key.toLowerCase()].filter(Boolean).join("+");
+}
+function shortcutTokens(state) {
+  const list = [];
+  if (isMac) {
+    if (state.ctrl) list.push("⌃");
+    if (state.alt) list.push("⌥");
+    if (state.shift) list.push("⇧");
+    if (state.superKey) list.push("⌘");
+  } else {
+    if (state.ctrl) list.push("Ctrl");
+    if (state.alt) list.push("Alt");
+    if (state.shift) list.push("Shift");
+    if (state.superKey) list.push("Win");
+  }
+  if (state.key) list.push(state.key);
+  return list;
+}
+function setKeycaps(box, tokens, placeholder = "") {
+  box.replaceChildren();
+  if (!tokens.length) {
+    const span = document.createElement("span");
+    span.className = "shortcut-placeholder";
+    span.textContent = placeholder;
+    box.append(span);
+    return;
+  }
+  tokens.forEach((token, idx) => {
+    if (!isMac && idx > 0) {
+      const plus = document.createElement("span");
+      plus.className = "shortcut-plus";
+      plus.textContent = "+";
+      box.append(plus);
+    }
+    const kbd = document.createElement("kbd");
+    kbd.textContent = token;
+    box.append(kbd);
+  });
+}
+function renderShortcut(rec, value) {
+  rec.dataset.value = value;
+  const box = rec.querySelector(".shortcut-keys");
+  const clear = rec.querySelector(".shortcut-clear");
+  if (clear) clear.hidden = !value;
+  if (!box) return;
+  const parsed = parseShortcutParts(value);
+  setKeycaps(box, parsed.key ? shortcutTokens(parsed) : [], rec.dataset.empty || (en ? "Not set" : "未设置"));
+}
+function syncShortcutSummaries(payload) {
+  document.querySelectorAll("[data-shortcut-summary]").forEach(el => {
+    const raw = payload
+      ? el.dataset.shortcutSummary.split(".").reduce((obj, k) => obj?.[k], payload)
+      : el.dataset.rawValue ?? el.textContent.trim();
+    el.dataset.rawValue = String(raw || "");
+    const parsed = parseShortcutParts(raw);
+    const tokens = parsed.key ? shortcutTokens(parsed) : [];
+    el.textContent = tokens.length ? tokens.join(isMac ? " " : " + ") : (en ? "Not set" : "未设置");
+  });
+}
+function initShortcutRecorders() {
+  document.querySelectorAll(".shortcut-recorder").forEach(rec => renderShortcut(rec, rec.dataset.value || ""));
+  syncShortcutSummaries(null);
+}
+function renderLiveModifiers(rec, e) {
+  const box = rec.querySelector(".shortcut-keys");
+  if (!box) return;
+  const tokens = shortcutTokens({ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, superKey: e.metaKey, key: ""});
+  if (!tokens.length) {
+    setKeycaps(box, [], rec.dataset.prompt || (en ? "Press shortcut…" : "请按下快捷键…"));
+    return;
+  }
+  setKeycaps(box, tokens);
+  const ellipsis = document.createElement("span");
+  ellipsis.className = "shortcut-placeholder";
+  ellipsis.textContent = "…";
+  box.append(ellipsis);
+}
+function startRecording(rec) {
+  if (activeRecorder === rec) return;
+  if (activeRecorder) stopRecording(true, false);
+  activeRecorder = rec;
+  rec.dataset.recording = "true";
+  const box = rec.querySelector(".shortcut-keys");
+  if (box) setKeycaps(box, [], rec.dataset.prompt || (en ? "Press shortcut…" : "请按下快捷键…"));
+  rec.querySelector(".shortcut-capture")?.focus();
+  send({action: "shortcutRecord", flag: true});
+}
+function stopRecording(restore = true, notifyNative = true) {
+  if (!activeRecorder) return;
+  const rec = activeRecorder;
+  activeRecorder = null;
+  delete rec.dataset.recording;
+  if (restore) renderShortcut(rec, rec.dataset.value || "");
+  if (notifyNative) send({action: "shortcutRecord", flag: false});
+}
+function eventShortcutKey(e) {
+  const code = e.code || "";
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (code === "Space") return "Space";
+  if (/^F([1-9]|1[0-2])$/.test(code)) return code;
+  return "";
+}
+function isModifierEvent(e) {
+  return ["Shift", "Control", "Alt", "Meta", "OS"].includes(e.key) || /^(Shift|Control|Alt|Meta|OS)(Left|Right)$/.test(e.code || "");
+}
+function commitShortcut(rec, value) {
+  const targetId = shortcutIdentity(value);
+  if (targetId) {
+    const duplicate = [...document.querySelectorAll(".shortcut-recorder")].some(
+      other => other !== rec && shortcutIdentity(other.dataset.value) === targetId
+    );
+    if (duplicate) {
+      toast(en ? "This shortcut is already in use" : "该快捷键与另一项重复");
+      return;
+    }
+  }
+  const previous = rec.dataset.value || "";
+  stopRecording(false, false);
+  renderShortcut(rec, value);
+  if (value === previous) {
+    send({action: "shortcutRecord", flag: false});
+    return;
+  }
+  send({action: "shortcutRecord", flag: false});
+  sendSetting(rec.dataset.setting, value);
+}
+document.addEventListener("click", e => {
+  const clear = e.target.closest(".shortcut-clear");
+  if (clear) {
+    e.preventDefault();
+    const rec = clear.closest(".shortcut-recorder");
+    if (rec) commitShortcut(rec, "");
+    return;
+  }
+  const cap = e.target.closest(".shortcut-capture");
+  if (cap) {
+    e.preventDefault();
+    const rec = cap.closest(".shortcut-recorder");
+    if (rec) {
+      if (activeRecorder === rec) stopRecording(true, true);
+      else startRecording(rec);
+    }
+    return;
+  }
+  if (activeRecorder && !activeRecorder.contains(e.target)) stopRecording(true, true);
+}, true);
+document.addEventListener("keydown", e => {
+  if (!activeRecorder) return;
+  e.preventDefault();
+  e.stopPropagation();
+  e.stopImmediatePropagation();
+  if (e.repeat) return;
+  const hasMod = e.ctrlKey || e.altKey || e.shiftKey || e.metaKey;
+  if (!hasMod && e.key === "Escape") { stopRecording(true, true); return; }
+  if (!hasMod && (e.key === "Backspace" || e.key === "Delete")) { commitShortcut(activeRecorder, ""); return; }
+  if (isModifierEvent(e)) { renderLiveModifiers(activeRecorder, e); return; }
+  const key = eventShortcutKey(e);
+  if (!key) {
+    toast(en ? "Supported keys: A–Z, 0–9, Space, F1–F12" : "仅支持 A–Z、0–9、空格或 F1–F12");
+    return;
+  }
+  const isFn = /^F([1-9]|1[0-2])$/.test(key);
+  if (!hasMod && !isFn) {
+    toast(en ? "Include a modifier key (Cmd/Ctrl/Alt/Shift)" : isMac ? "请配合修饰键（如 ⌘、⌥、⌃、⇧）使用" : "请配合修饰键（如 Ctrl、Alt、Shift、Win）使用");
+    return;
+  }
+  const canonical = formatShortcutCanonical({ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, superKey: e.metaKey, key});
+  commitShortcut(activeRecorder, canonical);
+}, true);
+document.addEventListener("keyup", e => {
+  if (activeRecorder && isModifierEvent(e)) renderLiveModifiers(activeRecorder, e);
+}, true);
+window.addEventListener("blur", () => stopRecording(true, true));
+document.addEventListener("visibilitychange", () => { if (document.hidden) stopRecording(true, true); });
+window.addEventListener("pagehide", () => stopRecording(true, true));
+initShortcutRecorders();
 send({action:"ready"});

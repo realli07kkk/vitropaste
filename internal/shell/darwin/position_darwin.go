@@ -63,6 +63,9 @@ func (a *app) hide(w *window) {
 		r := objc.Send[objc.NSRect](w.panel, sel("frame"))
 		a.session.Remember(w.label, shell.Rect{X: r.Origin.X, Y: r.Origin.Y, Width: r.Size.Width, Height: r.Size.Height})
 	}
+	if (w.label == shell.Preference || w.label == shell.Onboarding) && a.recording {
+		a.setShortcutRecording(false, nil)
+	}
 	msg(w.panel, "orderOut:", id(0))
 	w.Emit(w.label, "hidden", nil)
 	w.hiddenAt = time.Now()

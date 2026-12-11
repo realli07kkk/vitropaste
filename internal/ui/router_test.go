@@ -31,6 +31,8 @@ func TestMemoryRoutes(t *testing.T) {
 			mime, content string
 		}{
 			{"GET", "/", 200, "text/html", "VitroPaste"},
+			{"GET", "/preference", 200, "text/html", `class="shortcut-recorder"`},
+			{"GET", "/onboarding", 200, "text/html", `class="shortcut-recorder"`},
 			{"GET", "/preview", 200, "text/html", `id="preview"`},
 			{"GET", "/fragments/preview", 200, "text/html", "选一条记录即可预览"},
 			{"GET", "/assets/glass.css", 200, "text/css", "142deg"},

@@ -10,6 +10,13 @@
 - 历史记录与索引在 `internal/storage`，备份导入在 `internal/library`。已发布的 SQL 迁移按原文校验 SHA-384。变更表结构或索引时，在 `internal/storage/migrations/` 新增顺序编号文件，并在 `migrations.go` 注册。验证旧库升级；合并备份时保留本机设置。
 - 窗口生命周期与玻璃几何在 `internal/shell/{darwin,windows}`。页面由 `internal/ui/router.go` 和 `internal/ui/pages/screens.templ` 渲染，交互和样式在 `internal/ui/assets/`。WebView 通过内存 Handler 加载同源资源。动态色值经校验后用 CSSOM 设置，图片走同源路由，保持现有 CSP。
 
+## 设计契约
+
+整体视觉、几何、玻璃材质与交互规范见 [界面设计契约](docs/design.md)。
+
+- 修改界面样式、模板结构、行高计算、图标规范或双端玻璃着色时，必须参考并遵循 `docs/design.md`（包括同心圆角、内容优先布局、常态隐藏行操作区以及 macOS / Windows 对比度分层）。
+- 当界面设计契约本身发生变化时，必须在同一次改动中同步更新 `docs/design.md`，保持文档与实现一致。
+
 ## 构建与验证
 
 - Go 版本以 `go.mod` 为准。保持 `CGO_ENABLED=0`，Makefile 已设置该变量。
@@ -20,6 +27,8 @@
 ## macOS 本地替换与签名
 
 可执行步骤和回退方法见 [macOS 本地应用替换与回退](docs/macos-local-update.md)。
+
+- **代码变更后必须直接更新本机应用**：在 macOS 上完成会影响运行时行为的代码或静态资源变更并通过 `make check` 后，直接按下列签名、校验与备份流程更新 `/Applications/VitroPaste.app` 并重新启动验收（纯文档修改除外）。
 
 1. 替换已安装的应用前，用 `codesign -dvv -r- /Applications/VitroPaste.app` 查看身份、Team ID 和 designated requirement，用 `codesign -d --entitlements - /Applications/VitroPaste.app` 查看实际权限。
 2. 本地证书签名使用 `make release-local`。当钥匙串有多个可用身份时，用 `MAC_SIGN_IDENTITY` 指定与旧版匹配的证书。分发版的 Hardened Runtime、entitlements 与公证流程见 `build/release.sh`。

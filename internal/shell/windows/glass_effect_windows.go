@@ -206,9 +206,9 @@ func (s *scene) setTint(dark bool) {
 		return
 	}
 	// WinRT Color 按 A、R、G、B 排列，小端低字节为 alpha。
-	color := uintptr(0xdccfc632)
+	color := uintptr(0xfcfaf838)
 	if dark {
-		color = 0x16100c38
+		color = 0x18151244
 	}
 	if s.fallback {
 		// 无桌面采样时提高中性底板的不透明度，保证文字对比度。

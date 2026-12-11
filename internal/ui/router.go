@@ -109,17 +109,22 @@ func (r *Router) list(w http.ResponseWriter, q *http.Request) {
 				return nil, err
 			}
 		}
-		m := pages.List{Screen: s, Total: page.Total, Offset: query.Offset, Height: max(110, 58+int(s.Config.Clipboard.Display.TextMaxLines)*22, 62+int(s.Config.Clipboard.Display.ImageMaxHeight))}
+		now := time.Now()
+		m := pages.List{Screen: s, Total: page.Total, Offset: query.Offset, Height: max(80, 44+int(s.Config.Clipboard.Display.TextMaxLines)*20, 42+int(s.Config.Clipboard.Display.ImageMaxHeight))}
 		for _, i := range page.Items {
-			c := pages.Card{ID: i.ID, Kind: i.Kind, Meta: kindLabel(s, i.Kind), Pinned: i.Pinned, Favorite: i.Favorite, Sensitive: i.Sensitive}
+			kind := kindLabel(s, i.Kind)
+			c := pages.Card{ID: i.ID, Kind: i.Kind, KindLabel: kind, Meta: kind, Pinned: i.Pinned, Favorite: i.Favorite, Sensitive: i.Sensitive}
 			if i.AppName != nil {
+				c.Source = *i.AppName
 				c.Meta += " · " + *i.AppName
 			}
 			if i.AppIcon != nil {
 				c.Icon = "/icon/" + i.ID
 			}
 			if tm, err := time.Parse(time.RFC3339Nano, i.UpdatedAt); err == nil {
-				c.Meta += " · " + tm.Local().Format("01-02 15:04")
+				local := tm.Local()
+				c.Meta += " · " + local.Format("01-02 15:04")
+				c.Time = formatCardTime(local, now)
 			}
 			enrichCard(&c, s, i, query.GroupID)
 			if query.IncludeLinkPreviews {
@@ -143,6 +148,15 @@ func kindLabel(s pages.Screen, k string) string {
 	default:
 		return s.T("文本", "Text")
 	}
+}
+func formatCardTime(tm, now time.Time) string {
+	if tm.Year() == now.Year() && tm.YearDay() == now.YearDay() {
+		return tm.Format("15:04")
+	}
+	if tm.Year() == now.Year() {
+		return tm.Format("01-02 15:04")
+	}
+	return tm.Format("2006-01-02 15:04")
 }
 func (r *Router) detail(w http.ResponseWriter, q *http.Request, label shell.WindowLabel) {
 	r.render(w, q, label, func(s pages.Screen, d *library.Data) (templ.Component, error) {

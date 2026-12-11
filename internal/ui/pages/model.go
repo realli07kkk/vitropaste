@@ -32,9 +32,10 @@ type Card struct {
 	Files                                      []FileChip
 	ExtraFiles                                 int
 	Actions                                    []Command
-	SubKind                                    string
-	ID, Kind, Summary, Meta, Image, Icon, Note string
-	Pinned, Favorite, Sensitive                bool
+	SubKind                                                    string
+	ID, Kind, KindLabel, Source, Time, Summary, Meta           string
+	Image, Icon, Note                                          string
+	Pinned, Favorite, Sensitive                                bool
 }
 type List struct {
 	Screen
@@ -69,6 +70,8 @@ func (s Screen) Fields() []Section {
 		return Field{Path: key, Label: label, Type: "number", Value: strconv.FormatUint(uint64(v), 10)}
 	}
 	text := func(key, label, v string) Field { return Field{Path: key, Label: label, Type: "text", Value: v} }
+	shortcut := func(key, label, v string) Field { return Field{Path: key, Label: label, Type: "shortcut", Value: v} }
+	_ = text
 	choose := func(key, label, v string, values ...string) Field {
 		f := Field{Path: key, Label: label, Type: "select", Value: v}
 		for i := 0; i < len(values); i += 2 {
@@ -95,7 +98,7 @@ func (s Screen) Fields() []Section {
 			check("clipboard.sensitive.redactSecrets", t("遮盖敏感内容", "Mask sensitive content"), cb.Sensitive.RedactSecrets),
 		}},
 		{t("快捷键与复用", "Shortcuts & reuse"), []Field{
-			text("shortcuts.openClipboard", t("呼出剪贴板", "Open clipboard"), c.Shortcuts.OpenClipboard), text("shortcuts.openPreference", t("打开偏好设置", "Open preferences"), c.Shortcuts.OpenPreference),
+			shortcut("shortcuts.openClipboard", t("呼出剪贴板", "Open clipboard"), c.Shortcuts.OpenClipboard), shortcut("shortcuts.openPreference", t("打开偏好设置", "Open preferences"), c.Shortcuts.OpenPreference),
 			check("clipboard.content.copyPlain", t("复制为纯文本", "Copy as plain text"), cb.Content.CopyPlain), check("clipboard.content.pastePlain", t("粘贴为纯文本", "Paste as plain text"), cb.Content.PastePlain),
 			check("clipboard.content.pasteFilesAsPath", t("将文件粘贴为路径", "Paste files as paths"), cb.Content.PasteFilesAsPath),
 			check("clipboard.content.copyThenHideWindow", t("复制后隐藏面板", "Hide panel after copying"), cb.Content.CopyThenHideWindow),
