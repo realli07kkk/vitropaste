@@ -13,6 +13,7 @@ import (
 
 	"github.com/realli07kkk/vitropaste/internal/platform"
 	"github.com/zzl/go-win32api/v2/win32"
+	"golang.org/x/sys/windows"
 )
 
 func Bind(h win32.HWND, number int32, value string) error {
@@ -58,11 +59,34 @@ func Bind(h win32.HWND, number int32, value string) error {
 	}
 	return nil
 }
-func Target() win32.HWND {
-	h := win32.GetForegroundWindow()
+func ValidTarget(h win32.HWND) bool {
+	if h == 0 || win32.IsWindow(h) == 0 {
+		return false
+	}
 	var pid uint32
 	win32.GetWindowThreadProcessId(h, &pid)
-	if h == 0 || pid == uint32(os.Getpid()) {
+	if pid == 0 || pid == uint32(os.Getpid()) {
+		return false
+	}
+	var buf [128]uint16
+	n, _ := win32.GetClassNameW(h, &buf[0], int32(len(buf)))
+	if n > 0 {
+		switch windows.UTF16ToString(buf[:n]) {
+		case "Shell_TrayWnd",
+			"Shell_SecondaryTrayWnd",
+			"NotifyIconOverflowWindow",
+			"TopLevelWindowForOverflowXamlIsland",
+			"Progman",
+			"WorkerW",
+			"#32768":
+			return false
+		}
+	}
+	return true
+}
+func Target() win32.HWND {
+	h := win32.GetForegroundWindow()
+	if !ValidTarget(h) {
 		return 0
 	}
 	return h

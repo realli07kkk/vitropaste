@@ -84,6 +84,9 @@ templ clipboardPage(s Screen) {
 				<div class="search-field">
 					<svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4.2 4.2"></path></svg>
 					<input name="q" type="search" placeholder={ s.T("搜索历史、备注或拼音", "Search history, notes or pinyin") } aria-label={ s.T("搜索历史", "Search history") }/>
+					<button type="button" class="search-clear" data-action="clearSearch" aria-label={ s.T("清除搜索", "Clear search") } title={ s.T("清除搜索", "Clear search") } hidden>
+						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg>
+					</button>
 				</div>
 				<input type="hidden" name="tab" value="all"/>
 				<button type="button" class="tool-icon favorite-toggle" data-action="toggleFavorites" aria-pressed="false" aria-label={ s.T("只看收藏", "Favorites only") } title={ s.T("只看收藏", "Favorites only") }>

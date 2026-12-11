@@ -7,6 +7,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	native "github.com/realli07kkk/vitropaste/internal/platform/windows"
 	"github.com/zzl/go-win32api/v2/win32"
 )
 
@@ -17,7 +18,9 @@ var navKeys = map[uint32]string{0x26: "ArrowUp", 0x28: "ArrowDown", 0x0d: "Enter
 
 type panelHooks struct {
 	keyProc, mouseProc uintptr
+	fgProc             uintptr
 	key, mouse         win32.HHOOK
+	fg                 win32.HWINEVENTHOOK
 	consumed           map[uint32]bool
 }
 
@@ -49,12 +52,29 @@ func (a *app) initHooks() {
 	h.mouseProc = syscall.NewCallback(func(code int32, m win32.WPARAM, event *win32.MSLLHOOKSTRUCT) uintptr {
 		if code == 0 && event != nil && (uint32(m) == win32.WM_LBUTTONDOWN || uint32(m) == win32.WM_RBUTTONDOWN || uint32(m) == win32.WM_MBUTTONDOWN) {
 			hwnd := win32.GetAncestor(win32.WindowFromPoint(event.Pt), win32.GA_ROOT)
-			if a.windows[hwnd] == nil {
+			if w := a.windows[hwnd]; w == nil || !w.hitScreen(event.Pt) {
 				win32.PostMessage(a.clipboard.hwnd, outsideMessage, 0, 0)
 			}
 		}
 		return win32.CallNextHookEx(0, code, m, uintptr(unsafe.Pointer(event)))
 	})
+	h.fgProc = syscall.NewCallback(func(_ win32.HWINEVENTHOOK, _ uint32, hwnd win32.HWND, _ int32, _ int32, _ uint32, _ uint32) uintptr {
+		if native.ValidTarget(hwnd) {
+			a.target = hwnd
+		}
+		return 0
+	})
+	if cur := native.Target(); cur != 0 {
+		a.target = cur
+	}
+	h.fg = win32.SetWinEventHook(win32.EVENT_SYSTEM_FOREGROUND, win32.EVENT_SYSTEM_FOREGROUND, 0, h.fgProc, 0, 0, win32.WINEVENT_OUTOFCONTEXT)
+}
+func (h *panelHooks) close() {
+	h.set(false, false)
+	if h.fg != 0 {
+		win32.UnhookWinEvent(h.fg)
+		h.fg = 0
+	}
 }
 func (h *panelHooks) set(visible, editing bool) {
 	if h.keyProc == 0 {

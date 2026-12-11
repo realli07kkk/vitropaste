@@ -16,7 +16,7 @@ function theme(dark) {
   followSystem = dark == null;
   const effectiveDark = dark ?? systemTheme.matches;
   root.dataset.theme = effectiveDark ? "dark" : "light";
-  if (root.dataset.platform === "darwin") send({action:"glassTint", dark:effectiveDark});
+  if (root.dataset.platform === "darwin" || root.dataset.platform === "windows") send({action:"glassTint", dark:effectiveDark});
 }
 theme(followSystem ? null : root.dataset.theme === "dark");
 systemTheme.addEventListener("change", () => { if (followSystem) theme(null); });
@@ -41,6 +41,8 @@ function updateTooltips() {
   clearGroup.textContent = groupName + " ×";
   clearGroup.title = en ? "Clear group: " + groupName : "清除分组：" + groupName;
   clearGroup.setAttribute("aria-label", clearGroup.title);
+  const clearSearch = filters.querySelector(".search-clear");
+  if (clearSearch) clearSearch.hidden = !filters.q.value;
   group.title = [group.getAttribute("aria-label"), group.selectedOptions[0]?.textContent.trim()].filter(Boolean).join(" · ");
 }
 updateTooltips();
@@ -170,7 +172,7 @@ function receive({name,payload}) {
     if(panel.dataset.group!=="preserve")filters.group.value=panel.dataset.group.replace(/^group:/,"").replace(/^all$/,"");
     updateTooltips();
     currentTab=filters.tab.value;if(panel.dataset.focus==="true")filters.q.focus();}
-  if (name === "hidden" && filters && panel.dataset.clear==="true") filters.q.value="";
+  if (name === "hidden" && filters && panel.dataset.clear==="true") { filters.q.value=""; updateTooltips(); }
   if (name === "historyChanged" && page === "clipboard") clearTimeout(hoverTimer);
   window.htmx?.trigger(document.body,name,{value:payload});
 }
@@ -310,7 +312,25 @@ document.addEventListener("htmx:afterSwap", e => {
 });
 document.addEventListener("htmx:responseError",()=>toast(en?"Unable to load local data":"读取本地数据失败"));
 filters?.addEventListener("submit",e=>{e.preventDefault();refresh(true);});
-filters?.addEventListener("input",e=>{searchDirty=true;queuedEnter=false;if(e.isComposing)return;clearTimeout(debounce);debounce=setTimeout(()=>refresh(true),100);});
+function scheduleSearch(delay=100) {
+  searchDirty=true;
+  queuedEnter=false;
+  const clearSearch=filters.querySelector(".search-clear");
+  if(clearSearch)clearSearch.hidden=!filters.q.value;
+  clearTimeout(debounce);
+  debounce=setTimeout(()=>refresh(true),delay);
+}
+filters?.addEventListener("input",e=>{
+  const clearSearch=filters.querySelector(".search-clear");
+  if(clearSearch)clearSearch.hidden=!filters.q.value;
+  searchDirty=true;
+  queuedEnter=false;
+  if(e.isComposing)return;
+  clearTimeout(debounce);
+  debounce=setTimeout(()=>refresh(true),100);
+});
+filters?.addEventListener("compositionend",()=>scheduleSearch(60));
+filters?.q?.addEventListener("search",()=>scheduleSearch(0));
 filters?.addEventListener("change",()=>{currentTab=filters.tab.value;updateTooltips();refresh(true);});
 scroller?.addEventListener("scroll",()=>{
  if (scrollFrame) return;
@@ -332,6 +352,15 @@ function confirmAction(message) {
 }
 async function act(b) {
   let action=b.dataset.action;const id=activeID(b);
+  if (action==="clearSearch") {
+    filters.q.value = "";
+    queuedEnter = false;
+    clearTimeout(debounce);
+    updateTooltips();
+    filters.q.focus();
+    refresh(true);
+    return;
+  }
   if (action==="clearGroup" || action==="clearFilters") {
     filters.group.value = "";
     if (action === "clearFilters") {
@@ -457,7 +486,7 @@ function navigate(key){
   return false;
 }
 const editing=el=>!!el?.closest?.("input:not([type=hidden]),textarea,select,[contenteditable],dialog");
-document.addEventListener("pointerdown",e=>{if(e.button===0 && e.target.closest(".toolbar,.dialog-page header") && !e.target.closest("button,input,select,a,label,textarea"))send({action:"dragPanel"});if(editing(e.target))send({action:"editBegin"});});
+document.addEventListener("pointerdown",e=>{if(e.button===0 && e.target.closest(".toolbar,.dialog-page header") && !e.target.closest("button,input,select,a,label,textarea")){e.preventDefault();send({action:"dragPanel"});}if(editing(e.target))send({action:"editBegin"});});
 document.addEventListener("focusin",e=>{if(editing(e.target))send({action:"editBegin"});});
 document.addEventListener("focusout",e=>{if(editing(e.target)&&!editing(e.relatedTarget))send({action:"editEnd"});});
 document.addEventListener("keydown",e=>{if(panel && !e.isComposing && !$("#confirm").open && ((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="f" || e.key==="/"&&!editing(e.target))){e.preventDefault();filters.q.focus();return;}

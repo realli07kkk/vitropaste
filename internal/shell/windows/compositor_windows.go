@@ -66,20 +66,45 @@ func create[T any](name string, fn uintptr, object win32.IUnknownObject, args ..
 	return out
 }
 
+type shadowPadding struct {
+	left, top, right, bottom float64
+}
+
+func windowShadowPadding(label shell.WindowLabel) shadowPadding {
+	if label.FitsContent() {
+		return shadowPadding{left: 20, top: 14, right: 20, bottom: 26}
+	}
+	return shadowPadding{left: 28, top: 22, right: 28, bottom: 38}
+}
+
 type scene struct {
-	edges           []edge
-	edgeDPI         float32
-	edgeCompositor  *winrt.ICompositor
-	edgeHost        *winrt.ICompositionBrush
-	shadow          *winrt.IVisual
-	fallback        bool
+	label           shell.WindowLabel
+	compositor      *winrt.ICompositor
+	hostBackdrop    *winrt.ICompositionBrush
+	glassSprite     *winrt.ISpriteVisual
+	blurDPI         float32
+	shadowDPI       float32
+	backdropUsed    bool
+	brushSet        bool
+	dark            bool
+	tint            *winrt.ICompositionColorBrush
+	tintBrush       *winrt.ICompositionBrush
+	shadowRoot      *winrt.IVisual
+	ambientVisual   *winrt.IVisual
+	contactVisual   *winrt.IVisual
+	ambientDrop     *winrt.IDropShadow
+	contactDrop     *winrt.IDropShadow
+	maskVisual      *winrt.IVisual
+	maskSurface     *winrt.ICompositionVisualSurface
 	webTarget       *winrt.IContainerVisual
 	web             *winrt.IVisual
 	setSize         func(*winrt.IVisual, winrt.Vector2) int32
 	setOffset       func(*winrt.IVisual, winrt.Vector3) int32
 	setGeometrySize func(*winrt.ICompositionRoundedRectangleGeometry, winrt.Vector2) int32
 	setRadius       func(*winrt.ICompositionRoundedRectangleGeometry, winrt.Vector2) int32
-	tint            *winrt.ICompositionColorBrush
+	setSurfaceSize  func(*winrt.ICompositionVisualSurface, winrt.Vector2) int32
+	setShadowBlur   func(*winrt.IDropShadow, float32) int32
+	setShadowOffset func(*winrt.IDropShadow, winrt.Vector3) int32
 	glass           *winrt.IVisual
 	root            *winrt.IVisual
 	geometry        *winrt.ICompositionRoundedRectangleGeometry
@@ -102,42 +127,43 @@ func compositor() *winrt.ICompositor {
 	defer instance.Release()
 	return qi[winrt.ICompositor](instance, &winrt.IID_ICompositor)
 }
-func newScene(c *winrt.ICompositor, hwnd win32.HWND, backdrop bool, label shell.WindowLabel) *scene {
+func newScene(c *winrt.ICompositor, hwnd, shadowHwnd win32.HWND, backdrop bool, label shell.WindowLabel) *scene {
 	id := syscall.GUID{Data1: 0x29e691fa, Data2: 0x4567, Data3: 0x4dca, Data4: [8]byte{0xb3, 0x19, 0xd0, 0xf2, 0x07, 0xeb, 0x68, 0x07}}
 	interop := qi[win32.IUnknown](c, &id)
 	target := create[win32.IInspectable]("CreateDesktopWindowTarget", (*interop.LpVtbl)[3], interop, uintptr(hwnd), 0)
 	root := create[winrt.IContainerVisual]("CreateContainerVisual", c.Vtbl().CreateContainerVisual, c)
 	web := create[winrt.IContainerVisual]("CreateContainerVisual", c.Vtbl().CreateContainerVisual, c)
 	sprite := create[winrt.ISpriteVisual]("CreateSpriteVisual", c.Vtbl().CreateSpriteVisual, c)
-	s := &scene{webTarget: web, root: qi[winrt.IVisual](root, &winrt.IID_IVisual), glass: qi[winrt.IVisual](sprite, &winrt.IID_IVisual)}
+	tint := create[winrt.ICompositionColorBrush]("Create tint", c.Vtbl().CreateColorBrushWithColor, c, lightFallbackColor)
+	s := &scene{
+		label:       label,
+		compositor:  c,
+		glassSprite: sprite,
+		tint:        tint,
+		tintBrush:   qi[winrt.ICompositionBrush](tint, &winrt.IID_ICompositionBrush),
+		webTarget:   web,
+		root:        qi[winrt.IVisual](root, &winrt.IID_IVisual),
+		glass:       qi[winrt.IVisual](sprite, &winrt.IID_IVisual),
+	}
 	qi[winrt.ICompositionTarget](target, &winrt.IID_ICompositionTarget).Put_Root(s.root)
 	children := root.Get_Children()
 	children.InsertAtBottom(s.glass)
 	s.web = qi[winrt.IVisual](web, &winrt.IID_IVisual)
 	children.InsertAtTop(s.web)
-	var brush *winrt.ICompositionBrush
+	dpi := float32(win32.GetDpiForWindow(hwnd)) / 96
+	if dpi <= 0 {
+		dpi = 1
+	}
 	if backdrop {
 		c3 := qi[winrt.ICompositor3](c, &winrt.IID_ICompositor3)
 		var host *winrt.ICompositionBackdropBrush
 		hr, _, _ := syscall.SyscallN(c3.Vtbl().CreateHostBackdropBrush, ptr(c3), uintptr(unsafe.Pointer(&host)))
 		if int32(hr) >= 0 && host != nil {
 			com.AddToScope(host)
-			back := qi[winrt.ICompositionBrush](host, &winrt.IID_ICompositionBrush)
-			brush, s.tint = glassEffect(c, back, nil, nil)
-			if label == shell.Clipboard || label == shell.Preview {
-				if err := checked(func() { s.buildEdges(c, sprite, back, float32(win32.GetDpiForWindow(hwnd))/96) }); err != nil {
-					s.edges = nil
-					slog.Warn("edge optics unavailable", "error", err)
-				}
-			}
+			s.hostBackdrop = qi[winrt.ICompositionBrush](host, &winrt.IID_ICompositionBrush)
 		}
 	}
-	if brush == nil {
-		s.fallback = true
-		s.tint = create[winrt.ICompositionColorBrush]("CreateColorBrushWithColor", c.Vtbl().CreateColorBrushWithColor, c, 0xffffffb0)
-		brush = qi[winrt.ICompositionBrush](s.tint, &winrt.IID_ICompositionBrush)
-	}
-	sprite.Put_Brush(brush)
+	s.applyBrush(dpi, true)
 	c5 := qi[winrt.ICompositor5](c, &winrt.IID_ICompositor5)
 	s.geometry = create[winrt.ICompositionRoundedRectangleGeometry]("CreateRoundedRectangleGeometry", c5.Vtbl().CreateRoundedRectangleGeometry, c5)
 	c6 := qi[winrt.ICompositor6](c, &winrt.IID_ICompositor6)
@@ -148,117 +174,184 @@ func newScene(c *winrt.ICompositor, hwnd win32.HWND, backdrop bool, label shell.
 	if !label.FitsContent() {
 		s.web.Put_Clip(clipping)
 	}
-	shadow := create[winrt.ISpriteVisual]("shadow visual", c.Vtbl().CreateSpriteVisual, c)
-	s.shadow = qi[winrt.IVisual](shadow, &winrt.IID_IVisual)
-	children.InsertAtBottom(s.shadow)
-	c2 := qi[winrt.ICompositor2](c, &winrt.IID_ICompositor2)
-	drop := create[winrt.IDropShadow]("CreateDropShadow", c2.Vtbl().CreateDropShadow, c2)
-	var setBlur func(*winrt.IDropShadow, float32) int32
-	purego.RegisterFunc(&setBlur, drop.Vtbl().Put_BlurRadius)
-	setBlur(drop, 6)
-	syscall.SyscallN(drop.Vtbl().Put_Color, ptr(drop), 0x00000028)
-	qi[winrt.ISpriteVisual2](shadow, &winrt.IID_ISpriteVisual2).Put_Shadow(qi[winrt.ICompositionShadow](drop, &winrt.IID_ICompositionShadow))
-	// Vector2/3 在 ARM64 使用浮点寄存器，必须按实际签名传值。
+	// Vector2/3 与 float32 在 ARM64 使用浮点寄存器，必须按实际签名传值。
 	purego.RegisterFunc(&s.setSize, s.root.Vtbl().Put_Size)
 	purego.RegisterFunc(&s.setOffset, s.glass.Vtbl().Put_Offset)
 	purego.RegisterFunc(&s.setGeometrySize, s.geometry.Vtbl().Put_Size)
 	purego.RegisterFunc(&s.setRadius, s.geometry.Vtbl().Put_CornerRadius)
+	// 外投影托管在独立的 WS_EX_TRANSPARENT 伴随阴影窗内，保证阴影区 100% 跨进程鼠标穿透。
+	if shadowHwnd != 0 {
+		if err := checked(func() {
+			shadowTarget := create[win32.IInspectable]("CreateDesktopWindowTarget shadow", (*interop.LpVtbl)[3], interop, uintptr(shadowHwnd), 0)
+			shadowRoot := create[winrt.IContainerVisual]("CreateContainerVisual shadow", c.Vtbl().CreateContainerVisual, c)
+			s.shadowRoot = qi[winrt.IVisual](shadowRoot, &winrt.IID_IVisual)
+			qi[winrt.ICompositionTarget](shadowTarget, &winrt.IID_ICompositionTarget).Put_Root(s.shadowRoot)
+			shadowChildren := shadowRoot.Get_Children()
+			var maskBrush *winrt.ICompositionBrush
+			if err := checked(func() {
+				shapeVisual := create[winrt.IShapeVisual]("CreateShapeVisual", c5.Vtbl().CreateShapeVisual, c5)
+				shape := create[winrt.ICompositionSpriteShape]("CreateSpriteShapeWithGeometry", c5.Vtbl().CreateSpriteShapeWithGeometry, c5, ptr(g))
+				white := create[winrt.ICompositionColorBrush]("Create mask fill", c.Vtbl().CreateColorBrushWithColor, c, 0xffffffff)
+				whiteBrush := qi[winrt.ICompositionBrush](white, &winrt.IID_ICompositionBrush)
+				check("Put_FillBrush", int32(syscallCall2(shape.Vtbl().Put_FillBrush, ptr(shape), ptr(whiteBrush))))
+				shapes := shapeVisual.Get_Shapes()
+				shapeBase := qi[winrt.ICompositionShape](shape, &winrt.IID_ICompositionShape)
+				check("Shapes.Append", int32(syscallCall2(shapes.Vtbl().Append, ptr(shapes), ptr(shapeBase))))
+				cws := qi[winrt.ICompositorWithVisualSurface](c, &winrt.IID_ICompositorWithVisualSurface)
+				vs := create[winrt.ICompositionVisualSurface]("CreateVisualSurface", cws.Vtbl().CreateVisualSurface, cws)
+				maskVis := qi[winrt.IVisual](shapeVisual, &winrt.IID_IVisual)
+				check("Put_SourceVisual", int32(syscallCall2(vs.Vtbl().Put_SourceVisual, ptr(vs), ptr(maskVis))))
+				surface := qi[winrt.ICompositionSurface](vs, &winrt.IID_ICompositionSurface)
+				sb := create[winrt.ICompositionSurfaceBrush]("CreateSurfaceBrushWithSurface", c.Vtbl().CreateSurfaceBrushWithSurface, c, ptr(surface))
+				maskBrush = qi[winrt.ICompositionBrush](sb, &winrt.IID_ICompositionBrush)
+				s.maskVisual = maskVis
+				s.maskSurface = vs
+				purego.RegisterFunc(&s.setSurfaceSize, vs.Vtbl().Put_SourceSize)
+			}); err != nil {
+				slog.Warn("rounded shadow mask unavailable", "error", err)
+				s.maskVisual = nil
+				s.maskSurface = nil
+				maskBrush = nil
+			}
+			c2 := qi[winrt.ICompositor2](c, &winrt.IID_ICompositor2)
+			makeShadow := func(color uintptr) (*winrt.IVisual, *winrt.IDropShadow) {
+				sv := create[winrt.ISpriteVisual]("shadow visual", c.Vtbl().CreateSpriteVisual, c)
+				vis := qi[winrt.IVisual](sv, &winrt.IID_IVisual)
+				shadowChildren.InsertAtBottom(vis)
+				drop := create[winrt.IDropShadow]("CreateDropShadow", c2.Vtbl().CreateDropShadow, c2)
+				syscall.SyscallN(drop.Vtbl().Put_Color, ptr(drop), color)
+				if maskBrush != nil {
+					syscall.SyscallN(drop.Vtbl().Put_Mask, ptr(drop), ptr(maskBrush))
+				}
+				qi[winrt.ISpriteVisual2](sv, &winrt.IID_ISpriteVisual2).Put_Shadow(qi[winrt.ICompositionShadow](drop, &winrt.IID_ICompositionShadow))
+				return vis, drop
+			}
+			// InsertAtBottom 先插 contact 再插 ambient，使最终层级为 ambient（最底）→ contact。
+			s.contactVisual, s.contactDrop = makeShadow(lightContactShadow)
+			s.ambientVisual, s.ambientDrop = makeShadow(lightAmbientShadow)
+			purego.RegisterFunc(&s.setShadowBlur, s.ambientDrop.Vtbl().Put_BlurRadius)
+			purego.RegisterFunc(&s.setShadowOffset, s.ambientDrop.Vtbl().Put_Offset)
+			s.updateShadowDPI(dpi)
+		}); err != nil {
+			slog.Warn("companion shadow unavailable", "error", err)
+			s.shadowRoot = nil
+			s.ambientVisual, s.contactVisual = nil, nil
+			s.ambientDrop, s.contactDrop = nil, nil
+		}
+	}
 	return s
+}
+func syscallCall2(fn, a1, a2 uintptr) uintptr {
+	hr, _, _ := syscall.SyscallN(fn, a1, a2)
+	return hr
+}
+func (s *scene) applyBrush(dpi float32, force bool) {
+	if dpi <= 0 {
+		dpi = 1
+	}
+	wantBackdrop := s.hostBackdrop != nil && hostBackdropActive()
+	if wantBackdrop {
+		tintColor := lightTintColor
+		if s.dark {
+			tintColor = darkTintColor
+		}
+		syscall.SyscallN(s.tint.Vtbl().Put_Color, ptr(s.tint), tintColor)
+		if !s.backdropUsed || !s.brushSet || force || s.blurDPI != dpi {
+			if err := checked(func() {
+				com.WithScope(func() {
+					brush, _ := glassEffect(s.compositor, s.hostBackdrop, dpi, s.dark, s.tint)
+					s.glassSprite.Put_Brush(brush)
+				})
+			}); err != nil {
+				slog.Warn("backdrop vibrancy glass unavailable, falling back", "error", err)
+				wantBackdrop = false
+			} else {
+				s.backdropUsed = true
+				s.brushSet = true
+				s.blurDPI = dpi
+			}
+		}
+	}
+	if !wantBackdrop {
+		fallbackColor := lightFallbackColor
+		if s.dark {
+			fallbackColor = darkFallbackColor
+		}
+		syscall.SyscallN(s.tint.Vtbl().Put_Color, ptr(s.tint), fallbackColor)
+		if s.backdropUsed || !s.brushSet {
+			s.glassSprite.Put_Brush(s.tintBrush)
+			s.backdropUsed = false
+			s.brushSet = true
+		}
+		s.blurDPI = dpi
+	}
+}
+func (s *scene) updateShadowDPI(dpi float32) {
+	if s.ambientDrop == nil || s.contactDrop == nil {
+		return
+	}
+	if dpi <= 0 {
+		dpi = 1
+	}
+	ambientBlur, ambientY := float32(26)*dpi, float32(8)*dpi
+	contactBlur, contactY := float32(6)*dpi, float32(1.5)*dpi
+	if s.label.FitsContent() {
+		ambientBlur, ambientY = float32(18)*dpi, float32(5)*dpi
+		contactBlur, contactY = float32(4)*dpi, float32(1)*dpi
+	}
+	s.setShadowBlur(s.ambientDrop, ambientBlur)
+	s.setShadowOffset(s.ambientDrop, winrt.Vector3{X: 0, Y: ambientY, Z: 0})
+	s.setShadowBlur(s.contactDrop, contactBlur)
+	s.setShadowOffset(s.contactDrop, winrt.Vector3{X: 0, Y: contactY, Z: 0})
+	s.shadowDPI = dpi
 }
 func (s *scene) place(r shell.Rect, radius, scale float64) {
 	if !r.Valid() {
 		s.glass.Put_IsVisible(false)
-		s.shadow.Put_IsVisible(false)
+		if s.ambientVisual != nil {
+			s.ambientVisual.Put_IsVisible(false)
+		}
+		if s.contactVisual != nil {
+			s.contactVisual.Put_IsVisible(false)
+		}
 		return
+	}
+	dpi := float32(scale)
+	if s.blurDPI != dpi {
+		s.applyBrush(dpi, false)
+	}
+	if s.shadowDPI != dpi {
+		s.updateShadowDPI(dpi)
 	}
 	size := winrt.Vector2{X: float32(r.Width * scale), Y: float32(r.Height * scale)}
 	rad := float32(radius * scale)
+	offset := winrt.Vector3{X: float32(r.X * scale), Y: float32(r.Y * scale), Z: 0}
 	s.setGeometrySize(s.geometry, size)
 	s.setRadius(s.geometry, winrt.Vector2{X: rad, Y: rad})
 	s.setSize(s.glass, size)
-	s.setOffset(s.glass, winrt.Vector3{X: float32(r.X * scale), Y: float32(r.Y * scale)})
+	s.setOffset(s.glass, offset)
 	s.glass.Put_IsVisible(true)
-	inset := min(rad*.30, size.X/2, size.Y/2)
-	s.setSize(s.shadow, winrt.Vector2{X: size.X - 2*inset, Y: size.Y - 2*inset})
-	s.setOffset(s.shadow, winrt.Vector3{X: float32(r.X*scale) + inset, Y: float32(r.Y*scale) + inset + 2})
-	s.shadow.Put_IsVisible(true)
-	if len(s.edges) > 0 && s.edgeDPI != float32(scale) {
-		if err := checked(func() { s.updateEdgeBrushes(float32(scale)) }); err != nil {
-			slog.Warn("edge DPI update", "error", err)
-		}
+	if s.ambientVisual == nil || s.contactVisual == nil {
+		return
 	}
-	band := min(float32(15*scale), size.X/2, size.Y/2)
-	for _, e := range s.edges {
-		x, w := edgeSpan(e.dx, size.X, band)
-		y, h := edgeSpan(e.dy, size.Y, band)
-		s.setSize(e.visual, winrt.Vector2{X: w, Y: h})
-		s.setOffset(e.visual, winrt.Vector3{X: x, Y: y})
+	pad := windowShadowPadding(s.label)
+	shadowOffset := winrt.Vector3{
+		X: float32((pad.left + r.X) * scale),
+		Y: float32((pad.top + r.Y) * scale),
+		Z: 0,
 	}
-}
-
-// 各轴分为外缘、过渡区和中心。两段缩放在 6px 交界处共享同一个采样位移。
-type edge struct {
-	dx, dy int
-	visual *winrt.IVisual
-	sprite *winrt.ISpriteVisual
-}
-
-func edgeSpan(side int, extent, band float32) (float32, float32) {
-	outer := band * 6 / 15
-	switch side {
-	case -2:
-		return 0, outer
-	case -1:
-		return outer, band - outer
-	case 1:
-		return extent - band, band - outer
-	case 2:
-		return extent - outer, outer
-	default:
-		return band, extent - 2*band
+	shadowSize := size
+	if s.maskVisual != nil && s.maskSurface != nil {
+		s.setSize(s.maskVisual, size)
+		s.setSurfaceSize(s.maskSurface, size)
+	} else {
+		inset := min(rad*.25, size.X/2, size.Y/2)
+		shadowSize = winrt.Vector2{X: size.X - 2*inset, Y: size.Y - 2*inset}
+		shadowOffset = winrt.Vector3{X: shadowOffset.X + inset, Y: shadowOffset.Y + inset, Z: 0}
 	}
-}
-func edgeTransform(side int, dpi float32) (scale, offset float32) {
-	transition := float32(9*.09) * dpi
-	switch side {
-	case -2:
-		return 1.26, -6*.26*dpi - transition
-	case -1:
-		return 1.09, -transition
-	case 1:
-		return 1.09, 0
-	case 2:
-		return 1.26, transition
-	default:
-		return 1, 0
-	}
-}
-func (s *scene) updateEdgeBrushes(dpi float32) {
-	com.WithScope(func() {
-		for _, e := range s.edges {
-			sx, tx := edgeTransform(e.dx, dpi)
-			sy, ty := edgeTransform(e.dy, dpi)
-			m := [6]float32{sx, 0, 0, sy, tx, ty}
-			brush, _ := glassEffect(s.edgeCompositor, s.edgeHost, &m, s.tint)
-			e.sprite.Put_Brush(brush)
-		}
-	})
-	s.edgeDPI = dpi
-}
-func (s *scene) buildEdges(c *winrt.ICompositor, parent *winrt.ISpriteVisual, host *winrt.ICompositionBrush, dpi float32) {
-	children := qi[winrt.IContainerVisual](parent, &winrt.IID_IContainerVisual).Get_Children()
-	s.edgeCompositor, s.edgeHost = c, host
-	for y := -2; y <= 2; y++ {
-		for x := -2; x <= 2; x++ {
-			if x == 0 && y == 0 {
-				continue
-			}
-			sprite := create[winrt.ISpriteVisual]("edge visual", c.Vtbl().CreateSpriteVisual, c)
-			s.edges = append(s.edges, edge{x, y, qi[winrt.IVisual](sprite, &winrt.IID_IVisual), sprite})
-		}
-	}
-	s.updateEdgeBrushes(dpi)
-	for _, e := range s.edges {
-		children.InsertAtTop(e.visual)
+	for _, vis := range []*winrt.IVisual{s.ambientVisual, s.contactVisual} {
+		s.setSize(vis, shadowSize)
+		s.setOffset(vis, shadowOffset)
+		vis.Put_IsVisible(true)
 	}
 }

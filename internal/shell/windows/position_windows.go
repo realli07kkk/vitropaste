@@ -22,7 +22,8 @@ func (a *app) position(w *window) {
 	area := info.RcWork
 	var r win32.RECT
 	win32.GetWindowRect(w.hwnd, &r)
-	width, height := r.Right-r.Left, r.Bottom-r.Top
+	width := max(1, r.Right-r.Left)
+	height := max(1, r.Bottom-r.Top)
 	x, y := (area.Left+area.Right-width)/2, (area.Top+area.Bottom-height)/2
 	switch w.label {
 	case shell.Clipboard:
@@ -49,6 +50,7 @@ func (a *app) position(w *window) {
 	x = max(area.Left, min(x, area.Right-width))
 	y = max(area.Top, min(y, area.Bottom-height))
 	win32.SetWindowPos(w.hwnd, 0, x, y, width, height, win32.SWP_NOACTIVATE|win32.SWP_NOZORDER)
+	w.syncShadow()
 }
 func (a *app) releaseIdle() {
 	cfg := a.session.Settings().Clipboard.Window

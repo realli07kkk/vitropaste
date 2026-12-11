@@ -11,6 +11,7 @@ import (
 	"github.com/realli07kkk/vitropaste/internal/instance"
 	native "github.com/realli07kkk/vitropaste/internal/platform/windows"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -55,6 +56,7 @@ type window struct {
 	initializing, requested bool
 	app                     *app
 	hwnd                    win32.HWND
+	shadowHwnd              win32.HWND
 	label                   shell.WindowLabel
 	*scene
 	comp          *wv2.ICoreWebView2CompositionController
@@ -62,6 +64,10 @@ type window struct {
 	setBounds     func(*wv2.ICoreWebView2Controller, wv2.TagRECT) int32
 	view          *wv2.ICoreWebView2
 	rect          shell.Rect
+	leftDown      bool
+	dragging      bool
+	dragCursor    win32.POINT
+	dragOrigin    win32.POINT
 	trackingMouse bool
 }
 
@@ -90,6 +96,7 @@ func Run(start desktop.Startup) error {
 		c := compositor()
 		check("SetCurrentProcessExplicitAppUserModelID", int32(win32.SetCurrentProcessExplicitAppUserModelID(win32.StrToPwstr(shell.AppID))))
 		class := win32.StrToPwstr("VitroPastePanel")
+		shadowClass := win32.StrToPwstr("VitroPasteShadow")
 		inst, _ := win32.GetModuleHandle(nil)
 		wc := win32.WNDCLASSEX{HInstance: inst, LpszClassName: class, LpfnWndProc: syscall.NewCallback(a.wndProc)}
 		wc.CbSize = uint32(unsafe.Sizeof(wc))
@@ -97,6 +104,12 @@ func Run(start desktop.Startup) error {
 		if atom, e := win32.RegisterClassEx(&wc); atom == 0 {
 			a.err = fmt.Errorf("RegisterClassEx: %v", e)
 			return
+		}
+		swc := win32.WNDCLASSEX{HInstance: inst, LpszClassName: shadowClass, LpfnWndProc: syscall.NewCallback(shadowWndProc)}
+		swc.CbSize = uint32(unsafe.Sizeof(swc))
+		if atom, e := win32.RegisterClassEx(&swc); atom == 0 {
+			slog.Warn("RegisterClassEx shadow", "error", e)
+			shadowClass = nil
 		}
 		dpi := float64(win32.GetDpiForSystem()) / 96
 		for _, spec := range shell.Windows {
@@ -109,14 +122,37 @@ func Run(start desktop.Startup) error {
 			if !spec.Focusable {
 				ex |= win32.WS_EX_NOACTIVATE
 			}
-			h, e := win32.CreateWindowEx(ex, class, win32.StrToPwstr(shell.Name), win32.WS_POPUP, int32(float64(x)*dpi), int32(float64(y)*dpi), int32(float64(width)*dpi), int32(float64(height)*dpi), 0, 0, inst, nil)
+			winW := int32(math.Round(float64(width) * dpi))
+			winH := int32(math.Round(float64(height) * dpi))
+			winX := int32(math.Round(float64(x) * dpi))
+			winY := int32(math.Round(float64(y) * dpi))
+			h, e := win32.CreateWindowEx(ex, class, win32.StrToPwstr(shell.Name), win32.WS_POPUP, winX, winY, winW, winH, 0, 0, inst, nil)
 			if h == 0 {
 				a.err = fmt.Errorf("CreateWindowEx: %v", e)
 				return
 			}
+			var sh win32.HWND
+			if shadowClass != nil {
+				pad := windowShadowPadding(label)
+				sex := win32.WS_EX_NOREDIRECTIONBITMAP | win32.WS_EX_LAYERED | win32.WS_EX_TRANSPARENT | win32.WS_EX_NOACTIVATE | win32.WS_EX_TOOLWINDOW
+				if !spec.Focusable {
+					sex |= win32.WS_EX_TOPMOST
+				}
+				shW := int32(math.Round((float64(width) + pad.left + pad.right) * dpi))
+				shH := int32(math.Round((float64(height) + pad.top + pad.bottom) * dpi))
+				shX := int32(math.Round((float64(x) - pad.left) * dpi))
+				shY := int32(math.Round((float64(y) - pad.top) * dpi))
+				var se win32.WIN32_ERROR
+				sh, se = win32.CreateWindowEx(sex, shadowClass, win32.StrToPwstr(shell.Name), win32.WS_POPUP, shX, shY, shW, shH, 0, 0, inst, nil)
+				if sh != 0 {
+					win32.SetLayeredWindowAttributes(sh, 0, 255, win32.LWA_ALPHA)
+				} else {
+					slog.Warn("CreateWindowEx shadow", "error", se)
+				}
+			}
 			enabled := int32(1)
 			hr, _, _ := windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute").Call(uintptr(h), 17, uintptr(unsafe.Pointer(&enabled)), 4)
-			w := &window{hwnd: h, app: a, label: label, scene: newScene(c, h, int32(hr) >= 0, label)}
+			w := &window{hwnd: h, shadowHwnd: sh, app: a, label: label, scene: newScene(c, h, sh, int32(hr) >= 0, label)}
 			a.windows[h] = w
 			if label == shell.Clipboard {
 				a.clipboard = w
@@ -133,6 +169,9 @@ func Run(start desktop.Startup) error {
 				}
 			}
 			delete(a.windows, w.hwnd)
+			if w.shadowHwnd != 0 {
+				win32.DestroyWindow(w.shadowHwnd)
+			}
 			win32.DestroyWindow(w.hwnd)
 		}
 	}()
@@ -217,7 +256,88 @@ func systemDark() *bool {
 	dark := light == 0
 	return &dark
 }
-func (w *window) scale() float64 { return float64(win32.GetDpiForWindow(w.hwnd)) / 96 }
+func (w *window) scale() float64 {
+	dpi := float64(win32.GetDpiForWindow(w.hwnd)) / 96
+	if dpi <= 0 {
+		return 1
+	}
+	return dpi
+}
+func (w *window) shadowPx(scale float64) (left, top, right, bottom int32) {
+	pad := windowShadowPadding(w.label)
+	return int32(math.Round(pad.left * scale)),
+		int32(math.Round(pad.top * scale)),
+		int32(math.Round(pad.right * scale)),
+		int32(math.Round(pad.bottom * scale))
+}
+func (w *window) hitClient(x, y float64) bool {
+	if !w.rect.Valid() {
+		return false
+	}
+	r := float64(shell.PanelRadius)
+	if w.label.FitsContent() {
+		r = shell.PreviewRadius
+	}
+	dx := max(w.rect.X+r-x, 0, x-(w.rect.X+w.rect.Width-r))
+	dy := max(w.rect.Y+r-y, 0, y-(w.rect.Y+w.rect.Height-r))
+	return dx*dx+dy*dy <= r*r
+}
+func (w *window) hitScreen(pt win32.POINT) bool {
+	if win32.IsWindowVisible(w.hwnd) == 0 {
+		return false
+	}
+	p := pt
+	win32.ScreenToClient(w.hwnd, &p)
+	scale := w.scale()
+	return w.hitClient(float64(p.X)/scale, float64(p.Y)/scale)
+}
+func shadowWndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) win32.LRESULT {
+	if m == win32.WM_MOUSEACTIVATE {
+		return win32.LRESULT(win32.MA_NOACTIVATE)
+	}
+	return win32.DefWindowProc(h, m, wp, lp)
+}
+func (w *window) syncShadowVisible(visible bool) {
+	if w.shadowHwnd == 0 || w.scene == nil || w.scene.shadowRoot == nil {
+		return
+	}
+	if !visible || !w.rect.Valid() {
+		win32.ShowWindow(w.shadowHwnd, win32.SW_HIDE)
+		return
+	}
+	var r win32.RECT
+	win32.GetWindowRect(w.hwnd, &r)
+	pl, pt, pr, pb := w.shadowPx(w.scale())
+	sw := max(1, (r.Right-r.Left)+pl+pr)
+	sh := max(1, (r.Bottom-r.Top)+pt+pb)
+	w.setSize(w.shadowRoot, winrt.Vector2{X: float32(sw), Y: float32(sh)})
+	win32.SetWindowPos(w.shadowHwnd, w.hwnd, r.Left-pl, r.Top-pt, sw, sh, win32.SWP_NOACTIVATE|win32.SWP_SHOWWINDOW)
+}
+func (w *window) syncShadow() {
+	w.syncShadowVisible(win32.IsWindowVisible(w.hwnd) != 0)
+}
+func (w *window) beginDrag() {
+	if !w.leftDown {
+		return
+	}
+	var pt win32.POINT
+	var r win32.RECT
+	win32.GetCursorPos(&pt)
+	win32.GetWindowRect(w.hwnd, &r)
+	w.dragging = true
+	w.dragCursor = pt
+	w.dragOrigin = win32.POINT{X: r.Left, Y: r.Top}
+	win32.SetCapture(w.hwnd)
+}
+func (w *window) endDrag() {
+	if !w.dragging {
+		return
+	}
+	w.dragging = false
+	if win32.GetCapture() == w.hwnd {
+		win32.ReleaseCapture()
+	}
+}
 func (w *window) resize() {
 	var r win32.RECT
 	win32.GetClientRect(w.hwnd, &r)
@@ -234,11 +354,13 @@ func (w *window) resize() {
 	if w.controller != nil {
 		w.setBounds(w.controller, wv2.TagRECT(r))
 	}
+	w.syncShadow()
 }
 func (w *window) SyncPreviewGlass(r shell.Rect, radius float64) {
 	if w.label.FitsContent() {
 		w.rect = r
 		w.place(r, radius, w.scale())
+		w.syncShadow()
 	}
 }
 func (w *window) Emit(label shell.WindowLabel, name string, data json.RawMessage) error {
@@ -261,6 +383,10 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 	}
 	switch m {
 	case win32.WM_SHOWWINDOW:
+		if wp == 0 {
+			w.endDrag()
+		}
+		w.syncShadowVisible(wp != 0)
 		if wp == 0 && w.label == shell.Preview && w.view != nil {
 			w.Emit(w.label, "hidden", nil)
 		}
@@ -269,7 +395,12 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 			if wp == 0 && a.session != nil {
 				var rect win32.RECT
 				win32.GetWindowRect(h, &rect)
-				a.session.Remember(w.label, shell.Rect{X: float64(rect.Left), Y: float64(rect.Top), Width: float64(rect.Right - rect.Left), Height: float64(rect.Bottom - rect.Top)})
+				a.session.Remember(w.label, shell.Rect{
+					X:      float64(rect.Left),
+					Y:      float64(rect.Top),
+					Width:  float64(max(1, rect.Right-rect.Left)),
+					Height: float64(max(1, rect.Bottom-rect.Top)),
+				})
 				if w.view != nil {
 					w.Emit(w.label, "hidden", nil)
 				}
@@ -344,6 +475,12 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 			for _, target := range a.windows {
 				target.appearance()
 			}
+		} else {
+			for _, target := range a.windows {
+				if target.scene != nil {
+					target.scene.applyBrush(target.scene.blurDPI, true)
+				}
+			}
 		}
 	case uninstallMessage:
 		win32.PostQuitMessage(0)
@@ -365,6 +502,26 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 		return 0
 	case win32.WM_SIZE:
 		w.resize()
+		return 0
+	case win32.WM_MOVE:
+		if w.controller != nil {
+			w.controller.NotifyParentWindowPositionChanged()
+		}
+		w.syncShadow()
+		return 0
+	case win32.WM_WINDOWPOSCHANGED:
+		w.syncShadow()
+	case win32.WM_GETMINMAXINFO:
+		if w.label == shell.Clipboard && lp != 0 {
+			info := (*win32.MINMAXINFO)(unsafe.Pointer(lp))
+			scale := w.scale()
+			info.PtMinTrackSize.X = int32(math.Round(420 * scale))
+			info.PtMinTrackSize.Y = int32(math.Round(320 * scale))
+			return 0
+		}
+	case win32.WM_CAPTURECHANGED:
+		w.leftDown = false
+		w.dragging = false
 		return 0
 	case win32.WM_MOUSELEAVE:
 		w.trackingMouse = false
@@ -393,19 +550,45 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 		p := win32.POINT{X: int32(int16(lp)), Y: int32(int16(lp >> 16))}
 		win32.ScreenToClient(h, &p)
 		x, y := float64(p.X)/w.scale(), float64(p.Y)/w.scale()
-		r := float64(shell.PanelRadius)
-		if w.label.FitsContent() {
-			r = shell.PreviewRadius
-		}
-		dx := max(w.rect.X+r-x, 0, x-(w.rect.X+w.rect.Width-r))
-		dy := max(w.rect.Y+r-y, 0, y-(w.rect.Y+w.rect.Height-r))
-		if dx*dx+dy*dy > r*r || !w.rect.Valid() {
+		if !w.hitClient(x, y) {
 			return ^uintptr(0)
 		}
-		if w.label == shell.Clipboard && x > w.rect.Width-16 && y > w.rect.Height-16 {
-			return win32.LRESULT(win32.HTBOTTOMRIGHT)
+		if w.label == shell.Clipboard {
+			if x > w.rect.X+w.rect.Width-16 && y > w.rect.Y+w.rect.Height-16 {
+				return win32.LRESULT(win32.HTBOTTOMRIGHT)
+			}
+			// 主面板左侧拖拽标与顶栏上缘留白直走原生 HTCAPTION，兼顾低延迟与 RDP 输入兼容。
+			if y < 10 || (x < 42 && y < 52) {
+				return win32.LRESULT(win32.HTCAPTION)
+			}
+		} else if !w.label.FitsContent() && y < 54 && x < w.rect.Width-66 {
+			// 次级窗口标题栏（避开右侧内置关闭按钮）直接走原生 HTCAPTION，避免选字并保证可靠拖动。
+			return win32.LRESULT(win32.HTCAPTION)
 		}
 	case win32.WM_MOUSEMOVE, win32.WM_LBUTTONDOWN, win32.WM_LBUTTONUP, win32.WM_RBUTTONDOWN, win32.WM_RBUTTONUP, win32.WM_MOUSEWHEEL, win32.WM_MOUSEHWHEEL:
+		if m == win32.WM_LBUTTONDOWN {
+			w.leftDown = true
+		} else if m == win32.WM_LBUTTONUP {
+			w.leftDown = false
+		}
+		if w.dragging {
+			if m == win32.WM_MOUSEMOVE {
+				if wp&uintptr(win32.MK_LBUTTON) == 0 {
+					w.endDrag()
+				} else {
+					var pt win32.POINT
+					win32.GetCursorPos(&pt)
+					nx := w.dragOrigin.X + (pt.X - w.dragCursor.X)
+					ny := w.dragOrigin.Y + (pt.Y - w.dragCursor.Y)
+					win32.SetWindowPos(h, 0, nx, ny, 0, 0, win32.SWP_NOSIZE|win32.SWP_NOZORDER|win32.SWP_NOACTIVATE)
+				}
+				return 0
+			}
+			if m == win32.WM_LBUTTONUP {
+				w.endDrag()
+				return 0
+			}
+		}
 		if w.comp != nil {
 			if m == win32.WM_MOUSEMOVE && !w.trackingMouse {
 				t := win32.TRACKMOUSEEVENT{DwFlags: win32.TME_LEAVE, HwndTrack: h}

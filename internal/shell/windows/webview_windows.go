@@ -188,6 +188,8 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 				}
 			case "quit":
 				win32.PostQuitMessage(0)
+			case "glassTint":
+				w.setTint(m.Dark)
 			case "theme":
 				w.app.dark = &m.Dark
 				for _, target := range w.app.windows {
@@ -200,8 +202,7 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 				}
 				w.appearance()
 			case "dragPanel":
-				win32.ReleaseCapture()
-				win32.SendMessage(w.hwnd, win32.WM_NCLBUTTONDOWN, uintptr(win32.HTCAPTION), 0)
+				w.beginDrag()
 			case "geometry":
 				w.SyncPreviewGlass(m.Rect, shell.PreviewRadius)
 			case "selectPreview":
@@ -268,7 +269,10 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 	check("WebMessageReceived", int32(w.view.Add_WebMessageReceived(messages, &token)))
 }
 func (w *window) appearance() {
-	if w.app.dark != nil && w.view != nil {
+	if w.view == nil {
+		return
+	}
+	if w.app.dark != nil {
 		w.setTint(*w.app.dark)
 		b, _ := json.Marshal(*w.app.dark)
 		w.Emit(w.label, "appearance", b)

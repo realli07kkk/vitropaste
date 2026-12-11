@@ -70,7 +70,7 @@ func (a *app) installSystem() error {
 	return nil
 }
 func (a *app) removeSystem() {
-	a.hooks.set(false, false)
+	a.hooks.close()
 	a.bindWinV(false)
 	h := a.clipboard.hwnd
 	win32.RemoveClipboardFormatListener(h)
@@ -84,8 +84,14 @@ func (a *app) show(w *window) {
 	if w == nil {
 		return
 	}
-	if h := native.Target(); h != 0 {
-		a.target = h
+	if w.label == shell.Clipboard && win32.IsWindowVisible(w.hwnd) == 0 {
+		if h := native.Target(); h != 0 {
+			a.target = h
+		}
+	} else if !native.ValidTarget(a.target) {
+		if h := native.Target(); h != 0 {
+			a.target = h
+		}
 	}
 	w.requested = true
 	if w.view == nil {
@@ -104,9 +110,11 @@ func (a *app) show(w *window) {
 		win32.SetWindowLongPtrW(w.hwnd, win32.GWL_EXSTYLE, ex|uintptr(win32.WS_EX_NOACTIVATE))
 		win32.SetWindowPos(w.hwnd, win32.HWND_TOPMOST, 0, 0, 0, 0, win32.SWP_NOSIZE|win32.SWP_NOMOVE|win32.SWP_NOACTIVATE|win32.SWP_SHOWWINDOW)
 	} else {
+		a.hideClipboard()
 		win32.ShowWindow(w.hwnd, win32.SW_SHOW)
 		win32.SetForegroundWindow(w.hwnd)
 	}
+	w.syncShadow()
 	if w.view != nil {
 		w.Emit(w.label, "visible", json.RawMessage("true"))
 		if w.label == shell.Preference && a.session.PendingBackup != "" {

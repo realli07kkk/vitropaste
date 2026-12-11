@@ -14,6 +14,7 @@ import (
 	"github.com/zzl/go-win32api/v2/win32"
 	"github.com/zzl/go-winrtapi/winrt"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 func guid(s string) syscall.GUID {
@@ -30,8 +31,66 @@ var (
 	iidInterop   = guid("{2FC57384-A068-44D7-A331-30982FCF7177}")
 	gaussianBlur = guid("{1FEB6D69-2FE6-4AC9-8C58-1D7F93E7A6A5}")
 	saturation   = guid("{5CB2D9CF-327D-459F-A0CE-40C0B2086BF7}")
+	colorMatrix  = guid("{921F03D6-641C-47DF-852D-B4BB6153AE11}")
 	composite    = guid("{48FC9F51-F6AC-48F1-8B58-3B28AC46F76D}")
 )
+
+// WinRT Color 按 A、R、G、B 排列，小端低字节为 alpha。
+const (
+	lightTintColor     = uintptr(0xfefcf924) // rgba(249, 252, 254, 0.14)
+	darkTintColor      = uintptr(0x241d1b2e) // rgba(27, 29, 36, 0.18)
+	lightFallbackColor = uintptr(0xf2eae6ff) // rgb(230, 234, 242) 冷银玻璃雾底，避免 96% 纯白压平层次与未模糊文字重影
+	darkFallbackColor  = uintptr(0x2b2421ff) // rgb(33, 36, 43) 炭灰雾底
+	lightAmbientShadow = uintptr(0x00000038) // rgba(0, 0, 0, 0.22)
+	darkAmbientShadow  = uintptr(0x00000058) // rgba(0, 0, 0, 0.35)
+	lightContactShadow = uintptr(0x00000022) // rgba(0, 0, 0, 0.13)
+	darkContactShadow  = uintptr(0x00000040) // rgba(0, 0, 0, 0.25)
+)
+
+func blurSigma(dpi float32) float32 {
+	if dpi <= 0 {
+		dpi = 1
+	}
+	return min(max(30*dpi, 24), 72)
+}
+
+// hostBackdropActive 检查当前会话是否支持实时桌面背景透明采样。
+// RDP 远程会话或系统关闭透明效果时，DWM 仍可能对 HostBackdrop 返回 S_OK 但输出纯黑，
+// 需主动切到高质感柔雾底板，避免浅色模式被黑底混成灰暗泥色。
+func hostBackdropActive() bool {
+	if remote, _ := win32.GetSystemMetrics(win32.SM_REMOTESESSION); remote != 0 {
+		return false
+	}
+	k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, registry.QUERY_VALUE)
+	if err == nil {
+		defer k.Close()
+		if v, _, err := k.GetIntegerValue("EnableTransparency"); err == nil && v == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// vibrancyMatrix 将模糊提鲜后的背景线性压缩映射到高/低亮度安全区（与 macOS Vibrancy 同源），
+// 在保留 ~30% 实时背景透光感的同时，确保纯黑或纯白背景下都不失真发灰或死白。
+func vibrancyMatrix(dark bool) [20]float32 {
+	if dark {
+		return [20]float32{
+			0.36, 0, 0, 0,
+			0, 0.36, 0, 0,
+			0, 0, 0.36, 0,
+			0, 0, 0, 0,
+			0.085, 0.09, 0.11, 1,
+		}
+	}
+	return [20]float32{
+		0.42, 0, 0, 0,
+		0, 0.42, 0, 0,
+		0, 0, 0.42, 0,
+		0, 0, 0, 0,
+		0.58, 0.59, 0.61, 1,
+	}
+}
 
 // Windows 只持有固定地址的接口头。属性与输入在 COM 引用归零之前独立持有。
 type effectFace struct{ vtbl *uintptr }
@@ -153,10 +212,24 @@ func factory[T any](class string, iid *syscall.GUID) *T {
 	com.GetContext().GetCurrentScope().Add(unsafe.Pointer(p))
 	return p
 }
-func glassEffect(c *winrt.ICompositor, host *winrt.ICompositionBrush, matrix *[6]float32, tint *winrt.ICompositionColorBrush) (*winrt.ICompositionBrush, *winrt.ICompositionColorBrush) {
+func glassEffect(
+	c *winrt.ICompositor,
+	host *winrt.ICompositionBrush,
+	dpi float32,
+	dark bool,
+	tint *winrt.ICompositionColorBrush,
+) (*winrt.ICompositionBrush, *winrt.ICompositionColorBrush) {
 	box := factory[winrt.IPropertyValueStatics]("Windows.Foundation.PropertyValue", &winrt.IID_IPropertyValueStatics)
 	uintValue := func(n uintptr) *win32.IUnknown {
 		v := create[win32.IUnknown]("CreateUInt32", box.Vtbl().CreateUInt32, box, n)
+		return qi[win32.IUnknown](v, &winrt.IID_IPropertyValue)
+	}
+	boolValue := func(b bool) *win32.IUnknown {
+		var n uintptr
+		if b {
+			n = 1
+		}
+		v := create[win32.IUnknown]("CreateBoolean", box.Vtbl().CreateBoolean, box, n)
 		return qi[win32.IUnknown](v, &winrt.IID_IPropertyValue)
 	}
 	var single func(*winrt.IPropertyValueStatics, float32, **win32.IUnknown) int32
@@ -167,6 +240,14 @@ func glassEffect(c *winrt.ICompositor, host *winrt.ICompositionBrush, matrix *[6
 		com.AddToScope(value)
 		return qi[win32.IUnknown](value, &winrt.IID_IPropertyValue)
 	}
+	var singleArray func(*winrt.IPropertyValueStatics, uint32, *float32, **win32.IUnknown) int32
+	purego.RegisterFunc(&singleArray, box.Vtbl().CreateSingleArray)
+	matrixValue := func(m [20]float32) *win32.IUnknown {
+		var value *win32.IUnknown
+		check("CreateSingleArray", singleArray(box, uint32(len(m)), &m[0], &value))
+		com.AddToScope(value)
+		return qi[win32.IUnknown](value, &winrt.IID_IPropertyValue)
+	}
 	param := factory[winrt.ICompositionEffectSourceParameterFactory]("Windows.UI.Composition.CompositionEffectSourceParameter", &winrt.IID_ICompositionEffectSourceParameterFactory)
 	source := func(name string) *win32.IUnknown {
 		h := winrt.NewHStr(name)
@@ -174,22 +255,23 @@ func glassEffect(c *winrt.ICompositor, host *winrt.ICompositionBrush, matrix *[6
 		runtime.KeepAlive(h)
 		return qi[win32.IUnknown](p, &iidSource)
 	}
-	blur := effect(gaussianBlur, []*win32.IUnknown{floatValue(26), uintValue(1), uintValue(1)}, source("Backdrop"))
-	blur = effect(saturation, []*win32.IUnknown{floatValue(1.42)}, blur)
-	if matrix != nil {
-		var array func(*winrt.IPropertyValueStatics, uint32, *float32, **win32.IUnknown) int32
-		purego.RegisterFunc(&array, box.Vtbl().CreateSingleArray)
-		var v *win32.IUnknown
-		check("edge transform", array(box, 6, &matrix[0], &v))
-		com.AddToScope(v)
-		blur = effect(guid("{6AA97485-6354-4CFC-908C-E4A74F62C96C}"), []*win32.IUnknown{uintValue(1), uintValue(1), qi[win32.IUnknown](v, &winrt.IID_IPropertyValue), floatValue(.5)}, blur)
+	sat := float32(1.85)
+	if dark {
+		sat = 1.75
 	}
-	top := effect(composite, []*win32.IUnknown{uintValue(0)}, blur, source("Tint"))
+	stage := effect(gaussianBlur, []*win32.IUnknown{floatValue(blurSigma(dpi)), uintValue(1), uintValue(1)}, source("Backdrop"))
+	stage = effect(saturation, []*win32.IUnknown{floatValue(sat)}, stage)
+	stage = effect(colorMatrix, []*win32.IUnknown{matrixValue(vibrancyMatrix(dark)), uintValue(0), boolValue(true)}, stage)
+	top := effect(composite, []*win32.IUnknown{uintValue(0)}, stage, source("Tint"))
 	f := create[winrt.ICompositionEffectFactory]("CreateEffectFactory", c.Vtbl().CreateEffectFactory, c, ptr(top))
 	check("Composition effect graph", f.Get_ExtendedError().Value)
 	b := create[winrt.ICompositionEffectBrush]("CreateBrush", f.Vtbl().CreateBrush, f)
 	if tint == nil {
-		tint = create[winrt.ICompositionColorBrush]("Create tint", c.Vtbl().CreateColorBrushWithColor, c, 0xfffbf826)
+		color := lightTintColor
+		if dark {
+			color = darkTintColor
+		}
+		tint = create[winrt.ICompositionColorBrush]("Create tint", c.Vtbl().CreateColorBrushWithColor, c, color)
 	}
 	bind := func(name string, brush *winrt.ICompositionBrush) {
 		h := winrt.NewHStr(name)
@@ -202,17 +284,21 @@ func glassEffect(c *winrt.ICompositor, host *winrt.ICompositionBrush, matrix *[6
 	return qi[winrt.ICompositionBrush](b, &winrt.IID_ICompositionBrush), tint
 }
 func (s *scene) setTint(dark bool) {
-	if s.tint == nil {
-		return
+	changed := s.dark != dark
+	s.dark = dark
+	s.applyBrush(s.blurDPI, changed)
+	if s.ambientDrop != nil {
+		color := lightAmbientShadow
+		if dark {
+			color = darkAmbientShadow
+		}
+		syscall.SyscallN(s.ambientDrop.Vtbl().Put_Color, ptr(s.ambientDrop), color)
 	}
-	// WinRT Color 按 A、R、G、B 排列，小端低字节为 alpha。
-	color := uintptr(0xfcfaf838)
-	if dark {
-		color = 0x18151244
+	if s.contactDrop != nil {
+		color := lightContactShadow
+		if dark {
+			color = darkContactShadow
+		}
+		syscall.SyscallN(s.contactDrop.Vtbl().Put_Color, ptr(s.contactDrop), color)
 	}
-	if s.fallback {
-		// 无桌面采样时提高中性底板的不透明度，保证文字对比度。
-		color = color&^0xff | 0xb0
-	}
-	syscall.SyscallN(s.tint.Vtbl().Put_Color, ptr(s.tint), color)
 }
