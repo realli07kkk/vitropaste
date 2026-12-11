@@ -142,7 +142,6 @@ type Window struct {
 }
 
 type Preview struct {
-	HoverEnabled      bool   `json:"hoverEnabled"`
 	HoverDelayMS      string `json:"hoverDelayMs"`
 	ImageHoverEnabled bool   `json:"imageHoverEnabled"`
 	SpaceEnabled      bool   `json:"spaceEnabled"`
@@ -175,7 +174,7 @@ func Defaults(locale string) Settings {
 		Clipboard: Clipboard{
 			Capture:   Capture{Text: true, HTML: true, RTF: true, Image: true, Files: true, MaxTextMB: 4, MaxImageMB: 100, Order: slices.Clone(formats)},
 			Sensitive: Sensitive{CollectSecrets: true, RedactSecrets: true}, Filters: Filters{ExcludedAppIDs: excluded},
-			Content: Content{AutoPaste: "doubleClickPaste", MiddleClick: "disabled", ShowOriginalPreview: true, DeleteConfirm: true, DeleteFavoriteConfirm: true, DeletePinnedConfirm: true, DeleteFavoriteItemsOnlyInFavoriteGroup: true, UpdateOnReuse: true, Sort: "updatedAtDesc", ItemActions: []string{"copy", "star", "pinItem", "delete"}, ItemActionOrder: slices.Clone(actions)},
+			Content: Content{FetchLinkMetadata: true, AutoPaste: "doubleClickPaste", MiddleClick: "disabled", ShowOriginalPreview: true, DeleteConfirm: true, DeleteFavoriteConfirm: true, DeletePinnedConfirm: true, DeleteFavoriteItemsOnlyInFavoriteGroup: true, UpdateOnReuse: true, Sort: "updatedAtDesc", ItemActions: []string{"copy", "star", "pinItem", "delete"}, ItemActionOrder: slices.Clone(actions)},
 			Display: Display{TextMaxLines: 3, ImageMaxHeight: 64, FileMaxCount: 3}, History: History{Retention: Retention{Unit: "forever"}},
 			Search: Search{ClearOnHide: true}, Window: Window{Position: "center", ScrollToTopOnOpen: true, SelectRangeOnOpen: "preserve", SelectCategoryOnOpen: "preserve", SelectGroupOnOpen: "preserve", LightweightMode: true, IdleDestroySeconds: 60},
 			Preview: Preview{HoverDelayMS: "ms500", ImageHoverEnabled: true, SpaceEnabled: true},

@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,30 +24,8 @@ func (r *Router) linkCard(d *library.Data, i storage.ListItem, c *pages.Card) {
 	if i.Link.Title != "" {
 		c.Title = i.Link.Title
 	}
-	if i.Link.Title != "" || i.Link.SiteName != "" || i.Link.Description != "" {
-		address, _ := url.Parse(c.Subtitle)
-		site := i.Link.SiteName
-		if site == "" && address != nil {
-			site = address.Host
-		}
-		detail := i.Link.Description
-		if detail == "" && address != nil {
-			detail = strings.Trim(address.EscapedPath(), "/")
-		}
-		switch {
-		case site == "":
-			c.Subtitle = detail
-		case detail == "":
-			c.Subtitle = site
-		default:
-			c.Subtitle = site + " · " + detail
-		}
-	}
 	if i.Link.IconFile != "" {
 		c.SiteIcon = "/link-icon/" + i.ID
-	}
-	if i.Link.ImageFile != "" {
-		c.Cover = "/link-thumb/" + i.ID
 	}
 }
 

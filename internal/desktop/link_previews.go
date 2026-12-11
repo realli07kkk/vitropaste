@@ -123,17 +123,16 @@ func (e *Engine) fetchLink(ctx context.Context, job linkJob, fetch func(context.
 		}
 		now := time.Now()
 		p := storage.LinkPreview{ExpiresAt: now.Add(6 * time.Hour).Unix()}
+		if linkpreview.IsTimeout(fetchErr) {
+			p.ExpiresAt = now.Add(time.Minute).Unix()
+		}
 		e.links.files.Lock()
 		defer e.links.files.Unlock()
 		if fetchErr == nil {
 			p.ExpiresAt = now.Add(7 * 24 * time.Hour).Unix()
-			p.Title, p.SiteName, p.Description = meta.Title, meta.SiteName, meta.Description
+			p.Title = meta.Title
 			var err error
 			p.IconFile, err = writeLinkPNG(d.Layout.Resources(), "link-icons", meta.Icon)
-			if err != nil {
-				return err
-			}
-			p.ImageFile, err = writeLinkPNG(d.Layout.Resources(), "link-thumbs", meta.Image)
 			if err != nil {
 				return err
 			}

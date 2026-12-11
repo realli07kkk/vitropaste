@@ -130,10 +130,11 @@ function receive({name,payload}) {
       syncShortcutSummaries(payload);
     }
     if (panel) {
+      clearTimeout(hoverTimer);
       Object.assign(panel.dataset, {
         focus:c.search.defaultFocus, clear:c.search.clearOnHide, top:c.window.scrollToTopOnOpen,
         range:c.window.selectRangeOnOpen, category:c.window.selectCategoryOnOpen, group:c.window.selectGroupOnOpen,
-        click:c.content.autoPaste, middle:c.content.middleClick, hover:c.preview.hoverEnabled,
+        click:c.content.autoPaste, middle:c.content.middleClick,
         hoverImage:c.preview.imageHoverEnabled, delay:c.preview.hoverDelayMs, space:c.preview.spaceEnabled
       });
       refresh();
@@ -343,7 +344,7 @@ document.addEventListener("pointerover",e=>{
   const row=e.target.closest(".record");if(!row||row.contains(e.relatedTarget))return;
   clearTimeout(hoverTimer);
   if (row.dataset.id === previewID) { keepPreview(); return; }
-  if ((row.dataset.kind === "image" ? panel.dataset.hoverImage : panel.dataset.hover) === "true") {
+  if (row.dataset.kind === "image" && panel.dataset.hoverImage === "true") {
     hoverTimer = setTimeout(() => openPreview(row.dataset.id), Number(panel.dataset.delay.slice(2)));
   }
 });

@@ -93,6 +93,7 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 ## 6. 滚动、浮层与约束边界
 
 - **边缘渐隐与滚动条**：`#scroll` 始终保留顶部/底部柔和 `--scroll-mask` 边缘渐隐；所有滚动区域使用双端一致的 `8px` 透明轨道 + `4px` 视觉宽度的圆角悬浮滑块（悬停显现）。
+- 仅图片记录支持悬停预览。链接记录默认在胶囊中直接展示网页标题、站点图标与网址；用户可在「历史与预览」关闭联网加载。
 - **次级浮层一致性**：`#preview` 预览浮层、`.menu` 右键菜单、`dialog` 确认框、`#notice` 提示条与设置页分组 `details` 统一使用 `--island` 磨砂玻璃语义；右键菜单悬停态采用系统强调色（普通项 `--accent`，删除项 `--danger`）。
 - **快捷键录制器**：偏好设置与首次引导页中的全局快捷键均采用 `.shortcut-recorder` 按键录制交互（不再手填文本）；macOS 以紧凑符号键帽（`⌃ ⌥ ⇧ ⌘`）呈现，Windows 以文字键帽（`Ctrl + Alt + Shift + Win`）呈现。录制态高亮 `--accent` 焦点环并通知原生壳（`shortcutRecord`）临时挂起全局热键，防止已注册快捷键截断录制；按键捕获使用 `KeyboardEvent.code`（规避 macOS Option 死键与输入法干扰），支持 `Esc` 取消、`Backspace/Delete` 或清除按钮清空。
 - **安全与无障碍**：

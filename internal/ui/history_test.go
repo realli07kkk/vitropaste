@@ -138,21 +138,26 @@ func TestCachedLinkCardAndAssetPrivacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	search := "/fragments/list?q=birch"
-	if strings.Contains(get(search).Body.String(), id) || get("/link-icon/"+id).Code != 404 {
-		t.Fatal("cache visible before opt-in")
-	}
-	if _, err := session.Apply(ctx, shell.Preference, shell.Message{Action: "settings", Patch: []byte(`{"clipboard":{"content":{"fetchLinkMetadata":true}}}`)}); err != nil {
-		t.Fatal(err)
-	}
 	page := get(search)
-	if page.Code != 200 || !strings.Contains(page.Body.String(), "Birch &lt;tree&gt;") || !strings.Contains(page.Body.String(), "example.org · article") {
+	if page.Code != 200 || !strings.Contains(page.Body.String(), "Birch &lt;tree&gt;") || !strings.Contains(page.Body.String(), address) {
 		t.Fatal(page.Code, page.Body.String())
 	}
 	for _, prefix := range []string{"/link-icon/", "/link-thumb/"} {
 		asset := get(prefix + id)
-		if !strings.Contains(page.Body.String(), prefix+id) || asset.Code != 200 || asset.Header().Get("Content-Type") != "image/png" || !bytes.Equal(asset.Body.Bytes(), icon.Bytes()) {
+		if strings.Contains(page.Body.String(), prefix+id) != (prefix == "/link-icon/") || asset.Code != 200 || asset.Header().Get("Content-Type") != "image/png" || !bytes.Equal(asset.Body.Bytes(), icon.Bytes()) {
 			t.Fatal(prefix, asset.Code)
 		}
+	}
+
+	if _, err := session.Apply(ctx, shell.Preference, shell.Message{Action: "settings", Patch: []byte(`{"clipboard":{"content":{"fetchLinkMetadata":false}}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(get(search).Body.String(), id) || get("/link-icon/"+id).Code != 404 {
+		t.Fatal("cache visible when disabled")
+	}
+
+	if _, err := session.Apply(ctx, shell.Preference, shell.Message{Action: "settings", Patch: []byte(`{"clipboard":{"content":{"fetchLinkMetadata":true}}}`)}); err != nil {
+		t.Fatal(err)
 	}
 	entry.Sensitive = true
 	if err := lib.With(func(d *library.Data) error { _, err := d.Store.Record(ctx, entry, origin); return err }); err != nil {

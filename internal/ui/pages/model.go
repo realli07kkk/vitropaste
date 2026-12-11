@@ -25,7 +25,7 @@ type FileChip struct {
 	Directory     bool
 }
 type Card struct {
-	Title, Subtitle, SiteIcon, Cover           string
+	Title, Subtitle, SiteIcon           string
 	DetailMeta, Context                        string
 	Monospace                                  bool
 	Color                                      string
@@ -94,7 +94,6 @@ func (s Screen) Fields() []Section {
 			number("clipboard.capture.maxTextMb", t("文本上限（MB，0 为不限）", "Text limit (MB, 0 for unlimited)"), cb.Capture.MaxTextMB),
 			number("clipboard.capture.maxImageMb", t("图片上限（MB，0 为不限）", "Image limit (MB, 0 for unlimited)"), cb.Capture.MaxImageMB),
 			check("clipboard.sensitive.collectSecrets", t("收录敏感文本", "Keep sensitive text"), cb.Sensitive.CollectSecrets),
-			check("clipboard.content.fetchLinkMetadata", t("联网获取公开链接的标题和图片", "Fetch titles and images for public links"), cb.Content.FetchLinkMetadata),
 			check("clipboard.sensitive.redactSecrets", t("遮盖敏感内容", "Mask sensitive content"), cb.Sensitive.RedactSecrets),
 		}},
 		{t("快捷键与复用", "Shortcuts & reuse"), []Field{
@@ -111,7 +110,8 @@ func (s Screen) Fields() []Section {
 			number("clipboard.history.retention.value", t("保留时长", "Retention period"), cb.History.Retention.Value),
 			choose("clipboard.history.retention.unit", t("保留单位", "Retention unit"), cb.History.Retention.Unit, "forever", t("永久", "Forever"), "hours", t("小时", "Hours"), "days", t("天", "Days"), "weeks", t("周", "Weeks"), "months", t("月", "Months")),
 			number("clipboard.history.cleanupIntervalHours", t("清理间隔（小时）", "Cleanup interval (hours)"), cb.History.CleanupIntervalHours),
-			check("clipboard.preview.hoverEnabled", t("悬停预览文本和文件", "Hover to preview text and files"), cb.Preview.HoverEnabled), check("clipboard.preview.imageHoverEnabled", t("悬停预览图片", "Hover to preview images"), cb.Preview.ImageHoverEnabled),
+			check("clipboard.content.fetchLinkMetadata", t("在链接记录中显示网页标题和站点图标", "Show page titles and site icons in link records"), cb.Content.FetchLinkMetadata),
+			check("clipboard.preview.imageHoverEnabled", t("悬停预览图片", "Hover to preview images"), cb.Preview.ImageHoverEnabled),
 			check("clipboard.preview.spaceEnabled", t("空格预览", "Space to preview"), cb.Preview.SpaceEnabled),
 			check("clipboard.content.deleteConfirm", t("删除前确认", "Confirm deletion"), cb.Content.DeleteConfirm), check("clipboard.content.deletePinnedItems", t("允许手动删除置顶项", "Allow deleting pinned items"), cb.Content.DeletePinnedItems), check("clipboard.content.deleteFavoriteItems", t("允许手动删除收藏项", "Allow deleting favorites"), cb.Content.DeleteFavoriteItems),
 		}},

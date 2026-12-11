@@ -28,6 +28,9 @@ func TestLinkWorkerEligibilityRetryAndCleanup(t *testing.T) {
 	e := Engine{Library: lib}
 	var plain, sensitive, fail linkJob
 	err = lib.With(func(d *library.Data) error {
+		if err := d.Settings.Update([]byte(`{"clipboard":{"content":{"fetchLinkMetadata":false}}}`)); err != nil {
+			return err
+		}
 		for i, job := range []*linkJob{&plain, &sensitive, &fail} {
 			entry, _ := clipboard.PrepareText(clipboard.TextPayload{Plain: []string{"https://example.org/", "https://example.org/concealed", "https://example.org/missing"}[i]}, clipboard.DefaultTextPolicy())
 			entry.Sensitive = i == 1

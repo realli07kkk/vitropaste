@@ -110,7 +110,7 @@ func Normalize(raw string) (string, error) {
 
 func dialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
 	// Transport 可让在途连接独立于请求取消，给 DNS 与拨号本身设定上限。
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 16*time.Second)
 	defer cancel()
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -125,8 +125,14 @@ func dialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
+		if onlyProxyAddresses(ips) {
+			ips, err = resolveProxyHost(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
-	return dialResolved(ctx, network, port, ips, new(net.Dialer).DialContext)
+	return dialResolved(ctx, network, port, ips, (&net.Dialer{Timeout: 4 * time.Second}).DialContext)
 }
 
 func dialResolved(ctx context.Context, network, port string, ips []netip.Addr, dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {

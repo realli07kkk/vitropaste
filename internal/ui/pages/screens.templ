@@ -72,7 +72,7 @@ templ pinIcon() {
 }
 
 templ clipboardPage(s Screen) {
-	<main id="panel" data-menu={ string(shell.ContextMenu) } data-focus={ strconv.FormatBool(s.Config.Clipboard.Search.DefaultFocus) } data-clear={ strconv.FormatBool(s.Config.Clipboard.Search.ClearOnHide) } data-top={ strconv.FormatBool(s.Config.Clipboard.Window.ScrollToTopOnOpen) } data-range={ s.Config.Clipboard.Window.SelectRangeOnOpen } data-category={ s.Config.Clipboard.Window.SelectCategoryOnOpen } data-group={ s.Config.Clipboard.Window.SelectGroupOnOpen } data-click={ s.Config.Clipboard.Content.AutoPaste } data-middle={ s.Config.Clipboard.Content.MiddleClick } data-hover={ strconv.FormatBool(s.Config.Clipboard.Preview.HoverEnabled) } data-hover-image={ strconv.FormatBool(s.Config.Clipboard.Preview.ImageHoverEnabled) } data-delay={ s.Config.Clipboard.Preview.HoverDelayMS } data-space={ strconv.FormatBool(s.Config.Clipboard.Preview.SpaceEnabled) }>
+	<main id="panel" data-menu={ string(shell.ContextMenu) } data-focus={ strconv.FormatBool(s.Config.Clipboard.Search.DefaultFocus) } data-clear={ strconv.FormatBool(s.Config.Clipboard.Search.ClearOnHide) } data-top={ strconv.FormatBool(s.Config.Clipboard.Window.ScrollToTopOnOpen) } data-range={ s.Config.Clipboard.Window.SelectRangeOnOpen } data-category={ s.Config.Clipboard.Window.SelectCategoryOnOpen } data-group={ s.Config.Clipboard.Window.SelectGroupOnOpen } data-click={ s.Config.Clipboard.Content.AutoPaste } data-middle={ s.Config.Clipboard.Content.MiddleClick } data-hover-image={ strconv.FormatBool(s.Config.Clipboard.Preview.ImageHoverEnabled) } data-delay={ s.Config.Clipboard.Preview.HoverDelayMS } data-space={ strconv.FormatBool(s.Config.Clipboard.Preview.SpaceEnabled) }>
 		<header class="toolbar">
 			<span class="brand-mark" title="VitroPaste" aria-hidden="true">
 				<svg viewBox="0 0 24 24">
@@ -198,9 +198,6 @@ templ Rows(l List) {
 									<span>{ c.Subtitle }</span>
 								}
 							</div>
-							if c.Cover != "" {
-								<img class="link-cover" src={ c.Cover } alt=""/>
-							}
 						</div>
 					} else {
 						<p class={ templ.KV("monospace",c.Monospace) }>{ c.Summary }</p>

@@ -367,9 +367,8 @@ func (a *app) command(w *window, m shell.Message) {
 			msg(w.panel, "makeKeyWindow")
 		}
 	case "editEnd":
-		if w.label == shell.Clipboard {
-			msg(w.panel, "resignKeyWindow")
-		}
+		// 离开搜索框后仍需跟踪列表悬停，隐藏面板时由 AppKit 交还键盘焦点。
+		return
 	case "shortcutRecord":
 		a.setShortcutRecording(m.Flag, w)
 	case "close":
@@ -465,6 +464,8 @@ func (a *app) show(label shell.WindowLabel) {
 			msg(w.panel, "orderFrontRegardless")
 		}
 		if label == shell.Clipboard {
+			// WebKit 仅在 key window 内跟踪鼠标移动；面板沿用 nonactivating 样式。
+			msg(w.panel, "makeKeyWindow")
 			if err := a.watchOutside(); err != nil {
 				slog.Warn("outside click", "error", err)
 			}

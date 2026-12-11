@@ -2,8 +2,8 @@ package linkpreview
 
 import (
 	"bytes"
+	"cmp"
 	"context"
-	"encoding/binary"
 	"errors"
 	"image"
 	_ "image/gif"
@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -24,8 +25,8 @@ import (
 )
 
 type Result struct {
-	Title, Description, SiteName string
-	Icon, Image                  []byte
+	Title string
+	Icon  []byte
 }
 
 const (
@@ -34,8 +35,8 @@ const (
 )
 
 var client = &http.Client{
-	Transport: &http.Transport{DialContext: dialPublic, MaxResponseHeaderBytes: 32 << 10, IdleConnTimeout: 15 * time.Second, MaxIdleConns: 4},
-	Timeout:   4 * time.Second,
+	Transport: &http.Transport{DialContext: dialPublic, ForceAttemptHTTP2: true, MaxResponseHeaderBytes: 32 << 10, IdleConnTimeout: 15 * time.Second, MaxIdleConns: 4},
+	Timeout:   18 * time.Second,
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 4 {
 			return errors.New("link preview redirect limit")
@@ -47,9 +48,18 @@ var client = &http.Client{
 }
 
 func Fetch(ctx context.Context, normalized string) (Result, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 48*time.Second)
 	defer cancel()
-	return fetch(ctx, client, normalized)
+	result, err := fetch(ctx, client, normalized)
+	if ctx.Err() == nil && IsTimeout(err) {
+		return fetch(ctx, client, normalized)
+	}
+	return result, err
+}
+
+func IsTimeout(err error) bool {
+	var networkError net.Error
+	return errors.As(err, &networkError) && networkError.Timeout()
 }
 
 func get(ctx context.Context, c *http.Client, raw string) (*http.Response, error) {
@@ -81,14 +91,17 @@ func fetch(ctx context.Context, c *http.Client, raw string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	result := Result{Title: meta.title, Description: meta.description, SiteName: meta.site}
+	result := Result{Title: meta.title}
 	base := resp.Request.URL
 	if meta.icon == "" {
 		meta.icon = "/favicon.ico"
 	}
 	result.Icon = fetchImage(ctx, c, base, meta.icon, 48)
-	if meta.cover != "" {
-		result.Image = fetchImage(ctx, c, base, meta.cover, 224)
+	if len(result.Icon) == 0 && meta.icon != "/favicon.ico" {
+		result.Icon = fetchImage(ctx, c, base, "/favicon.ico", 48)
+	}
+	if result.Title == "" && len(result.Icon) == 0 {
+		return Result{}, errors.New("page has no title or site icon")
 	}
 	return result, nil
 }
@@ -107,7 +120,7 @@ func readPage(resp *http.Response) (pageMeta, error) {
 	return metadata(io.LimitReader(r, maxHTML))
 }
 
-type pageMeta struct{ title, description, site, icon, cover string }
+type pageMeta struct{ title, icon string }
 
 func metadata(r io.Reader) (pageMeta, error) {
 	values := map[string]string{}
@@ -147,10 +160,8 @@ func metadata(r io.Reader) (pageMeta, error) {
 				continue
 			}
 			switch key {
-			case "og:title", "twitter:title", "og:description", "twitter:description", "description", "og:site_name":
-				values[key] = summary(attr(t, "content"), 320)
-			case "og:image", "twitter:image":
-				values[key] = attr(t, "content")
+			case "og:title", "twitter:title":
+				values[key] = summary(attr(t, "content"), 240)
 			}
 		case "link":
 			if icon == "" && slices.Contains(strings.Fields(strings.ToLower(attr(t, "rel"))), "icon") {
@@ -158,19 +169,7 @@ func metadata(r io.Reader) (pageMeta, error) {
 			}
 		}
 	}
-	first := func(keys ...string) string {
-		for _, key := range keys {
-			if val := values[key]; val != "" {
-				return val
-			}
-		}
-		return ""
-	}
-	return pageMeta{
-		title:       first("og:title", "twitter:title", "title"),
-		description: first("og:description", "twitter:description", "description"),
-		site:        values["og:site_name"], icon: icon, cover: first("og:image", "twitter:image"),
-	}, nil
+	return pageMeta{title: cmp.Or(values["title"], values["og:title"], values["twitter:title"]), icon: icon}, nil
 }
 
 func attr(t html.Token, name string) string {
@@ -204,22 +203,13 @@ func fetchImage(ctx context.Context, c *http.Client, base *url.URL, ref string, 
 }
 
 func thumbnail(data []byte, edge int) []byte {
-	// ICO 可包含多个尺寸。只解析其中可由标准 PNG 解码器验证的条目。
-	if bytes.HasPrefix(data, []byte{0, 0, 1, 0}) && len(data) >= 6 {
-		n := int(binary.LittleEndian.Uint16(data[4:6]))
-		if n > (len(data)-6)/16 {
-			return nil
-		}
-		for i := range n {
-			entry := data[6+i*16:]
-			offset := int64(binary.LittleEndian.Uint32(entry[12:16]))
-			size := int64(binary.LittleEndian.Uint32(entry[8:12]))
-			if offset+size <= int64(len(data)) && bytes.HasPrefix(data[offset:offset+size], []byte("\x89PNG\r\n\x1a\n")) {
-				data = data[offset : offset+size]
-				break
-			}
-		}
+	if bytes.HasPrefix(data, []byte{0, 0, 1, 0}) {
+		return iconThumbnail(data, edge)
 	}
+	return rasterThumbnail(data, edge)
+}
+
+func rasterThumbnail(data []byte, edge int) []byte {
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || !slices.Contains([]string{"png", "gif", "jpeg", "webp"}, format) || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 8192 || cfg.Height > 8192 || int64(cfg.Width)*int64(cfg.Height) > 4_000_000 {
 		return nil
@@ -228,9 +218,14 @@ func thumbnail(data []byte, edge int) []byte {
 	if err != nil {
 		return nil
 	}
-	long := max(cfg.Width, cfg.Height)
+	return encodeThumbnail(img, edge)
+}
+
+func encodeThumbnail(img image.Image, edge int) []byte {
+	width, height := img.Bounds().Dx(), img.Bounds().Dy()
+	long := max(width, height)
 	if long > edge {
-		dst := image.NewNRGBA(image.Rect(0, 0, max(1, cfg.Width*edge/long), max(1, cfg.Height*edge/long)))
+		dst := image.NewNRGBA(image.Rect(0, 0, max(1, width*edge/long), max(1, height*edge/long)))
 		draw.ApproxBiLinear.Scale(dst, dst.Bounds(), img, img.Bounds(), draw.Src, nil)
 		img = dst
 	}

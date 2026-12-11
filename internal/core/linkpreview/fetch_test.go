@@ -68,14 +68,12 @@ func TestFetch(t *testing.T) {
 		return &http.Response{Request: r, Header: h, StatusCode: status, Body: io.NopCloser(bytes.NewReader(body))}, nil
 	})}
 	result, err := fetch(context.Background(), c, "https://example.com")
-	if err != nil || result.Title != "雪 & 云" || result.Description != "a description" || result.SiteName != "example" || hits != 4 {
-		t.Fatalf("metadata extraction: %q %q %q, hits %d, error %v", result.Title, result.Description, result.SiteName, hits, err)
+	if err != nil || result.Title != "fallback" || hits != 3 {
+		t.Fatalf("metadata extraction: %q, hits %d, error %v", result.Title, hits, err)
 	}
-	for edge, data := range map[int][]byte{48: result.Icon, 224: result.Image} {
-		cfg, err := png.DecodeConfig(bytes.NewReader(data))
-		if err != nil || cfg.Width != edge || cfg.Height != edge/2 {
-			t.Errorf("thumbnail %d: %v %v", edge, cfg, err)
-		}
+	cfg, err := png.DecodeConfig(bytes.NewReader(result.Icon))
+	if err != nil || cfg.Width != 48 || cfg.Height != 24 {
+		t.Fatal(cfg, err)
 	}
 }
 
@@ -97,7 +95,7 @@ func TestBlockedRedirectAndImages(t *testing.T) {
 }
 
 func TestTitleFallback(t *testing.T) {
-	for raw, want := range map[string]string{"<title> A &amp; B </title>": "A & B", `<title>x</title><meta name="twitter:title" content="y">`: "y"} {
+	for raw, want := range map[string]string{"<title> A &amp; B </title>": "A & B", `<title>x</title><meta name="twitter:title" content="y">`: "x", `<meta property="og:title" content="fallback">`: "fallback"} {
 		m, err := metadata(strings.NewReader(raw))
 		if err != nil || m.title != want {
 			t.Errorf("got %q, %v", m.title, err)
@@ -128,5 +126,40 @@ func TestPreviewReadLimits(t *testing.T) {
 	}
 	if got := fetchImage(context.Background(), c, base.URL, "/big.png", 48); got != nil || src.Len() == 0 {
 		t.Fatal("image read limit not applied")
+	}
+}
+
+func TestBitmapSiteIcon(t *testing.T) {
+	// 一列两行，底部红色半透明，顶部蓝色不透明，包含按四字节对齐的遮罩。
+	frame := []byte{40, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 1, 0, 32, 0}
+	frame = append(frame, make([]byte, 24)...)
+	frame = append(frame, 0, 0, 255, 128, 255, 0, 0, 255, 128, 0, 0, 0, 0, 0, 0, 0)
+	file := append([]byte{0, 0, 1, 0, 1, 0, 1, 2, 0, 0, 1, 0, 32, 0, byte(len(frame)), 0, 0, 0, 22, 0, 0, 0}, frame...)
+	out, err := png.Decode(bytes.NewReader(thumbnail(file, 48)))
+	if err != nil || out.Bounds() != image.Rect(0, 0, 1, 2) {
+		t.Fatal(err)
+	}
+	_, _, blue, alpha := out.At(0, 0).RGBA()
+	if blue != 65535 || alpha != 65535 {
+		t.Fatal("wrong pixel order")
+	}
+	file[22+43], file[22+47] = 0, 0
+	out, err = png.Decode(bytes.NewReader(thumbnail(file, 48)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, alpha = out.At(0, 1).RGBA()
+	if alpha != 0 {
+		t.Fatal("ignored transparency mask")
+	}
+}
+func TestProxyDNSFallbackScope(t *testing.T) {
+	fake := netip.MustParseAddr("198.18.2.107")
+	if !onlyProxyAddresses([]netip.Addr{fake}) || onlyProxyAddresses(nil) || onlyProxyAddresses([]netip.Addr{fake, netip.MustParseAddr("10.1.2.3")}) {
+		t.Fatal("invalid DNS fallback scope")
+	}
+	resp := &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"Answer":[{"type":1,"data":"1.1.1.1"},{"type":1,"data":"127.0.0.1"}]}`))}
+	if _, err := dnsAnswers(resp); err == nil {
+		t.Fatal("accepted mixed DNS reply")
 	}
 }

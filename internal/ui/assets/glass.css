@@ -665,7 +665,7 @@ section .record.selected::before { opacity: 1; }
   color: var(--muted);
 }
 .record[data-has-note=true] p { -webkit-line-clamp: max(1, calc(var(--lines) - 1)); }
-.wide-detail, .link-cover { display: none; }
+.wide-detail { display: none; }
 .image-row, .semantic-row { display: flex; align-items: center; gap: 11px; min-width: 0; width: 100%; overflow: hidden; }
 .image-row { height: 100%; }
 .image-info, .semantic-label { display: grid; align-content: center; min-width: 0; gap: 2px; }
@@ -704,15 +704,6 @@ section .record.selected::before { opacity: 1; }
   .detail-meta { display: inline-block; max-width: 44%; }
   .semantic-icon { width: 28px; height: 28px; }
   .semantic-row { height: 100%; }
-  .link-cover {
-    display: block;
-    margin-left: auto;
-    width: 88px;
-    height: min(100%, 54px);
-    object-fit: cover;
-    border-radius: 7px;
-    box-shadow: inset 0 0 0 0.5px var(--outer-edge);
-  }
   .image-info { gap: 3px; }
   .color-row .color-swatch { width: 44px; height: 32px; }
   .color-equivalents { margin-left: auto; }
