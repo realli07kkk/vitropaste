@@ -466,6 +466,10 @@ function decorate(){
 }
 let glintFrame = 0, glintTarget, lastPointer;
 scroller?.addEventListener("pointermove", event => {
+  const row = event.target.closest(".record");
+  if (event.pointerType === "mouse" && event.buttons === 0 && row && row.dataset.id !== selected) {
+    pick(row.dataset.id);
+  }
   lastPointer = event;
   if (glintFrame) return;
   glintFrame = requestAnimationFrame(() => {
