@@ -27,6 +27,8 @@ CGO_ENABLED=0 go test -run '^$' -bench BenchmarkSearch50k ./internal/storage
 
 `make check` 检查 darwin/arm64、darwin/amd64、windows/amd64、windows/arm64，再执行本机 vet 和测试。macOS 桌面会话可额外运行 `VITROPASTE_NATIVE_TEST=1 CGO_ENABLED=0 go test -count=1 ./internal/platform/darwin`，使用独立测试剪贴板验证读写。Windows 运行时和材质观感由首版安装包真机验收。
 
+在已安装的 macOS 应用中验收改动时，参见[本地应用替换与回退](docs/macos-local-update.md)。
+
 ## 发布
 
 在 macOS 安装 Go、Python 3 和 makensis 后运行 `make release`。产物位于 `dist/`，包括通用应用、DMG、两种 Windows 安装器和 SHA-256 校验文件。脚本对固定版本微软 SDK 校验摘要，只分发 loader 及许可证。已有 SDK 包可通过 `WEBVIEW2_PACKAGE` 指定。

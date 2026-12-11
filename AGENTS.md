@@ -19,6 +19,8 @@
 
 ## macOS 本地替换与签名
 
+可执行步骤和回退方法见 [macOS 本地应用替换与回退](docs/macos-local-update.md)。
+
 1. 替换已安装的应用前，用 `codesign -dvv -r- /Applications/VitroPaste.app` 查看身份、Team ID 和 designated requirement，用 `codesign -d --entitlements - /Applications/VitroPaste.app` 查看实际权限。
 2. 本地证书签名使用 `make release-local`。当钥匙串有多个可用身份时，用 `MAC_SIGN_IDENTITY` 指定与旧版匹配的证书。分发版的 Hardened Runtime、entitlements 与公证流程见 `build/release.sh`。
 3. 对新包运行 `codesign --verify --all-architectures --deep --strict`，比对新旧签名要求、entitlements 和架构。验证后备份旧包、退出旧进程、替换并确认新进程从安装路径启动。
