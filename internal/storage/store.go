@@ -20,6 +20,10 @@ type Store struct {
 
 // Open 打开调用方明确指定的数据库路径，并在返回前完成兼容性检查及迁移。
 func Open(ctx context.Context, path string) (*Store, error) {
+	return openAt(ctx, path, true)
+}
+
+func openAt(ctx context.Context, path string, keepSnapshot bool) (*Store, error) {
 	if path == "" {
 		return nil, errors.New("empty history database path")
 	}
@@ -43,7 +47,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		err = fmt.Errorf("could not enable WAL: journal mode %q", mode)
 	}
 	if err == nil {
-		err = migrate(ctx, db, path)
+		err = migrate(ctx, db, path, keepSnapshot)
 	}
 	if err != nil {
 		db.Close()

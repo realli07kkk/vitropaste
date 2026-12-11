@@ -11,6 +11,6 @@ func DevWebViewDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(base, "VitroPaste", "dev", "WebView2")
+	dir := filepath.Join(base, "VitroPaste", Environment, "WebView2")
 	return dir, os.MkdirAll(dir, 0700)
 }

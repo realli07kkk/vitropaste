@@ -68,7 +68,7 @@ func appliedVersion(ctx context.Context, tx *sql.Tx) (int, error) {
 	return count, rows.Err()
 }
 
-func migrate(ctx context.Context, db *sql.DB, path string) error {
+func migrate(ctx context.Context, db *sql.DB, path string, keepSnapshot bool) error {
 	// BEGIN IMMEDIATE 让并发启动者在检查版本之前先取得写锁。
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
 	if err != nil {
@@ -90,7 +90,7 @@ func migrate(ctx context.Context, db *sql.DB, path string) error {
 	if err != nil {
 		return err
 	}
-	if version > 0 && version < len(migrations) {
+	if keepSnapshot && version > 0 && version < len(migrations) {
 		if err := snapshot(ctx, path); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()

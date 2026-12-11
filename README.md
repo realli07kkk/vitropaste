@@ -1,6 +1,6 @@
 # VitroPaste
 
-M1 开发中的 macOS / Windows 剪贴板面板。演示使用内嵌示例记录，提供明暗切换、滚动列表和独立预览窗口。
+开发中的 macOS / Windows 剪贴板面板。演示使用内嵌示例记录，提供明暗切换、滚动列表和独立预览窗口。
 
 ## 本机运行
 
@@ -28,7 +28,7 @@ Windows 需要 WebView2 Runtime，并在可执行文件旁放置同架构的 `We
 ## M1 验收状态
 
 - macOS 已在 Apple Silicon 上运行真实 WKWebView，检查主窗 22 pt 圆角、预览 16 pt 圆角、预览几何、资源请求和主题往返。旧版系统的 NSVisualEffectView 回退仍待实测。
-- Windows 已实现非激活窗口、Composition WebView2、HostBackdrop、GaussianBlur、中性灰阶 Composite 叠层、圆角裁剪和预览局部定位。失焦采样、远程桌面回退、鼠标转发及与 macOS 的视觉对齐仍待 Windows 真机验收。
+- Windows 已实现非激活窗口、Composition WebView2、HostBackdrop、GaussianBlur、中性灰阶 Composite 叠层、圆角裁剪和预览局部定位。首个可用版本完成后，在 Windows 真机验收失焦采样、远程桌面回退、鼠标转发和视觉效果。开发期间保留两种 Windows 架构的零 CGO 编译门禁。
 - Windows 的 14 px 边缘折射和独立阴影层尚待实现。微软将 DisplacementMapEffect 列为 Windows.UI.Composition 不支持的效果，需要另行验证折射的渲染路径。[Win2D 效果文档](https://microsoft.github.io/Win2D/WinUI2/html/T_Microsoft_Graphics_Canvas_Effects_DisplacementMapEffect.htm)
 
 ## M2 仓储开发
@@ -37,8 +37,16 @@ Windows 需要 WebView2 Runtime，并在可执行文件旁放置同架构的 `We
 
 `Store.BackfillPinyin` 按批次补齐历史记录的全拼和首字母，保留原始更新时间。`Store.Search` 按关键词长度选择 FTS5 trigram 或转义 LIKE，先返回置顶记录。桌面演示目前仍使用内嵌示例，仓储测试使用独立临时数据库。
 
+文本采集入口 `Store.RecordText` 根据配置选择 HTML、RTF 或纯文本，用系统提供的纯文本建立摘要和拼音索引。默认标记并收录高置信敏感文本，也支持跳过收录。写回时登记的内容指纹在两秒内可抵消一次对应的采集事件。
+
+`Store.Record` 将 BLAKE3 指纹去重、使用次数更新和新记录插入放在同一个写事务中。收藏、置顶、改备注和改分组保留最近使用时间。自动清理和清空历史都保护收藏及置顶记录。删除结果列出已无数据库引用的图片文件名，实际资源回收由资源层处理。
+
 可使用下列命令复测 5 万条合成短文本记录上的分页查询。
 
 ```sh
 CGO_ENABLED=0 go test -run '^$' -bench BenchmarkSearch50k ./internal/storage
 ```
+
+设置保存在当前环境的 `config/settings.json`。设置补丁递归合并对象，整体替换数组，校验通过后原子写入。开发和发布数据分别位于 `dev` 和 `prod`，启动时通过 `storage.json` 及目录标识解析自定义位置。
+
+历史库支持明文 ZIP 和密码加密的 `.vitropastebak`。导出包含一致的 SQLite 快照、设置和资源。合并保留本地同指纹记录，覆盖在私有暂存目录完成迁移、外键、FTS 和 WAL 检查后才切换。换库后自动回填拼音；替换未提交时，下次启动恢复原数据。

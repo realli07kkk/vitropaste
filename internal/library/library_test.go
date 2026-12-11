@@ -1,0 +1,206 @@
+package library
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/realli07kkk/vitropaste/internal/core/backup"
+	"github.com/realli07kkk/vitropaste/internal/core/clipboard"
+	"github.com/realli07kkk/vitropaste/internal/core/paths"
+	"github.com/realli07kkk/vitropaste/internal/storage"
+)
+
+func newLibrary(t *testing.T) (*Library, paths.Layout) {
+	t.Helper()
+	l, err := paths.Resolve(t.TempDir(), "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Open(t.Context(), l, "en-US")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { b.Close() })
+	return b, l
+}
+func capture(t *testing.T, b *Library, plain string) {
+	t.Helper()
+	if err := b.With(func(d *Data) error {
+		_, err := d.Store.RecordText(t.Context(), clipboard.TextPayload{Plain: plain}, d.Settings.Snapshot().TextPolicy(), storage.Origin{Platform: "macos"}, nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+func checkCount(t *testing.T, b *Library, n int64, gen uint64) {
+	t.Helper()
+	if err := b.With(func(d *Data) error {
+		c, err := d.Store.Counts(t.Context())
+		if c.Items != n || gen != d.Generation {
+			t.Fatalf("counts %+v generation %d", c, d.Generation)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBackupRoundTrip(t *testing.T) {
+	ctx := t.Context()
+	b, l := newLibrary(t)
+	capture(t, b, "first")
+	if err := os.MkdirAll(l.Resources(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	resource := filepath.Join(l.Resources(), "file.png")
+	if err := os.WriteFile(resource, []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := b.Export(ctx, filepath.Join(t.TempDir(), "plain"), "", "1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := b.Export(ctx, filepath.Join(t.TempDir(), "protected"), "password1", "1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{plain: false, enc: true} {
+		mode, err := backup.Encrypted(path)
+		if err != nil || mode != want {
+			t.Fatal(mode, err)
+		}
+	}
+	capture(t, b, "second")
+	if _, err = b.Import(ctx, enc, "wrong", false); err == nil {
+		t.Fatal("accepted wrong password")
+	}
+	checkCount(t, b, 2, 1)
+	if err = os.WriteFile(resource, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = b.With(func(d *Data) error { return d.Settings.Update([]byte(`{"appearance":{"theme":"dark"}}`)) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = b.Import(ctx, enc, "password1", false); err != nil {
+		t.Fatal(err)
+	}
+	checkCount(t, b, 1, 2)
+	r, err := os.ReadFile(resource)
+	if err != nil || string(r) != "old" {
+		t.Fatal(string(r), err)
+	}
+	dst, _ := newLibrary(t)
+	capture(t, dst, "other")
+	result, err := dst.Import(ctx, plain, "", true)
+	if err != nil || result.Imported != 1 || result.Skipped != 0 {
+		t.Fatal(result, err)
+	}
+	result, err = dst.Import(ctx, plain, "", true)
+	if err != nil || result.Imported != 0 || result.Skipped != 1 {
+		t.Fatal(result, err)
+	}
+	checkCount(t, dst, 2, 3)
+	// 两代历史签名只影响前缀长度，之后沿用相同的长度字段、JSON 头和密文。
+	data, err := os.ReadFile(enc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prefix := range []string{"EASY", "ECO"} {
+		legacy := filepath.Join(t.TempDir(), "sample."+prefix+"PASTEBAK")
+		if err = os.WriteFile(legacy, append([]byte(prefix+"PASTEBAK1"), data[len("VITROPASTEBAK1"):]...), 0600); err != nil {
+			t.Fatal(err)
+		}
+		tmp, err := backup.Extract(ctx, legacy, "password1", t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.RemoveAll(tmp)
+	}
+}
+func TestImportRejectsBrokenArchives(t *testing.T) {
+	b, _ := newLibrary(t)
+	capture(t, b, "original")
+	for _, extra := range []string{"resources/../../escape", "db/clipboard.db", "config/settings.json"} {
+		file := filepath.Join(t.TempDir(), "bad.vitropastebak")
+		f, err := os.Create(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		z := zip.NewWriter(f)
+		for _, v := range []struct{ k, v string }{{"manifest.json", `{"formatVersion":1}`}, {extra, "junk"}} {
+			w, err := z.Create(v.k)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ioData := []byte(v.v)
+			if _, err = w.Write(ioData); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err = z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		if _, err = b.Import(t.Context(), file, "", false); err == nil {
+			t.Fatal("accepted broken archive")
+		}
+		checkCount(t, b, 1, 1)
+	}
+}
+
+func TestMoveAndRecover(t *testing.T) {
+	ctx := context.Background()
+	b, l := newLibrary(t)
+	capture(t, b, "move me")
+	dest := l.CustomRoot(t.TempDir())
+	if err := b.Move(ctx, dest); err != nil {
+		t.Fatal(err)
+	}
+	checkCount(t, b, 1, 2)
+	next, err := paths.Resolve(filepath.Dir(l.Anchor), "dev")
+	if err != nil || next.Root != dest {
+		t.Fatal(next, err)
+	}
+	if _, err = os.Stat(l.Database()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("old data still at anchor", err)
+	}
+	if err = b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	work, err := os.MkdirTemp(dest, ".vitropaste-swap-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Join(work, "next", "config"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(work, "next", "config", "settings.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.ReadFile(next.Settings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := prepareSwap(dest, work, []string{"db", "config"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = install(dest, j); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(ctx, next, "en-US")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	checkCount(t, reopened, 1, 1)
+	restored, err := os.ReadFile(next.Settings())
+	if err != nil || !bytes.Equal(original, restored) {
+		t.Fatal("settings not recovered", err)
+	}
+}

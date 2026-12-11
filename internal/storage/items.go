@@ -6,6 +6,8 @@ import (
 	"math"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/realli07kkk/vitropaste/internal/core/clipboard"
 )
 
 // ListItem 只携带列表所需的元数据，完整正文留在数据库。
@@ -20,21 +22,81 @@ type Page struct {
 	HasMore bool
 }
 
+type ListQuery struct {
+	Keyword, GroupID string
+	Kind             clipboard.Kind
+	Favorite, Pinned *bool
+	// Tab 显式指定时优先于 Kind 和 Favorite；自定义分组和置顶仍可叠加。
+	Tab           string
+	Sort          string
+	Offset, Limit int
+}
+
 func (s *Store) Search(ctx context.Context, keyword string, offset, limit int) (Page, error) {
-	if offset < 0 || limit <= 0 || limit == math.MaxInt {
-		return Page{}, errors.New("invalid history page: offset must be nonnegative and limit must leave room for a lookahead row")
+	return s.Query(ctx, ListQuery{Keyword: keyword, Offset: offset, Limit: limit})
+}
+
+func (s *Store) Query(ctx context.Context, q ListQuery) (Page, error) {
+	if q.Offset < 0 || q.Limit <= 0 || q.Limit == math.MaxInt {
+		return Page{}, errors.New("invalid history pagination")
 	}
-	where, args := searchFilter(keyword)
-	query := `SELECT id, kind, summary, is_pinned, is_favorite, is_sensitive
-		FROM clipboard_items ` + where + ` ORDER BY is_pinned DESC, updated_at DESC, created_at DESC, rowid DESC LIMIT ? OFFSET ?`
-	rows, err := s.db.QueryContext(ctx, query, append(args, limit+1, offset)...)
+	switch q.Tab {
+	case "":
+	case "all":
+		q.Kind, q.Favorite = "", nil
+	case "favorite":
+		favorite := true
+		q.Kind, q.Favorite = "", &favorite
+	case "text", "image", "files":
+		q.Kind, q.Favorite = clipboard.Kind(q.Tab), nil
+	default:
+		return Page{}, errors.New("unknown history tab")
+	}
+	var order string
+	switch q.Sort {
+	case "", "updatedAtDesc":
+		order = "updated_at DESC, created_at DESC"
+	case "createdAtDesc":
+		order = "created_at DESC"
+	case "useCountDesc":
+		order = "use_count DESC, created_at DESC"
+	default:
+		return Page{}, errors.New("unknown history sort")
+	}
+	expr, args := searchFilter(q.Keyword)
+	var filters []string
+	if expr != "" {
+		filters = append(filters, expr)
+	}
+	if q.Kind != "" {
+		filters = append(filters, "kind=?")
+		args = append(args, q.Kind)
+	}
+	if q.GroupID != "" {
+		filters = append(filters, "group_id=?")
+		args = append(args, q.GroupID)
+	}
+	if q.Favorite != nil {
+		filters = append(filters, "is_favorite=?")
+		args = append(args, *q.Favorite)
+	}
+	if q.Pinned != nil {
+		filters = append(filters, "is_pinned=?")
+		args = append(args, *q.Pinned)
+	}
+	query := "SELECT id,kind,summary,is_pinned,is_favorite,is_sensitive FROM clipboard_items"
+	if len(filters) > 0 {
+		query += " WHERE " + strings.Join(filters, " AND ")
+	}
+	query += " ORDER BY is_pinned DESC, " + order + ", rowid DESC LIMIT ? OFFSET ?"
+	rows, err := s.db.QueryContext(ctx, query, append(args, q.Limit+1, q.Offset)...)
 	if err != nil {
 		return Page{}, err
 	}
 	defer rows.Close()
 	page := Page{Items: []ListItem{}}
 	for rows.Next() {
-		if len(page.Items) == limit {
+		if len(page.Items) == q.Limit {
 			page.HasMore = true
 			break
 		}
@@ -88,5 +150,5 @@ func searchFilter(keyword string) (string, []any) {
 		clauses = append(clauses, match)
 		args = append(args, strings.Join(fts, " OR "))
 	}
-	return "WHERE (" + strings.Join(clauses, " OR ") + ")", args
+	return "(" + strings.Join(clauses, " OR ") + ")", args
 }
