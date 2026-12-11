@@ -46,6 +46,9 @@ func (s *Session) Apply(ctx context.Context, label shell.WindowLabel, m shell.Me
 			result.Show = shell.Clipboard
 		}
 		err := s.Library.With(func(d *library.Data) error { return d.Settings.Update(patch) })
+		if err == nil && !s.Settings().Clipboard.Content.FetchLinkMetadata {
+			s.CancelLinkPreviews()
+		}
 		result.Settings = err == nil && m.Action != "finish"
 		return result, err
 	case "export", "import", "move", "resetLocation":

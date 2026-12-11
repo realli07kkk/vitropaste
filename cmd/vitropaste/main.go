@@ -60,7 +60,11 @@ func launch(args []string) error {
 	}
 	defer primary.Close()
 	var lib *library.Library
+	var session *desktop.Session
 	defer func() {
+		if session != nil {
+			session.CancelLinkPreviews()
+		}
 		if lib != nil {
 			lib.Close()
 		}
@@ -73,7 +77,7 @@ func launch(args []string) error {
 		if err != nil {
 			return nil, nil, err
 		}
-		session := desktop.NewSession(lib, primary, request)
+		session = desktop.NewSession(lib, primary, request)
 		return session, ui.NewRouter(session), nil
 	})
 }

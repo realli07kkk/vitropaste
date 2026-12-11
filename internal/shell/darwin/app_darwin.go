@@ -326,6 +326,14 @@ func (a *app) command(w *window, m shell.Message) {
 		a.emitPermission(w, "permissionResult", result)
 	case "quit":
 		a.quit()
+	case "glassTint":
+		if objc.GetClass("NSGlassEffectView") != 0 {
+			var tint id
+			if !m.Dark {
+				tint = msg(objc.ClassID("NSColor"), "colorWithSRGBRed:green:blue:alpha:", 0.76, 0.80, 0.86, 0.10)
+			}
+			msg(w.glass, "setTintColor:", tint)
+		}
 	case "theme":
 		a.dark = &m.Dark
 		for _, target := range a.windows {

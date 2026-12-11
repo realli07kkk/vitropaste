@@ -22,6 +22,7 @@ require (
 	golang.org/x/crypto v0.61.0
 	golang.org/x/image v0.49.0
 	golang.org/x/mod v0.43.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.45.0
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1
@@ -33,5 +34,4 @@ require (
 	github.com/jfreymuth/pulse v0.1.3 // indirect
 	github.com/klauspost/cpuid/v2 v2.0.12 // indirect
 	github.com/ncruces/julianday v1.0.0 // indirect
-	golang.org/x/net v0.64.0 // indirect
 )

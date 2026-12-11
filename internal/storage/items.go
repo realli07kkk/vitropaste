@@ -11,8 +11,12 @@ import (
 	"github.com/realli07kkk/vitropaste/internal/core/clipboard"
 )
 
-// ListItem 只携带列表所需的元数据，完整正文留在数据库。
+// ListItem 包含卡片摘要和语义识别所需的短纯文本，不读取富文本源或超长正文。
 type ListItem struct {
+	Link                                         LinkPreview
+	Width, Height, Size                          *int64
+	TextCharacters, TextLines                    int64
+	SemanticText                                 string
 	Platform, FileTypes, SubKind, DisplayContent string
 	Note, GroupID, AppName, AppIcon              *string
 	UseCount                                     int64
@@ -29,6 +33,7 @@ type Page struct {
 }
 
 type ListQuery struct {
+	IncludeLinkPreviews    bool
 	ExcludeSensitiveSearch bool
 	Keyword, GroupID       string
 	Kind                   clipboard.Kind
@@ -78,6 +83,10 @@ func (s *Store) query(ctx context.Context, q ListQuery, count bool) (Page, error
 	expr, args := searchFilter(q.Keyword)
 	var filters []string
 	if expr != "" {
+		if q.IncludeLinkPreviews {
+			expr = "(" + expr + " OR (i.is_sensitive=0 AND i.id IN (SELECT l.item_id FROM link_preview_items l JOIN link_previews p ON p.url_hash=l.url_hash WHERE p.status='ready' AND instr(lower(p.title),lower(?))>0)))"
+			args = append(args, strings.TrimSpace(q.Keyword))
+		}
 		if q.ExcludeSensitiveSearch {
 			expr = "((is_sensitive=0 AND (" + expr + ")) OR (is_sensitive=1 AND instr(lower(note),lower(?))>0))"
 			args = append(args, strings.TrimSpace(q.Keyword))
@@ -104,7 +113,18 @@ func (s *Store) query(ctx context.Context, q ListQuery, count bool) (Page, error
 	if len(filters) > 0 {
 		where = " WHERE " + strings.Join(filters, " AND ")
 	}
-	query := `SELECT i.id,i.platform,COALESCE(file_types,''),kind,summary,is_pinned,is_favorite,is_sensitive,COALESCE(sub_kind,''),CASE WHEN kind='text' THEN '' ELSE content END,note,group_id,a.name,a.icon_file,use_count,i.updated_at FROM clipboard_items i LEFT JOIN clipboard_apps a ON a.id=i.source_app_id`
+	var linkColumns, linkJoin string
+	if q.IncludeLinkPreviews {
+		linkColumns = "COALESCE(p.title,''),COALESCE(p.site_name,''),COALESCE(p.description,''),COALESCE(p.icon_file,''),COALESCE(p.image_file,''),COALESCE(p.expires_at,0),"
+		linkJoin = " LEFT JOIN link_preview_items l ON l.item_id=i.id AND i.is_sensitive=0 LEFT JOIN link_previews p ON p.url_hash=l.url_hash"
+	}
+	const displayText = "COALESCE(" + plainText + ",summary,'')"
+	query := `SELECT ` + linkColumns + `i.id,i.platform,COALESCE(file_types,''),kind,summary,is_pinned,is_favorite,is_sensitive,COALESCE(sub_kind,''),CASE WHEN kind='text' THEN '' ELSE content END,note,group_id,a.name,a.icon_file,use_count,i.updated_at,
+		i.width,i.height,i.size,
+		CASE WHEN kind='text' THEN length(` + displayText + `) ELSE 0 END,
+		CASE WHEN kind='text' THEN 1+octet_length(` + displayText + `)-octet_length(replace(` + displayText + `,char(10),'')) ELSE 0 END,
+		CASE WHEN kind='text' AND is_sensitive=0 AND octet_length(` + plainText + `)<=8192 THEN ` + plainText + ` ELSE '' END
+		FROM clipboard_items i LEFT JOIN clipboard_apps a ON a.id=i.source_app_id` + linkJoin
 	// rowid 和时间戳始终指向历史记录，来源应用可为空。
 	where = strings.ReplaceAll(where, "rowid IN", "i.rowid IN")
 	order = strings.ReplaceAll(strings.ReplaceAll(order, "created_at", "i.created_at"), "updated_at", "i.updated_at")
@@ -135,7 +155,13 @@ func (s *Store) query(ctx context.Context, q ListQuery, count bool) (Page, error
 			break
 		}
 		var item ListItem
-		if err := rows.Scan(&item.ID, &item.Platform, &item.FileTypes, &item.Kind, &item.Summary, &item.Pinned, &item.Favorite, &item.Sensitive, &item.SubKind, &item.DisplayContent, &item.Note, &item.GroupID, &item.AppName, &item.AppIcon, &item.UseCount, &item.UpdatedAt); err != nil {
+		cols := []any{}
+		if q.IncludeLinkPreviews {
+			p := &item.Link
+			cols = append(cols, &p.Title, &p.SiteName, &p.Description, &p.IconFile, &p.ImageFile, &p.ExpiresAt)
+		}
+		cols = append(cols, &item.ID, &item.Platform, &item.FileTypes, &item.Kind, &item.Summary, &item.Pinned, &item.Favorite, &item.Sensitive, &item.SubKind, &item.DisplayContent, &item.Note, &item.GroupID, &item.AppName, &item.AppIcon, &item.UseCount, &item.UpdatedAt, &item.Width, &item.Height, &item.Size, &item.TextCharacters, &item.TextLines, &item.SemanticText)
+		if err := rows.Scan(cols...); err != nil {
 			return Page{}, err
 		}
 		page.Items = append(page.Items, item)

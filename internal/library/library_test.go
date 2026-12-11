@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/realli07kkk/vitropaste/internal/core/backup"
 	"github.com/realli07kkk/vitropaste/internal/core/clipboard"
@@ -264,5 +265,63 @@ func TestLegacyImportOnlyOnRequest(t *testing.T) {
 	after, err := os.ReadFile(file)
 	if err != nil || !bytes.Equal(original, after) {
 		t.Fatal("source changed", err)
+	}
+}
+
+func TestLinkCacheBackupAndMerge(t *testing.T) {
+	ctx := t.Context()
+	b, layout := newLibrary(t)
+	const address = "https://example.org/article"
+	capture(t, b, address)
+	iconDir := filepath.Join(layout.Resources(), "link-icons")
+	if err := os.MkdirAll(iconDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"referenced.png", "orphan.png"} {
+		if err := os.WriteFile(filepath.Join(iconDir, file), []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var id string
+	if err := b.With(func(d *Data) error {
+		page, err := d.Store.Window(ctx, storage.ListQuery{Limit: 1})
+		if err != nil {
+			return err
+		}
+		id = page.Items[0].ID
+		now := time.Now()
+		return d.Store.SaveLinkPreview(ctx, id, address, storage.LinkPreview{Title: "Birch", IconFile: "referenced.png", ExpiresAt: now.Add(time.Hour).Unix()}, false, now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	file, err := b.Export(ctx, filepath.Join(t.TempDir(), "links"), "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, merge := range []bool{true, false} {
+		dest, loc := newLibrary(t)
+		if _, err := dest.Import(ctx, file, "", merge); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(loc.Resources(), "link-icons", "orphan.png")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		_, err := os.Stat(filepath.Join(loc.Resources(), "link-icons", "referenced.png"))
+		if merge && !errors.Is(err, os.ErrNotExist) || !merge && err != nil {
+			t.Fatal(merge, err)
+		}
+		err = dest.With(func(d *Data) error {
+			page, err := d.Store.Window(ctx, storage.ListQuery{Keyword: "Birch", Limit: 5, IncludeLinkPreviews: true})
+			if err != nil {
+				return err
+			}
+			if merge && page.Total != 0 || !merge && (page.Total != 1 || page.Items[0].ID != id) {
+				t.Fatalf("merge=%t %+v", merge, page)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }

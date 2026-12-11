@@ -12,7 +12,12 @@ let preserveSelection = false;
 let selected = "", currentTab = "all", rangeHeight = 110, pendingKey = "", hoverTimer, debounce, noticeTimer;
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");
 let followSystem = root.dataset.theme === "auto";
-function theme(dark) { followSystem = dark == null; root.dataset.theme = (dark ?? systemTheme.matches) ? "dark" : "light"; }
+function theme(dark) {
+  followSystem = dark == null;
+  const effectiveDark = dark ?? systemTheme.matches;
+  root.dataset.theme = effectiveDark ? "dark" : "light";
+  if (root.dataset.platform === "darwin") send({action:"glassTint", dark:effectiveDark});
+}
 theme(followSystem ? null : root.dataset.theme === "dark");
 systemTheme.addEventListener("change", () => { if (followSystem) theme(null); });
 function send(message) {
@@ -27,9 +32,10 @@ function updateTooltips() {
   if (!panel) return;
   const pause = panel.querySelector('[data-action="pause"]');
   pause.title = pause.getAttribute("aria-pressed") === "true" ? pause.dataset.resume : pause.getAttribute("aria-label");
-  for (const select of [filters.tab, filters.group]) {
-    select.title = [select.getAttribute("aria-label"), select.selectedOptions[0]?.textContent.trim()].filter(Boolean).join(" · ");
-  }
+  const favorites = filters.querySelector('[data-action="toggleFavorites"]');
+  favorites.setAttribute("aria-pressed", String(filters.tab.value === "favorite"));
+  const group = filters.group;
+  group.title = [group.getAttribute("aria-label"), group.selectedOptions[0]?.textContent.trim()].filter(Boolean).join(" · ");
 }
 updateTooltips();
 function closePreview(cancelHover = true) {
@@ -236,6 +242,7 @@ function layout() {
   const total=Number(r.dataset.total),offset=Number(r.dataset.offset),cards=[...r.querySelectorAll(".record")];
   rangeHeight=Number(r.dataset.height);
   r.style.setProperty("--row-height",rangeHeight+"px");r.style.setProperty("--lines",r.dataset.lines);
+  r.style.setProperty("--image-height",r.dataset.imageHeight+"px");
   r.querySelector(".before").style.height=offset*rangeHeight+"px";
   r.querySelector(".after").style.height=Math.max(0,total-offset-cards.length)*rangeHeight+"px";
   if (!total) selected="";
@@ -289,6 +296,15 @@ function confirmAction(message) {
 }
 async function act(b) {
   let action=b.dataset.action;const id=activeID(b);
+  if (action==="toggleFavorites") {
+    filters.tab.value = filters.tab.value === "favorite" ? "all" : "favorite";
+    currentTab = filters.tab.value;
+    queuedEnter = false;
+    clearTimeout(debounce);
+    updateTooltips();
+    refresh(true);
+    return;
+  }
   if (action==="permission") {
     document.querySelectorAll(".permission-state").forEach(el => el.textContent=en?"Checking paste permission…":"正在检查粘贴权限…");
   }
@@ -319,6 +335,7 @@ document.addEventListener("auxclick",e=>{if(e.button!==1||!e.target.closest(".re
 document.addEventListener("contextmenu",e=>{if(e.target.closest(".record")){e.preventDefault();pick(activeID(e.target));send({action:"window",window:panel.dataset.menu,id:selected,mode:currentTab});}});
 document.addEventListener("dragstart",e=>{if(e.target.closest(".record")){e.preventDefault();clearTimeout(hoverTimer);send({action:"drag",id:activeID(e.target)});}});
 document.addEventListener("pointerover",e=>{
+  if (e.target.closest(".record-actions")) { clearTimeout(hoverTimer); return; }
   const row=e.target.closest(".record");if(!row||row.contains(e.relatedTarget))return;
   clearTimeout(hoverTimer);
   if (row.dataset.id === previewID) { keepPreview(); return; }
@@ -400,8 +417,52 @@ const geometry = new ResizeObserver(() => {
   send({action:"geometry", rect:{x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height}});
 });
 if(floating) geometry.observe(floating);
+// 由浏览器解析 CSS 色彩空间，多色渐变没有单一等价值。
+function colorEquivalents(value) {
+  if (!CSS.supports("color", value) || /(?:var|env|attr)\(|currentcolor/i.test(value)) return "";
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const ctx = canvas.getContext("2d", {willReadFrequently:true});
+  if (!ctx) return "";
+  ctx.fillStyle = value;
+  let channels, alpha = 1;
+  const normalized = ctx.fillStyle;
+  if (/^#[\da-f]{6}$/i.test(normalized)) {
+    channels = normalized.slice(1).match(/../g).map(n => parseInt(n, 16));
+  } else if (/^rgba?\([\d., ]+\)$/.test(normalized)) {
+    channels = normalized.match(/[\d.]+/g).map(Number);
+    alpha = channels[3] ?? 1;
+  } else {
+    ctx.fillRect(0, 0, 1, 1);
+    channels = ctx.getImageData(0, 0, 1, 1).data;
+    alpha = channels[3] / 255;
+  }
+  const [r, g, b] = channels;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), chroma = max - min;
+  const light = (min + max) / 510;
+  let hue = 0;
+  if (chroma) {
+    if (max === r) hue = (g - b) / chroma;
+    else if (max === g) hue = (b - r) / chroma + 2;
+    else hue = (r - g) / chroma + 4;
+  }
+  const sat = chroma ? chroma / (255 * (1 - Math.abs(2 * light - 1))) : 0;
+  const opacity = alpha === 1 ? "" : ` / ${+alpha.toFixed(3)}`;
+  const rgb = `rgb(${r} ${g} ${b}${opacity})`;
+  const hsl = `hsl(${Math.round((hue * 60 + 360) % 360) % 360} ${Math.round(sat * 100)}% ${Math.round(light * 100)}%${opacity})`;
+  const bytes = alpha === 1 ? [r, g, b] : [r, g, b, Math.round(alpha * 255)];
+  const hex = "#" + bytes.map(n => n.toString(16).padStart(2, "0")).join("").toUpperCase();
+  if (/^rgb/i.test(value)) return hex + " · " + hsl;
+  if (/^hsl/i.test(value)) return hex + " · " + rgb;
+  return rgb + " · " + hsl;
+}
 function decorate(){
-  document.querySelectorAll("[data-color]").forEach(el=>el.style.setProperty("--swatch",el.dataset.color));
+  document.querySelectorAll("[data-color]").forEach(el => {
+    const value = el.dataset.color;
+    el.style.setProperty("--swatch", value);
+    const output = el.parentElement.querySelector(".color-equivalents");
+    if (output && !output.textContent) output.textContent = colorEquivalents(value);
+  });
 }
 let glintFrame = 0, glintTarget, lastPointer;
 scroller?.addEventListener("pointermove", event => {

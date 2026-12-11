@@ -63,22 +63,20 @@ templ brand(s Screen, title string) {
 	</header>
 }
 
+templ starIcon() {
+	<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2.8 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.6l-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9z"></path></svg>
+}
+
 templ clipboardPage(s Screen) {
 	<main id="panel" data-menu={ string(shell.ContextMenu) } data-focus={ strconv.FormatBool(s.Config.Clipboard.Search.DefaultFocus) } data-clear={ strconv.FormatBool(s.Config.Clipboard.Search.ClearOnHide) } data-top={ strconv.FormatBool(s.Config.Clipboard.Window.ScrollToTopOnOpen) } data-range={ s.Config.Clipboard.Window.SelectRangeOnOpen } data-category={ s.Config.Clipboard.Window.SelectCategoryOnOpen } data-group={ s.Config.Clipboard.Window.SelectGroupOnOpen } data-click={ s.Config.Clipboard.Content.AutoPaste } data-middle={ s.Config.Clipboard.Content.MiddleClick } data-hover={ strconv.FormatBool(s.Config.Clipboard.Preview.HoverEnabled) } data-hover-image={ strconv.FormatBool(s.Config.Clipboard.Preview.ImageHoverEnabled) } data-delay={ s.Config.Clipboard.Preview.HoverDelayMS } data-space={ strconv.FormatBool(s.Config.Clipboard.Preview.SpaceEnabled) }>
 		<header class="toolbar">
 			<span class="brand">VitroPaste</span>
 			<form id="filters" autocomplete="off">
 				<input name="q" type="search" placeholder={ s.T("搜索历史、备注或拼音", "Search history, notes or pinyin") } aria-label={ s.T("搜索历史", "Search history") }/>
-				<label class="tool-icon filter-icon">
-					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v5l-4 2v-7z"></path></svg>
-					<select name="tab" aria-label={ s.T("内容类型", "Type of content") }>
-						for _,opt:=range []Choice{{"all",s.T("全部","All items")},{"text",s.T("文本","Text")},{"image",s.T("图片","Images")},{"files",s.T("文件","Files")},{"favorite",s.T("收藏","Favorites")}} {
-							<option value={ opt.Value }>
-								{ opt.Label }
-							</option>
-						}
-					</select>
-				</label>
+				<input type="hidden" name="tab" value="all"/>
+				<button type="button" class="tool-icon favorite-toggle" data-action="toggleFavorites" aria-pressed="false" aria-label={ s.T("只看收藏", "Favorites only") } title={ s.T("只看收藏", "Favorites only") }>
+					@starIcon()
+				</button>
 				<label class="tool-icon filter-icon">
 					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
 					<select name="group" aria-label={ s.T("自定义分组", "Custom group") }>
@@ -115,7 +113,7 @@ templ clipboardPage(s Screen) {
 }
 
 templ Rows(l List) {
-	<div class="range" data-total={ strconv.FormatInt(l.Total, 10) } data-offset={ strconv.Itoa(l.Offset) } data-height={ strconv.Itoa(l.Height) } data-lines={ strconv.Itoa(max(1, int(l.Config.Clipboard.Display.TextMaxLines))) }>
+	<div class="range" data-image-height={ strconv.Itoa(max(1, int(l.Config.Clipboard.Display.ImageMaxHeight))) } data-total={ strconv.FormatInt(l.Total, 10) } data-offset={ strconv.Itoa(l.Offset) } data-height={ strconv.Itoa(l.Height) } data-lines={ strconv.Itoa(max(1, int(l.Config.Clipboard.Display.TextMaxLines))) }>
 		<div class="spacer before"></div>
 		if l.Total==0 {
 			<div class="empty">
@@ -136,55 +134,117 @@ templ Rows(l List) {
 					<small>
 						{ c.Meta }
 					</small>
-					<span>
+					if c.DetailMeta != "" {
+						<span class="detail-meta">{ c.DetailMeta }</span>
+					}
+					<span class="status-marks">
 						if c.Sensitive && !l.Config.Clipboard.Sensitive.RedactSecrets {
  <span aria-label={ l.T("敏感记录","Sensitive record") }>🔒</span>
  }
  if c.Pinned {
 							{ l.T("置顶","Pinned") }
 						}
-						if c.Favorite {
-							<span>★</span>
-						}
 					</span>
+					<div class="record-actions">
+						<button type="button" class="favorite-toggle" data-action="favorite" data-value={ strconv.FormatBool(!c.Favorite) } aria-label={ l.T("收藏", "Favorite") } aria-pressed={ strconv.FormatBool(c.Favorite) } title={ favoriteHint(l.Screen, c.Favorite) }>
+							@starIcon()
+						</button>
+						for _, cmd := range c.Actions {
+							<button type="button" data-action={ cmd.Action } data-value={ cmd.Value } data-plain={ strconv.FormatBool(cmd.Plain) } data-confirm={ confirmText(l.Screen, cmd.Confirm) } aria-label={ cmd.Label } title={ cmd.Label }>
+								switch cmd.Action {
+									case "copy":
+										if cmd.Plain {
+											{ cmd.Label }
+										} else {
+											<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"></rect><path d="M15 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"></path></svg>
+										}
+									case "pin":
+										<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 3 10 5-2 1-2 4 1 4-5-2-4 6 2-7-5-2 4-2 2-5z"></path></svg>
+									case "delete":
+										<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"></path></svg>
+									default:
+										{ cmd.Label }
+								}
+							</button>
+						}
+						<button type="button" data-action="menu" aria-label={ l.T("更多操作", "More actions") } title={ l.T("更多操作", "More actions") }>
+							<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg>
+						</button>
+					</div>
 				</div>
-				if c.Color!="" {
- <div class="color-row"><span class="color-swatch" data-color={ c.Color }></span><code>{ c.Summary }</code></div>
- } else if len(c.Files)>0 {
- <div class="file-chips">
- for _, f:= range c.Files {
- <span class="file-chip">
- if f.IconURL!="" {
- <img src={ f.IconURL } alt=""/>
- } else if f.Directory {
- <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5h6l2 2h8v9H2z"></path></svg>
- } else {
- <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2h8l4 4v12H4z"></path></svg>
- }
- <span>{ f.Name }</span></span>
- }
- if c.ExtraFiles>0 {
- <span class="file-chip">{ "+"+strconv.Itoa(c.ExtraFiles) }</span>
- }
- </div>
- } else if c.Image!="" {
-					<img class="record-image" src={ c.Image } alt={ l.T("图片缩略图", "Image thumbnail") }/>
-				} else {
-					<p>
-						{ c.Summary }
-					</p>
-				}
-				if c.Note!="" {
-					<small class="note-pill">
-						{ c.Note }
-					</small>
-				}
-				<div class="action-pill">
-					for _, cmd := range c.Actions {
-						<button data-action={ cmd.Action } data-value={ cmd.Value } data-plain={ strconv.FormatBool(cmd.Plain) } data-confirm={ confirmText(l.Screen, cmd.Confirm) }>{ cmd.Label }</button>
+				<div class="record-body">
+					if c.Image != "" {
+						<div class="image-row">
+							<img class="record-image" src={ c.Image } alt={ l.T("图片缩略图", "Image thumbnail") }/>
+							<div class="image-info">
+								<strong>{ c.Title }</strong>
+								<span class="wide-detail">{ c.Subtitle }</span>
+								if c.Note != "" {
+									<small class="note-pill">{ c.Note }</small>
+								}
+							</div>
+						</div>
+					} else if c.Color != "" {
+						<div class="color-row">
+							<span class="color-swatch" data-color={ c.Color }></span>
+							<code>{ c.Color }</code>
+							<code class="wide-detail color-equivalents"></code>
+						</div>
+					} else if len(c.Files) > 0 {
+						<div class="file-chips">
+							for _, f := range c.Files {
+								<span class="file-chip">
+									if f.IconURL != "" {
+										<img src={ f.IconURL } alt=""/>
+									} else if f.Directory {
+										<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5h6l2 2h8v9H2z"></path></svg>
+									} else {
+										<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2h8l4 4v12H4z"></path></svg>
+									}
+									<span>{ f.Name }</span>
+								</span>
+							}
+							if c.ExtraFiles > 0 {
+								<span class="file-chip">{ "+"+strconv.Itoa(c.ExtraFiles) }</span>
+							}
+						</div>
+					} else if c.Title != "" {
+						<div class="semantic-row" data-semantic={ c.SubKind }>
+							if c.SiteIcon != "" {
+								<img class="semantic-icon" src={ c.SiteIcon } alt=""/>
+							} else {
+								<svg class="semantic-icon" viewBox="0 0 24 24" aria-hidden="true">
+									switch c.SubKind {
+										case "email":
+											<path d="M3 5h18v14H3z M3 6l9 7 9-7"></path>
+										case "path":
+											<path d="M3 7h7l2 2h9v10H3z"></path>
+										default:
+											<path d="M10 13a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-2 2 M14 11a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l2-2"></path>
+									}
+								</svg>
+							}
+							<div class="semantic-label">
+								<strong>{ c.Title }</strong>
+								if c.Subtitle != "" {
+									<span>{ c.Subtitle }</span>
+								}
+							</div>
+							if c.Cover != "" {
+								<img class="link-cover" src={ c.Cover } alt=""/>
+							}
+						</div>
+					} else {
+						<p class={ templ.KV("monospace",c.Monospace) }>{ c.Summary }</p>
 					}
-				<button class="more" data-action="menu" aria-label={ l.T("记录操作", "Item actions") }>···</button>
- </div>
+					if c.Context != "" {
+						<span class="wide-detail record-context">{ c.Context }</span>
+					}
+					if c.Note != "" && c.Image == "" {
+						<small class="note-pill">{ c.Note }</small>
+					}
+				</div>
+
 			</article>
 		}
 		<div class="spacer after"></div>
@@ -380,7 +440,7 @@ templ preferences(s Screen) {
 			<details>
 				<summary>{ s.T("采集优先级与快捷操作","Capture priority & quick actions") }</summary>
 				<label>{ s.T("采集顺序（每行一种，靠前优先）","Capture priority (one format per line)") }<textarea data-setting="clipboard.capture.order" data-list="true">{ strings.Join(s.Config.Clipboard.Capture.Order,"\n") }</textarea></label>
-				<label>{ s.T("悬停按钮（每行一个动作）","Enabled hover buttons (one action per line)") }<textarea data-setting="clipboard.content.itemActions" data-list="true">{ strings.Join(s.Config.Clipboard.Content.ItemActions,"\n") }</textarea></label>
+				<label>{ s.T("其他常驻按钮（每行一个动作）","Other visible actions (one per line)") }<textarea data-setting="clipboard.content.itemActions" data-list="true">{ strings.Join(s.Config.Clipboard.Content.ItemActions,"\n") }</textarea></label>
 				<label>{ s.T("动作顺序","Action order") }<textarea data-setting="clipboard.content.itemActionOrder" data-list="true">{ strings.Join(s.Config.Clipboard.Content.ItemActionOrder,"\n") }</textarea></label>
 			</details>
 			<details id="backup-tools" open?={ s.BackupPath!="" }>

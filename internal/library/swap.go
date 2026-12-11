@@ -105,7 +105,7 @@ func recoverSwap(root string) error {
 	}
 	return os.RemoveAll(work)
 }
-func copyTree(src, dst string, missingOnly bool) error {
+func copyTree(src, dst string, mergeResources bool) error {
 	return filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error {
 		if path == src && errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -117,6 +117,10 @@ func copyTree(src, dst string, missingOnly bool) error {
 		if err != nil {
 			return err
 		}
+		// 合并只保留本机可重建的网页缓存，其余资源仍按原规则补齐。
+		if mergeResources && d.IsDir() && (rel == "link-icons" || rel == "link-thumbs") {
+			return filepath.SkipDir
+		}
 		target := filepath.Join(dst, rel)
 		if d.IsDir() {
 			return os.MkdirAll(target, 0700)
@@ -124,7 +128,7 @@ func copyTree(src, dst string, missingOnly bool) error {
 		if !d.Type().IsRegular() {
 			return fmt.Errorf("unexpected special file %q", path)
 		}
-		if missingOnly {
+		if mergeResources {
 			if _, err = os.Lstat(target); err == nil {
 				return nil
 			} else if !errors.Is(err, os.ErrNotExist) {

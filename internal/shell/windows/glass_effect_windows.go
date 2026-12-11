@@ -205,7 +205,8 @@ func (s *scene) setTint(dark bool) {
 	if s.tint == nil {
 		return
 	}
-	color := uintptr(0xfffbf826)
+	// WinRT Color 按 A、R、G、B 排列，小端低字节为 alpha。
+	color := uintptr(0xdccfc632)
 	if dark {
 		color = 0x16100c38
 	}

@@ -59,7 +59,8 @@ func (s *Session) Tick(show func(instance.Request)) {
 
 func (s *Session) SearchUpdated() bool {
 	now := s.Library.SearchRevision()
-	if s.lastRevision == now {
+	previewChanged := s.links.changed.Swap(false)
+	if s.lastRevision == now && !previewChanged {
 		return false
 	}
 	s.lastRevision = now

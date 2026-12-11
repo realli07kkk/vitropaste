@@ -27,9 +27,12 @@ var pinyinSQL string
 //go:embed migrations/0003_list_indexes.sql
 var listIndexesSQL string
 
+//go:embed migrations/0004_link_previews.sql
+var linkPreviewsSQL string
+
 type migration struct{ description, script string }
 
-var migrations = []migration{{"init", initialSQL}, {"pinyin search", pinyinSQL}, {"list indexes", listIndexesSQL}}
+var migrations = []migration{{"init", initialSQL}, {"pinyin search", pinyinSQL}, {"list indexes", listIndexesSQL}, {"link previews", linkPreviewsSQL}}
 
 const migrationLedger = `CREATE TABLE IF NOT EXISTS _sqlx_migrations (
 	version BIGINT PRIMARY KEY,

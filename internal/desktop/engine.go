@@ -24,6 +24,7 @@ type Engine struct {
 	Library *library.Library
 	mu      sync.Mutex
 	guard   clipboard.WritebackGuard
+	links   linkQueue
 	paused  atomic.Bool
 }
 
@@ -101,6 +102,9 @@ func (e *Engine) Capture(ctx context.Context, b platform.Board) (result storage.
 		entry.Sensitive = entry.Sensitive || p.Concealed
 		cacheIcons(ctx, d, b, p, origin)
 		result, err = d.Store.Record(ctx, entry, origin)
+		if err == nil && cfg.Clipboard.Content.FetchLinkMetadata && !entry.Sensitive && entry.Kind == clipboard.Text && entry.SearchText != nil && len(*entry.SearchText) <= 8192 && clipboard.SemanticKind(entry.SubKind, *entry.SearchText) == "url" {
+			e.QueueLink(d.Generation, result.ID)
+		}
 		return err
 	})
 	if err == nil && result.ID != "" && e.Settings().Clipboard.Feedback.CopySound {
@@ -175,7 +179,7 @@ func (e *Engine) Cleanup(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		return removeImages(d, r)
+		return errors.Join(removeImages(d, r), e.cleanLinkFiles(ctx, d))
 	})
 }
 

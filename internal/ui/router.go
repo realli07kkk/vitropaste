@@ -53,6 +53,8 @@ func NewRouter(session *desktop.Session) *Router {
 	}
 	r.mux.HandleFunc("GET /image/{id}", r.image)
 	r.mux.HandleFunc("GET /icon/{id}", r.icon)
+	r.mux.HandleFunc("GET /link-icon/{id}", r.linkImage(false))
+	r.mux.HandleFunc("GET /link-thumb/{id}", r.linkImage(true))
 	r.mux.HandleFunc("GET /file-icon", r.fileIcon)
 	for _, name := range []string{"glass.css", "app.js", "htmx.min.js"} {
 		path := "assets/" + name
@@ -95,7 +97,7 @@ func (r *Router) list(w http.ResponseWriter, q *http.Request) {
 		limit = 30
 	}
 	r.render(w, q, shell.Clipboard, func(s pages.Screen, d *library.Data) (templ.Component, error) {
-		query := storage.ListQuery{ExcludeSensitiveSearch: s.Config.Clipboard.Sensitive.RedactSecrets, Keyword: v.Get("q"), Tab: v.Get("tab"), GroupID: v.Get("group"), Offset: max(0, offset), Limit: limit, Sort: s.Config.Clipboard.Content.Sort}
+		query := storage.ListQuery{IncludeLinkPreviews: s.Config.Clipboard.Content.FetchLinkMetadata, ExcludeSensitiveSearch: s.Config.Clipboard.Sensitive.RedactSecrets, Keyword: v.Get("q"), Tab: v.Get("tab"), GroupID: v.Get("group"), Offset: max(0, offset), Limit: limit, Sort: s.Config.Clipboard.Content.Sort}
 		page, err := d.Store.Window(q.Context(), query)
 		if err != nil {
 			return nil, err
@@ -119,29 +121,12 @@ func (r *Router) list(w http.ResponseWriter, q *http.Request) {
 			if tm, err := time.Parse(time.RFC3339Nano, i.UpdatedAt); err == nil {
 				c.Meta += " · " + tm.Local().Format("01-02 15:04")
 			}
-			if i.Sensitive && s.Config.Clipboard.Sensitive.RedactSecrets {
-				c.Summary = s.T("敏感内容已遮盖", "Sensitive content hidden")
-			} else {
-				if i.Note != nil {
-					c.Note = *i.Note
-				}
-				switch i.Kind {
-				case "image":
-					c.Image = "/image/" + i.ID + "?thumbnail=1"
-				case "files":
-					c.Files, c.ExtraFiles = fileChips(q.Context(), d, i, max(1, int(s.Config.Clipboard.Display.FileMaxCount)))
-				default:
-					if i.Summary != nil {
-						c.Summary = *i.Summary
-					}
-				}
+			enrichCard(&c, s, i, query.GroupID)
+			if query.IncludeLinkPreviews {
+				r.linkCard(d, i, &c)
 			}
-			c.SubKind = i.SubKind
-			if i.Kind == "text" && i.Summary != nil && len([]rune(*i.Summary)) < 256 {
-				c.SubKind = clipboard.SemanticKind(i.SubKind, *i.Summary)
-			}
-			if c.SubKind == "color" && clipboard.DetectTextKind(c.Summary) == "color" {
-				c.Color = strings.TrimSpace(c.Summary)
+			if i.Kind == "files" && !(i.Sensitive && s.Config.Clipboard.Sensitive.RedactSecrets) {
+				c.Files, c.ExtraFiles = fileChips(q.Context(), d, i, max(1, int(s.Config.Clipboard.Display.FileMaxCount)))
 			}
 			c.Actions = s.Commands(c, query.Tab)
 			m.Cards = append(m.Cards, c)
@@ -231,10 +216,8 @@ func fileChips(ctx context.Context, d *library.Data, item storage.ListItem, limi
 	types := strings.Split(item.FileTypes, ",")
 	var chips []pages.FileChip
 	for i, path := range paths[:min(len(paths), limit)] {
-		if item.Platform == "windows" {
-			path = strings.ReplaceAll(path, `\`, "/")
-		}
-		chip := pages.FileChip{Name: filepath.Base(path), Directory: i < len(types) && types[i] == "d"}
+		name, _ := splitPath(path, item.Platform == "windows")
+		chip := pages.FileChip{Name: name, Directory: i < len(types) && types[i] == "d"}
 		key := strings.ToLower(filepath.Ext(chip.Name))
 		if chip.Directory {
 			key = "directory"

@@ -75,7 +75,7 @@ func PrepareStaged(ctx context.Context, path string) error {
 		return err
 	}
 	defer s.Close()
-	metadata, err := s.db.QueryContext(ctx, "SELECT search_pinyin,search_pinyin_initials,search_pinyin_version FROM clipboard_items LIMIT 0")
+	metadata, err := s.db.QueryContext(ctx, "SELECT i.search_pinyin,i.search_pinyin_initials,i.search_pinyin_version,p.url,p.title,p.site_name,p.description,p.status,p.icon_file,p.image_file,p.fetched_at,p.expires_at FROM clipboard_items i LEFT JOIN link_preview_items l ON l.item_id=i.id LEFT JOIN link_previews p ON p.url_hash=l.url_hash LIMIT 0")
 	if err != nil {
 		return err
 	}

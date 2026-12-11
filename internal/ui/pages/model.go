@@ -25,6 +25,9 @@ type FileChip struct {
 	Directory     bool
 }
 type Card struct {
+	Title, Subtitle, SiteIcon, Cover           string
+	DetailMeta, Context                        string
+	Monospace                                  bool
 	Color                                      string
 	Files                                      []FileChip
 	ExtraFiles                                 int
@@ -88,6 +91,7 @@ func (s Screen) Fields() []Section {
 			number("clipboard.capture.maxTextMb", t("文本上限（MB，0 为不限）", "Text limit (MB, 0 for unlimited)"), cb.Capture.MaxTextMB),
 			number("clipboard.capture.maxImageMb", t("图片上限（MB，0 为不限）", "Image limit (MB, 0 for unlimited)"), cb.Capture.MaxImageMB),
 			check("clipboard.sensitive.collectSecrets", t("收录敏感文本", "Keep sensitive text"), cb.Sensitive.CollectSecrets),
+			check("clipboard.content.fetchLinkMetadata", t("联网获取公开链接的标题和图片", "Fetch titles and images for public links"), cb.Content.FetchLinkMetadata),
 			check("clipboard.sensitive.redactSecrets", t("遮盖敏感内容", "Mask sensitive content"), cb.Sensitive.RedactSecrets),
 		}},
 		{t("快捷键与复用", "Shortcuts & reuse"), []Field{
@@ -153,7 +157,6 @@ func (s Screen) Commands(c Card, tab string) []Command {
 		"copyPlain":  {Action: "copy", Label: t("复制纯文本", "Copy plain text"), Plain: true},
 		"openLink":   {Action: "openLink", Label: t("打开链接", "Open link")}, "sendEmail": {Action: "sendEmail", Label: t("写邮件", "Email")},
 		"reveal": {Action: "reveal", Label: t("显示位置", "Reveal file")}, "note": {Action: "editNote", Label: t("备注", "Note")},
-		"star":    {Action: "favorite", Label: t("收藏", "Favorite"), Value: strconv.FormatBool(!c.Favorite)},
 		"pinItem": {Action: "pin", Label: t("置顶", "Pin"), Value: strconv.FormatBool(!c.Pinned)},
 		"delete":  {Action: "delete", Label: t("删除", "Delete"), Confirm: s.Config.Clipboard.Content.DeleteConfirm},
 	}
@@ -190,6 +193,13 @@ func (s Screen) Commands(c Card, tab string) []Command {
 		}
 	}
 	return list
+}
+
+func favoriteHint(s Screen, active bool) string {
+	if active {
+		return s.T("取消收藏", "Remove from favorites")
+	}
+	return s.T("收藏", "Add to favorites")
 }
 
 func confirmText(s Screen, confirm bool) string {

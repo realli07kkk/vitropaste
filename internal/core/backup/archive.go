@@ -60,12 +60,13 @@ func Export(ctx context.Context, l paths.Layout, db *storage.Store, config []byt
 		return "", err
 	}
 	counts, err := s.Counts(ctx)
+	icons, thumbs, resourceErr := s.ReferencedLinkFiles(ctx)
 	closeErr := s.Close()
 	if err != nil {
 		return "", err
 	}
-	if closeErr != nil {
-		return "", closeErr
+	if err := errors.Join(resourceErr, closeErr); err != nil {
+		return "", err
 	}
 	platform := runtime.GOOS
 	if platform == "darwin" {
@@ -126,7 +127,12 @@ func Export(ctx context.Context, l paths.Layout, db *storage.Store, config []byt
 		if err != nil {
 			return err
 		}
-		return addFile("resources/"+filepath.ToSlash(rel), local)
+		rel = filepath.ToSlash(rel)
+		dir, file, _ := strings.Cut(rel, "/")
+		if (dir == "link-icons" && !icons[file]) || (dir == "link-thumbs" && !thumbs[file]) {
+			return nil
+		}
+		return addFile("resources/"+rel, local)
 	})
 	if err != nil {
 		return "", err

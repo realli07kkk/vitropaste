@@ -83,6 +83,7 @@ type Capture struct {
 }
 
 type Content struct {
+	FetchLinkMetadata                      bool     `json:"fetchLinkMetadata"`
 	AutoPaste                              string   `json:"autoPaste"`
 	MiddleClick                            string   `json:"middleClick"`
 	CopyPlain                              bool     `json:"copyPlain"`

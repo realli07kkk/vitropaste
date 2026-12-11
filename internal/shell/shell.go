@@ -77,7 +77,7 @@ type WindowSpec struct {
 }
 
 var Windows = []WindowSpec{
-	{Clipboard, "/", 420, 540, false}, {Preview, "/preview", 360, 310, false},
+	{Clipboard, "/", 966, 595, false}, {Preview, "/preview", 360, 310, false},
 	{Preference, "/preference", 760, 610, true}, {Onboarding, "/onboarding", 620, 470, true},
 	{Update, "/update", 500, 360, true}, {ContextMenu, "/context-menu", 240, 350, false}, {ContextSubmenu, "/context-submenu", 220, 260, false},
 }

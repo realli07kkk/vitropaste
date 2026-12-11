@@ -1,10 +1,18 @@
 package ui_test
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/realli07kkk/vitropaste/internal/core/clipboard"
 	"github.com/realli07kkk/vitropaste/internal/core/paths"
@@ -78,5 +86,79 @@ func TestRealHistorySurfaces(t *testing.T) {
 	}
 	if !strings.Contains(get("/fragments/preview"), secret) {
 		t.Fatal("explicit unmask missing")
+	}
+}
+
+func TestCachedLinkCardAndAssetPrivacy(t *testing.T) {
+	ctx := t.Context()
+	layout, err := paths.Resolve(t.TempDir(), "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := library.Open(ctx, layout, "en-US")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	session := desktop.NewSession(lib, nil, instance.Request{})
+	r := ui.NewRouter(session)
+	get := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		return w
+	}
+	origin := storage.Origin{Platform: "macos"}
+	const address = "https://example.org/article"
+	entry, _ := clipboard.PrepareText(clipboard.TextPayload{Plain: address}, clipboard.DefaultTextPolicy())
+	var icon bytes.Buffer
+	if err := png.Encode(&icon, image.NewNRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	hash := sha256.Sum256(icon.Bytes())
+	file := hex.EncodeToString(hash[:]) + ".png"
+	var id string
+	if err := lib.With(func(d *library.Data) error {
+		result, err := d.Store.Record(ctx, entry, origin)
+		if err != nil {
+			return err
+		}
+		id = result.ID
+		for _, dir := range []string{"link-icons", "link-thumbs"} {
+			path := filepath.Join(layout.Resources(), dir)
+			if err = os.MkdirAll(path, 0700); err != nil {
+				return err
+			}
+			if err = os.WriteFile(filepath.Join(path, file), icon.Bytes(), 0600); err != nil {
+				return err
+			}
+		}
+		now := time.Now()
+		return d.Store.SaveLinkPreview(ctx, id, address, storage.LinkPreview{Title: "Birch <tree>", IconFile: file, ImageFile: file, ExpiresAt: now.Add(time.Hour).Unix()}, false, now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	search := "/fragments/list?q=birch"
+	if strings.Contains(get(search).Body.String(), id) || get("/link-icon/"+id).Code != 404 {
+		t.Fatal("cache visible before opt-in")
+	}
+	if _, err := session.Apply(ctx, shell.Preference, shell.Message{Action: "settings", Patch: []byte(`{"clipboard":{"content":{"fetchLinkMetadata":true}}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	page := get(search)
+	if page.Code != 200 || !strings.Contains(page.Body.String(), "Birch &lt;tree&gt;") || !strings.Contains(page.Body.String(), "example.org · article") {
+		t.Fatal(page.Code, page.Body.String())
+	}
+	for _, prefix := range []string{"/link-icon/", "/link-thumb/"} {
+		asset := get(prefix + id)
+		if !strings.Contains(page.Body.String(), prefix+id) || asset.Code != 200 || asset.Header().Get("Content-Type") != "image/png" || !bytes.Equal(asset.Body.Bytes(), icon.Bytes()) {
+			t.Fatal(prefix, asset.Code)
+		}
+	}
+	entry.Sensitive = true
+	if err := lib.With(func(d *library.Data) error { _, err := d.Store.Record(ctx, entry, origin); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(get(search).Body.String(), id) || get("/link-thumb/"+id).Code != 404 {
+		t.Fatal("sensitive record exposed cache")
 	}
 }
