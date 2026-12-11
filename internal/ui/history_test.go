@@ -52,6 +52,14 @@ func TestRealHistorySurfaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	preview := get("/fragments/preview?id=" + id)
+	if !strings.Contains(preview, `data-preview-id="`+id+`"`) || !strings.Contains(preview, "Sensitive content hidden") ||
+		strings.Contains(preview, `data-action="copy"`) || strings.Contains(preview, `data-action="close"`) {
+		t.Fatal("preview must show the requested record without footer actions")
+	}
+	if strings.Contains(get("/fragments/preview?reveal=1&id="+id), secret) {
+		t.Fatal("requested preview bypassed the active selection for reveal")
+	}
 	s.Select(id)
 	if strings.Contains(get("/fragments/list?q=client_secret"), id) {
 		t.Fatal("redacted body matched search")

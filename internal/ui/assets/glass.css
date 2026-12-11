@@ -137,28 +137,73 @@ button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 
 #preview {
   position: absolute;
-  left: 20px;
-  right: 20px;
-  top: 20px;
-  margin: 0;
-  padding: 15px;
-  max-height:calc(100vh - 40px); overflow:auto;
-  border-radius: 14px;
-  background: var(--preview);
-  box-shadow: var(--preview-shadow);
+  z-index:5;
+  left:50%;
+  top:50%;
+  transform:translate(-50%, -50%);
+  width:min(540px, calc(100% - 32px));
+  max-height:calc(100% - 48px);
+  overflow:auto;
+  overscroll-behavior:contain;
+  margin:0;
+  padding:12px 14px;
+  border-radius:14px;
+  background:var(--island);
+  -webkit-backdrop-filter:blur(28px) saturate(150%);
+  backdrop-filter:blur(28px) saturate(150%);
+  box-shadow:0 6px 28px rgb(0 0 0 / 24%);
 }
-#preview button { margin-top: 18px; }
+#preview:has(.preview-image) {width:fit-content;max-width:calc(100% - 32px);padding:6px}
+#preview:has(.preview-image) > small {display:none}
+#preview-mode {font-size:12px}
 
 [hidden], output:empty { display:none !important; }
-.toolbar { display:block; padding: 14px 18px 10px; }
-.brandline,.filter-line,.meta,.actions {display:flex;align-items:center;gap:8px}
-.brandline {margin-bottom:10px}
-#filters {display:grid;gap:7px}
+.meta,.actions {display:flex;align-items:center;gap:8px}
 input,select,textarea {font:inherit;color:inherit;background:var(--card);border:1px solid rgb(100 100 100 / 22%);border-radius:9px;padding:6px 9px;min-width:0}
 input:focus,select:focus,textarea:focus {outline:2px solid currentColor;outline-offset:1px}
-[type=search] {width:100%;border:0;border-radius:20px;background:var(--button);padding:8px 13px}
-.filter-line select {padding:3px 8px;font-size:12px;max-width:50%}
-#scroll {padding:8px 14px 14px;overflow-anchor:none}
+#panel {grid-template-rows:auto minmax(0,1fr)}
+.toolbar {
+  gap:3px;
+  padding:7px 12px;
+  background:transparent;
+  box-shadow:none;
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+}
+.toolbar .brand {flex:none;margin:0 7px 0 2px;font-size:13px;font-weight:650;letter-spacing:-.4px;user-select:none;cursor:move}
+#filters {flex:1;min-width:0;display:flex;align-items:center;gap:3px}
+#filters [type=search] {
+  flex:1;
+  width:0;
+  height:30px;
+  margin-right:3px;
+  padding:0 9px;
+  border-radius:8px;
+  font-size:13px;
+  background:var(--button);
+}
+.tool-icon {
+  position:relative;
+  flex:0 0 28px;
+  height:28px;
+  display:grid;
+  place-items:center;
+  padding:0;
+  border:0;
+  border-radius:6px;
+  background:transparent;
+  box-shadow:none;
+  color:var(--ink);
+}
+.tool-icon svg {width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.tool-icon:hover,.tool-icon:focus-within {background:var(--button)}
+.filter-icon select {position:absolute;inset:0;width:100%;height:100%;padding:0;opacity:0;cursor:pointer}
+.filter-icon:focus-within {outline:2px solid currentColor;outline-offset:1px}
+.filter-icon:has(option:checked:not(:first-child))::after {content:"";position:absolute;bottom:1px;width:4px;height:4px;border-radius:50%;background:currentColor;pointer-events:none}
+.tool-icon .pause-mark {stroke-width:3}
+.tool-icon .resume-mark,.tool-icon[aria-pressed=true] .pause-mark {display:none}
+.tool-icon[aria-pressed=true] .resume-mark {display:block;fill:currentColor}
+#scroll {padding:0 14px 6px;overflow-anchor:none;-webkit-mask-image:none;mask-image:none}
 .record {box-sizing:border-box;height:calc(var(--row-height,120px) - 8px);margin:0 0 8px;padding:10px 14px;overflow:hidden;cursor:default}
 .record p {color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:var(--lines,3);overflow:hidden;line-height:1.42}
 .meta {justify-content:space-between;color:var(--muted);font-size:11px;margin-bottom:4px}
@@ -183,19 +228,13 @@ dialog {background:Canvas;color:CanvasText;border:1px solid #8886;border-radius:
 dialog .actions {margin-top:16px;justify-content:flex-end}
 .rich {margin:10px 0;overflow-wrap:anywhere}.rich pre {white-space:pre-wrap;font:inherit;margin:0}
 .rich table {border-collapse:collapse}.rich td,.rich th {border:1px solid #8886;padding:3px 6px}
-.preview-image {max-width:100%;max-height:170px;display:block;object-fit:contain;margin:7px auto}
+.preview-image {display:block;max-width:min(640px, calc(100vw - 48px));max-height:calc(100vh - 60px);object-fit:contain;border-radius:9px}
 .menu {display:grid;gap:3px;padding:8px;max-height:100vh;overflow:auto;background:var(--card);border-radius:12px}
 .menu button {text-align:left;border-radius:7px;padding:5px 11px}
 .onboarding h1 {font-size:31px;margin:5px 0 12px}
 
 main {position:relative}
 main::after {z-index:4;padding:1.2px;background:var(--shell-rim)}
-#panel {display:block;--top-space:164px;--bottom-space:68px}
-#panel .island {position:absolute;left:10px;right:10px;z-index:2;border-radius:16px;background:var(--island);box-shadow:var(--card-shadow);-webkit-backdrop-filter:blur(18px) saturate(180%);backdrop-filter:blur(18px) saturate(180%)}
-#panel header {top:10px}
-#panel footer {bottom:10px}
-#panel #scroll {height:100%;padding:var(--top-space) 14px var(--bottom-space);scroll-padding:var(--top-space) 0 var(--bottom-space);mask-image:none}
-[data-theme=dark] #panel .island {-webkit-backdrop-filter:blur(20px) saturate(165%) brightness(.9);backdrop-filter:blur(20px) saturate(165%) brightness(.9)}
 .brand::before {content:"";display:inline-block;width:.55em;height:.7em;border:1.5px solid currentColor;border-radius:3px;box-shadow:-3px -3px 0 -1px var(--muted);margin:0 .4em 0 .15em}
 .record {--surface:var(--card);background:radial-gradient(185px circle at var(--mx,-999px) var(--my,-999px),var(--glint),transparent 72%),var(--surface);transition:box-shadow .18s cubic-bezier(.22,1,.36,1)}
 section .record.selected {--surface:var(--card-selected);box-shadow:inset 0 1px 1px #fffc,0 3px 9px #0002}
@@ -217,5 +256,5 @@ dialog,#notice:not(:empty),.menu,details {color:var(--ink);background:var(--isla
 details {margin-bottom:10px;padding:12px}
 [data-platform=darwin] .dialog-page header {padding-left:82px}
 [data-platform=darwin] .dialog-page header [data-action=close] {display:none}
-[data-action=pause][aria-pressed=true] {box-shadow:inset 0 0 0 1px var(--muted)}
+
 @media (prefers-reduced-motion:reduce) {*,*::before,*::after {transition:none!important;animation:none!important}}

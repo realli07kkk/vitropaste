@@ -36,7 +36,6 @@ type app struct {
 	e3        *wv2.ICoreWebView2Environment3
 	router    http.Handler
 	windows   map[win32.HWND]*window
-	preview   *window
 	err       error
 	dark      *bool
 	session   *desktop.Session
@@ -121,9 +120,6 @@ func Run(start desktop.Startup) error {
 			if label == shell.Clipboard {
 				a.clipboard = w
 			}
-			if label == shell.Preview {
-				a.preview = w
-			}
 			w.resize()
 		}
 	})
@@ -168,7 +164,7 @@ func Run(start desktop.Startup) error {
 			e3 := qi[wv2.ICoreWebView2Environment3](env, &wv2.IID_ICoreWebView2Environment3)
 			a.env, a.e3 = env, e3
 			for _, w := range a.windows {
-				if w.label == shell.Clipboard || w.label == shell.Preview || w.requested {
+				if w.label == shell.Clipboard || w.requested {
 					w.initialize(env, e3)
 				}
 			}

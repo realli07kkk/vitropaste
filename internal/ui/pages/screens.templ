@@ -65,23 +65,12 @@ templ brand(s Screen, title string) {
 
 templ clipboardPage(s Screen) {
 	<main id="panel" data-menu={ string(shell.ContextMenu) } data-focus={ strconv.FormatBool(s.Config.Clipboard.Search.DefaultFocus) } data-clear={ strconv.FormatBool(s.Config.Clipboard.Search.ClearOnHide) } data-top={ strconv.FormatBool(s.Config.Clipboard.Window.ScrollToTopOnOpen) } data-range={ s.Config.Clipboard.Window.SelectRangeOnOpen } data-category={ s.Config.Clipboard.Window.SelectCategoryOnOpen } data-group={ s.Config.Clipboard.Window.SelectGroupOnOpen } data-click={ s.Config.Clipboard.Content.AutoPaste } data-middle={ s.Config.Clipboard.Content.MiddleClick } data-hover={ strconv.FormatBool(s.Config.Clipboard.Preview.HoverEnabled) } data-hover-image={ strconv.FormatBool(s.Config.Clipboard.Preview.ImageHoverEnabled) } data-delay={ s.Config.Clipboard.Preview.HoverDelayMS } data-space={ strconv.FormatBool(s.Config.Clipboard.Preview.SpaceEnabled) }>
-		<header class="toolbar island">
-			<div class="brandline">
-				<span class="brand">VitroPaste</span>
-				<button data-action="pause" aria-pressed={ strconv.FormatBool(s.Paused) }>
-					if s.Paused {
-						{ s.T("恢复记录","Resume") }
-					} else {
-						{ s.T("暂停记录","Pause") }
-					}
-				</button>
-				<button data-action="window" data-window={ string(shell.Preference) }>
-					{ s.T("偏好设置","Settings") }
-				</button>
-			</div>
+		<header class="toolbar">
+			<span class="brand">VitroPaste</span>
 			<form id="filters" autocomplete="off">
 				<input name="q" type="search" placeholder={ s.T("搜索历史、备注或拼音", "Search history, notes or pinyin") } aria-label={ s.T("搜索历史", "Search history") }/>
-				<div class="filter-line">
+				<label class="tool-icon filter-icon">
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v5l-4 2v-7z"></path></svg>
 					<select name="tab" aria-label={ s.T("内容类型", "Type of content") }>
 						for _,opt:=range []Choice{{"all",s.T("全部","All items")},{"text",s.T("文本","Text")},{"image",s.T("图片","Images")},{"files",s.T("文件","Files")},{"favorite",s.T("收藏","Favorites")}} {
 							<option value={ opt.Value }>
@@ -89,6 +78,9 @@ templ clipboardPage(s Screen) {
 							</option>
 						}
 					</select>
+				</label>
+				<label class="tool-icon filter-icon">
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
 					<select name="group" aria-label={ s.T("自定义分组", "Custom group") }>
 						<option value="">
 							{ s.T("所有分组","All groups") }
@@ -101,22 +93,24 @@ templ clipboardPage(s Screen) {
 							}
 						}
 					</select>
-				</div><input type="hidden" name="offset" value="0"/>
+				</label>
+				<input type="hidden" name="offset" value="0"/>
 			</form>
+			<button class="tool-icon" data-action="pause" aria-label={ s.T("暂停记录", "Pause recording") } data-resume={ s.T("恢复记录", "Resume recording") } aria-pressed={ strconv.FormatBool(s.Paused) }>
+				<svg viewBox="0 0 24 24" aria-hidden="true">
+					<path class="pause-mark" d="M8 5v14M16 5v14"></path>
+					<path class="resume-mark" d="m7 4 12 8-12 8z"></path>
+				</svg>
+			</button>
+			<button class="tool-icon" data-action="window" data-window={ string(shell.Preference) } aria-label={ s.T("偏好设置", "Settings") } title={ s.T("偏好设置", "Settings") }>
+				<svg viewBox="0 0 24 24" aria-hidden="true">
+					<path d="m10 3-.6 2.3-1.7 1L5.4 6 3.5 9.2 5.2 11v2l-1.7 1.8L5.4 18l2.3-.3 1.7 1L10 21h4l.6-2.3 1.7-1 2.3.3 1.9-3.2-1.7-1.8v-2l1.7-1.8L18.6 6l-2.3.3-1.7-1L14 3z"></path>
+					<circle cx="12" cy="12" r="3"></circle>
+				</svg>
+			</button>
 		</header>
 		<section id="scroll" tabindex="0" aria-label={ s.T("历史记录", "Clipboard history") }><div id="history" hx-get="/fragments/list" hx-include="#filters" hx-sync="this:replace" hx-trigger="load, refreshHistory from:body, historyChanged from:body, visible from:body"></div></section>
-		<footer class="island">
-			<span id="counter"></span>
-			<button data-action="preview">
-				{ s.T("预览","Preview") }
-			</button>
-			<button data-action="copy">
-				{ s.T("复制","Copy") }
-			</button>
-			<button data-action="paste">
-				{ s.T("粘贴","Paste") }
-			</button>
-		</footer>
+		<article id="preview" class="card" aria-label={ s.T("内容预览", "Content preview") } hidden></article>
 	</main>
 }
 
@@ -203,7 +197,7 @@ templ PreviewContent(d Detail) {
 			{ d.T("选一条记录即可预览。","Select a record to preview.") }
 		</p>
 	} else {
-		<small>
+		<small data-preview-id={ d.Card.ID }>
 			{ d.Card.Meta }
 		</small>
 		if d.Card.Color!="" {
@@ -229,13 +223,7 @@ templ PreviewContent(d Detail) {
 				}
 			</select>
 		}
-		<button data-action="copy" data-id={ d.Card.ID }>
-			{ d.T("复制","Copy") }
-		</button>
 	}
-	<button data-action="close">
-		{ d.T("收起预览","Close preview") }
-	</button>
 }
 
 templ menu(d Detail, sub bool) {
@@ -254,6 +242,7 @@ templ menu(d Detail, sub bool) {
 				</button>
 			}
 		} else {
+			<button data-action="preview">{ d.T("预览","Preview") }</button>
 			<button data-action="paste">
 				{ d.T("粘贴","Paste") }
 			</button>

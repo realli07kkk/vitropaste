@@ -84,14 +84,12 @@ func Run(start desktop.Startup) error {
 		if err != nil {
 			return
 		}
-		for _, label := range []shell.WindowLabel{shell.Clipboard, shell.Preview} {
-			w, e := a.makeWindow(label)
-			if e != nil {
-				err = e
-				return
-			}
-			a.windows[label] = w
+		clipboard, e := a.makeWindow(shell.Clipboard)
+		if e != nil {
+			err = e
+			return
 		}
+		a.windows[shell.Clipboard] = clipboard
 		if err = a.installSystem(); err != nil {
 			return
 		}
@@ -270,10 +268,6 @@ func (a *app) command(w *window, m shell.Message) {
 		if err != nil {
 			a.report(w, err)
 		}
-	case "closePreview":
-		if preview := a.windows[shell.Preview]; preview != nil {
-			a.hide(preview)
-		}
 	case "drag":
 		p, err := a.session.DragPayload(context.Background(), m.ID)
 		if err == nil {
@@ -347,14 +341,14 @@ func (a *app) command(w *window, m shell.Message) {
 		a.applyTheme(w)
 	case "geometry":
 		w.SyncPreviewGlass(m.Rect, shell.PreviewRadius)
-	case "togglePreview":
-		if v := a.windows[shell.Preview]; v != nil && objc.Send[bool](v.panel, sel("isVisible")) {
-			a.hide(v)
-		} else {
-			a.show(shell.Preview)
-		}
+	case "selectPreview":
+		a.session.Select(m.ID)
 	case "preview":
-		a.show(shell.Preview)
+		if w.label == shell.ContextMenu {
+			a.hide(w)
+		}
+		data, _ := json.Marshal(m.ID)
+		a.windows[shell.Clipboard].Emit(shell.Clipboard, "openPreview", data)
 	case "window":
 		if _, ok := shell.Spec(m.Window); ok {
 			a.show(m.Window)

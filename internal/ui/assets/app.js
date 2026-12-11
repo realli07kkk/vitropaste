@@ -5,7 +5,8 @@ const $ = s => document.querySelector(s);
 const panel = $("#panel");
 const filters = $("#filters");
 const scroller = $("#scroll");
-let hoverPreview = false;
+const preview = $("#preview");
+let previewID = "", previewRequest, dismissTimer;
 let searchDirty = false, historyRequest = null, queuedEnter = false, scrollFrame = 0;
 let preserveSelection = false;
 let selected = "", currentTab = "all", rangeHeight = 110, pendingKey = "", hoverTimer, debounce, noticeTimer;
@@ -21,6 +22,59 @@ function send(message) {
 function toast(text) {
   clearTimeout(noticeTimer); $("#notice").textContent = text;
   noticeTimer = setTimeout(() => $("#notice").textContent = "", 5000);
+}
+function updateTooltips() {
+  if (!panel) return;
+  const pause = panel.querySelector('[data-action="pause"]');
+  pause.title = pause.getAttribute("aria-pressed") === "true" ? pause.dataset.resume : pause.getAttribute("aria-label");
+  for (const select of [filters.tab, filters.group]) {
+    select.title = [select.getAttribute("aria-label"), select.selectedOptions[0]?.textContent.trim()].filter(Boolean).join(" · ");
+  }
+}
+updateTooltips();
+function closePreview(cancelHover = true) {
+  if (cancelHover) clearTimeout(hoverTimer);
+  clearTimeout(dismissTimer);
+  dismissTimer = null;
+  previewRequest?.abort();
+  previewRequest = null;
+  previewID = "";
+  endReveal();
+  if (panel) {
+    preview.hidden = true;
+    preview.replaceChildren();
+  }
+}
+async function loadPreview(mode = "") {
+  previewRequest?.abort();
+  const controller = new AbortController();
+  previewRequest = controller;
+  try {
+    const query = new URLSearchParams({id:previewID, mode});
+    const doc = await readDocument("/fragments/preview?" + query, controller.signal);
+    if (controller.signal.aborted) return;
+    if (doc.querySelector("[data-preview-id]")?.dataset.previewId !== previewID) { closePreview(); return; }
+    endReveal();
+    preview.replaceChildren(...doc.body.childNodes);
+    preview.hidden = false;
+    decorate();
+  } catch (err) {
+    if (!controller.signal.aborted) { closePreview(); toast(en ? "Preview unavailable" : "暂时无法预览"); }
+  }
+}
+function openPreview(id) {
+  if (!panel || !id) return;
+  closePreview();
+  previewID = id;
+  send({action:"selectPreview", id});
+  loadPreview();
+}
+function scheduleDismiss() {
+  if (previewID && !dismissTimer) dismissTimer = setTimeout(() => closePreview(false), 240);
+}
+function keepPreview() {
+  clearTimeout(dismissTimer);
+  dismissTimer = null;
 }
 function receive({name,payload}) {
   if (name === "appearance") theme(payload);
@@ -51,9 +105,11 @@ function receive({name,payload}) {
   if (name === "paused" && panel) {
     const button = $('[data-action="pause"]');
     button.setAttribute("aria-pressed", String(payload));
-    button.textContent = payload ? (en ? "Resume" : "恢复记录") : (en ? "Pause" : "暂停记录");
+    updateTooltips();
   }
-  if (name === "visible" && $("#preview")) endReveal();
+  if (name === "openPreview") openPreview(payload);
+  if (name === "hidden" && panel) closePreview();
+  if (name === "visible" && preview) endReveal();
   if (name === "hidden" || name === "selection") { endReveal(); queuedEnter = false; }
   if (name === "preferencesChanged") {
     const c = payload.clipboard;
@@ -74,7 +130,8 @@ function receive({name,payload}) {
       });
       refresh();
     }
-    if ($("#preview")) { endReveal(); htmx.trigger(document.body,"selection"); }
+    if (previewID) closePreview();
+    else if (preview && !panel) { endReveal(); htmx.trigger(document.body,"selection"); }
     if (payload.appearance.language !== root.lang) {
       if (page === "preference") reloadPreferences();
       else updateLanguage(payload.appearance.language).catch(()=>toast(en?"Unable to load local data":"读取本地数据失败"));
@@ -86,6 +143,7 @@ function receive({name,payload}) {
     readDocument("/").then(doc=>{
       filters.group.replaceChildren(...doc.querySelector("[name=group]").children);
       if ([...filters.group.options].some(o=>o.value===saved)) filters.group.value=saved;
+      updateTooltips();
       refresh(true);
     }).catch(()=>toast(en?"Unable to load groups":"读取分组失败"));
   }
@@ -95,6 +153,7 @@ function receive({name,payload}) {
     if(panel.dataset.range==="favorite")filters.tab.value="favorite";
     else if(panel.dataset.range==="all"&&filters.tab.value==="favorite")filters.tab.value="all";
     if(panel.dataset.group!=="preserve")filters.group.value=panel.dataset.group.replace(/^group:/,"").replace(/^all$/,"");
+    updateTooltips();
     currentTab=filters.tab.value;if(panel.dataset.focus==="true")filters.q.focus();}
   if (name === "hidden" && filters && panel.dataset.clear==="true") filters.q.value="";
   if (name === "historyChanged" && page === "clipboard") clearTimeout(hoverTimer);
@@ -133,19 +192,26 @@ async function updateLanguage(language) {
   if (doc.documentElement.lang !== language) return;
   root.lang = language;
   en = language === "en-US";
-  for (const selector of ["header button","footer button","#filters option","h1",".window-title"]) {
+  for (const selector of [".dialog-page header button",".dialog-page footer button","#filters option","h1",".window-title"]) {
     const translations = doc.querySelectorAll(selector);
     document.querySelectorAll(selector).forEach((node,i) => {
       if (translations[i]) node.textContent = translations[i].textContent;
     });
   }
   if(filters){
+    for (const button of panel.querySelectorAll(".toolbar button")) {
+      const source = doc.querySelector(`.toolbar [data-action="${button.dataset.action}"]`);
+      for (const attr of ["aria-label", "title", "data-resume"]) {
+        if (source?.hasAttribute(attr)) button.setAttribute(attr, source.getAttribute(attr));
+      }
+    }
     for(const el of filters.elements) {
       const source=doc.querySelector(`#filters [name="${el.name}"]`);
       for(const attr of ["aria-label","placeholder"]){
         if(source?.hasAttribute(attr))el.setAttribute(attr,source.getAttribute(attr));
       }
     }
+    updateTooltips();
   }
   const dialog=$("#confirm");
   if(!dialog.open) dialog.replaceChildren(...doc.querySelector("#confirm").childNodes);
@@ -153,17 +219,16 @@ async function updateLanguage(language) {
     $(".dialog-page").replaceChildren(...doc.querySelector(".dialog-page").childNodes);
     htmx.process($(".dialog-page"));
   }
-  if ($("#menu") || $("#preview")) htmx.trigger(document.body,"selection");
+  if ($("#menu") || (preview && !panel)) htmx.trigger(document.body,"selection");
   if(panel) refresh();
 }
 function pick(id) {
   selected=id||"";
   document.querySelectorAll(".record").forEach(el=>el.classList.toggle("selected",el.dataset.id===selected));
-  document.querySelectorAll("footer [data-action]").forEach(b=>{if(["copy","paste","preview"].includes(b.dataset.action))b.disabled=!selected;});
 }
 function refresh(reset=false) {
   if(!filters)return;
-  if(reset){searchDirty=false;preserveSelection=false;scroller.scrollTop=0;filters.offset.value="0";selected="";}
+  if(reset){closePreview();searchDirty=false;preserveSelection=false;scroller.scrollTop=0;filters.offset.value="0";selected="";}
   window.htmx?.trigger(document.body,"refreshHistory");
 }
 function layout() {
@@ -173,7 +238,6 @@ function layout() {
   r.style.setProperty("--row-height",rangeHeight+"px");r.style.setProperty("--lines",r.dataset.lines);
   r.querySelector(".before").style.height=offset*rangeHeight+"px";
   r.querySelector(".after").style.height=Math.max(0,total-offset-cards.length)*rangeHeight+"px";
-  $("#counter").textContent=en?total+" records":total+" 条记录";
   if (!total) selected="";
   const active=pendingKey==="last"?cards.at(-1):pendingKey==="first"?cards[0]:cards.find(x=>x.dataset.id===selected)||(!preserveSelection || !selected ? cards[0] : null);
   pick(active?.dataset.id || (preserveSelection ? selected : ""));preserveSelection=false;if(pendingKey)active?.scrollIntoView({block:"nearest"});pendingKey="";
@@ -196,6 +260,7 @@ document.addEventListener("htmx:afterSwap", e => {
   decorate();
   if (e.detail.target.id !== "history") return;
   layout();
+  if (previewID && !Array.from(scroller.querySelectorAll(".record")).some(row => row.dataset.id === previewID)) closePreview();
   if (queuedEnter && !searchDirty && e.detail.xhr === historyRequest) {
     queuedEnter=false;
     if(selected)send({action:"paste",id:selected});
@@ -204,13 +269,13 @@ document.addEventListener("htmx:afterSwap", e => {
 document.addEventListener("htmx:responseError",()=>toast(en?"Unable to load local data":"读取本地数据失败"));
 filters?.addEventListener("submit",e=>{e.preventDefault();refresh(true);});
 filters?.addEventListener("input",e=>{searchDirty=true;queuedEnter=false;if(e.isComposing)return;clearTimeout(debounce);debounce=setTimeout(()=>refresh(true),100);});
-filters?.addEventListener("change",()=>{currentTab=filters.tab.value;refresh(true);});
+filters?.addEventListener("change",()=>{currentTab=filters.tab.value;updateTooltips();refresh(true);});
 scroller?.addEventListener("scroll",()=>{
  if (scrollFrame) return;
  scrollFrame=requestAnimationFrame(()=>{
  scrollFrame=0;
   const r=$(".range");if(!r)return;
-  if(hoverPreview){hoverPreview=false;send({action:"closePreview"});}clearTimeout(hoverTimer);
+  closePreview();
   const first=Math.floor(scroller.scrollTop/rangeHeight),offset=Number(r.dataset.offset),count=r.querySelectorAll(".record").length;
   if ((first<offset+2 && offset>0)||(first+Math.ceil(scroller.clientHeight/rangeHeight)>offset+count-3 && offset+count<Number(r.dataset.total))) {
     const next=Math.max(0,first-6);if(next!==Number(filters.offset.value)){filters.offset.value=next;preserveSelection=true;refresh();}
@@ -230,7 +295,7 @@ async function act(b) {
   if(b.dataset.confirm && !(await confirmAction(b.dataset.confirm)))return;
   if(action==="editNote"&&!$("#note")){send({action:"window",window:panel.dataset.menu,id,mode:currentTab});return;}
   if(action==="editNote") {$("#note").hidden=false;$('[data-action="note"]').hidden=false;$("#note").focus();return;}
-  if(action==="preview")hoverPreview=false;
+  if(action==="preview" && panel){openPreview(id);return;}
   if(action==="menu"){send({action:"window",window:panel.dataset.menu,id,mode:currentTab});return;}
   send({action,id,window:b.dataset.window,plain:b.dataset.plain==="true",confirmed:!!b.dataset.confirm,
         field:b.dataset.field,mode:b.dataset.mode||$(".menu")?.dataset.tab||currentTab,value:action==="note"?$("#note").value:b.dataset.value});
@@ -241,6 +306,11 @@ document.addEventListener("click", e=>{
   const row=e.target.closest(".record");if(row){pick(row.dataset.id);if(panel.dataset.click.startsWith("singleClick"))send({action:panel.dataset.click.endsWith("Paste")?"paste":"copy",id:selected});}
 });
 document.addEventListener("dblclick",e=>{
+  if(e.target.closest("#preview") && !e.target.closest("button,select,a,input,textarea")) {
+    const id = preview.querySelector("[data-preview-id]")?.dataset.previewId;
+    if (id) { e.preventDefault(); send({action:"paste", id}); }
+    return;
+  }
   if(e.target.closest("button")||!e.target.closest(".record")||!panel.dataset.click.startsWith("doubleClick"))return;
   send({action:panel.dataset.click.endsWith("Paste")?"paste":"copy",id:activeID(e.target)});
 });
@@ -250,11 +320,31 @@ document.addEventListener("contextmenu",e=>{if(e.target.closest(".record")){e.pr
 document.addEventListener("dragstart",e=>{if(e.target.closest(".record")){e.preventDefault();clearTimeout(hoverTimer);send({action:"drag",id:activeID(e.target)});}});
 document.addEventListener("pointerover",e=>{
   const row=e.target.closest(".record");if(!row||row.contains(e.relatedTarget))return;
-  clearTimeout(hoverTimer);if((row.dataset.kind==="image"?panel.dataset.hoverImage:panel.dataset.hover)==="true")hoverTimer=setTimeout(()=>{hoverPreview=true;send({action:"preview",id:row.dataset.id});},Number(panel.dataset.delay.slice(2)));
+  clearTimeout(hoverTimer);
+  if (row.dataset.id === previewID) { keepPreview(); return; }
+  if ((row.dataset.kind === "image" ? panel.dataset.hoverImage : panel.dataset.hover) === "true") {
+    hoverTimer = setTimeout(() => openPreview(row.dataset.id), Number(panel.dataset.delay.slice(2)));
+  }
 });
-document.addEventListener("pointerout",e=>{const row=e.target.closest(".record");if(row&&!row.contains(e.relatedTarget)){clearTimeout(hoverTimer);if(hoverPreview){hoverPreview=false;send({action:"closePreview"});}}});
+document.addEventListener("pointerout", e => {
+  const row = e.target.closest(".record");
+  if (row && !row.contains(e.relatedTarget)) {
+    clearTimeout(hoverTimer);
+    if (row.dataset.id === previewID) scheduleDismiss();
+  }
+});
+if (panel) {
+  preview.addEventListener("pointerenter", () => { clearTimeout(hoverTimer); keepPreview(); });
+  preview.addEventListener("pointerleave", () => { if (previewID) closePreview(); });
+  panel.addEventListener("pointermove", e => {
+    if (!previewID) return;
+    if (preview.contains(e.target) || e.target.closest(".record")?.dataset.id === previewID) keepPreview();
+    else scheduleDismiss();
+  });
+  panel.addEventListener("pointerleave", () => { clearTimeout(hoverTimer); scheduleDismiss(); });
+}
 function navigate(key){
-  if(key==="Escape"){send({action:"close"});return true;}
+  if(key==="Escape"){if(previewID)closePreview();else send({action:"close"});return true;}
   if(!panel)return false;
   const rows=[...document.querySelectorAll(".record")],idx=rows.findIndex(e=>e.dataset.id===selected);
   if(key==="ArrowDown"||key==="ArrowUp"){
@@ -274,7 +364,7 @@ function navigate(key){
   }
   if(!selected)return false;
   if(key==="Enter"){send({action:"paste",id:selected});return true;}
-  if(key===" "&&panel.dataset.space==="true"){send({action:"togglePreview",id:selected});return true;}
+  if(key===" "&&panel.dataset.space==="true"){if(previewID===selected)closePreview();else openPreview(selected);return true;}
   if(key==="Delete"||key==="Backspace"){confirmAction(en?"Delete this record?":"删除这条记录？").then(ok=>{if(ok)send({action:"delete",id:selected,confirmed:true,mode:currentTab});});return true;}
   return false;
 }
@@ -287,7 +377,8 @@ document.addEventListener("keydown",e=>{if(panel && !e.isComposing && !$("#confi
   if(e.target.closest("button,a") && ["Enter"," "].includes(e.key))return;
   if(editing(e.target)&&!(e.target===filters?.q&&["ArrowDown","ArrowUp","Escape","Enter"].includes(e.key)))return;if(navigate(e.key))e.preventDefault();});
 document.addEventListener("change",e=>{
-  const el=e.target;if(el.id==="preview-mode"){htmx.ajax("GET","/fragments/preview?mode="+encodeURIComponent(el.value),{target:"#preview",swap:"innerHTML"});return;}
+  const el=e.target;if(el.id==="preview-mode" && panel){loadPreview(el.value);return;}
+  if(el.id==="preview-mode"){htmx.ajax("GET","/fragments/preview?mode="+encodeURIComponent(el.value),{target:"#preview",swap:"innerHTML"});return;}
   if(!el.dataset.setting || !el.reportValidity())return;
   let value=el.type==="checkbox"?el.checked:el.type==="number"?Number(el.value):el.value;
   if(el.dataset.list)value=el.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
@@ -303,15 +394,7 @@ document.addEventListener("submit",async e=>{
   send({...values,action:form.dataset.command,id:form.dataset.id,flag:values.flag==="on",confirmed:true});
   if(form.password)form.password.value="";
 });
-if(panel){
-  const header=panel.querySelector("header"),footer=panel.querySelector("footer");
-  const inset=new ResizeObserver(()=>{
-    panel.style.setProperty("--top-space",(header.offsetHeight+20)+"px");
-    panel.style.setProperty("--bottom-space",(footer.offsetHeight+20)+"px");
-  });
-  inset.observe(header);inset.observe(footer);
-}
-const floating = $("#preview") || $("#menu");
+const floating = !panel && (preview || $("#menu"));
 const geometry = new ResizeObserver(() => {
   const bounds = (floating.querySelector(".menu") || floating).getBoundingClientRect();
   send({action:"geometry", rect:{x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height}});

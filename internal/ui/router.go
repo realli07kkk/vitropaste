@@ -163,6 +163,9 @@ func (r *Router) detail(w http.ResponseWriter, q *http.Request, label shell.Wind
 	r.render(w, q, label, func(s pages.Screen, d *library.Data) (templ.Component, error) {
 		m := pages.Detail{Screen: s, Tab: r.session.SelectionTab, Mode: q.URL.Query().Get("mode")}
 		id := r.session.Selected()
+		if requested := q.URL.Query().Get("id"); label == shell.Preview && requested != "" && q.URL.Query().Get("reveal") != "1" {
+			id = requested
+		}
 		if id != "" {
 			i, err := d.Store.Item(q.Context(), id)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {

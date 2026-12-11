@@ -137,8 +137,6 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 				if err != nil {
 					w.app.report(w, err)
 				}
-			case "closePreview":
-				win32.ShowWindow(w.app.preview.hwnd, win32.SW_HIDE)
 			case "drag":
 				p, err := w.app.session.DragPayload(context.Background(), m.ID)
 				if err == nil {
@@ -206,14 +204,14 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 				win32.SendMessage(w.hwnd, win32.WM_NCLBUTTONDOWN, uintptr(win32.HTCAPTION), 0)
 			case "geometry":
 				w.SyncPreviewGlass(m.Rect, shell.PreviewRadius)
-			case "togglePreview":
-				if win32.IsWindowVisible(w.app.preview.hwnd) != 0 {
-					win32.ShowWindow(w.app.preview.hwnd, win32.SW_HIDE)
-				} else {
-					w.app.show(w.app.preview)
-				}
+			case "selectPreview":
+				w.app.session.Select(m.ID)
 			case "preview":
-				w.app.show(w.app.preview)
+				if w.label == shell.ContextMenu {
+					win32.ShowWindow(w.hwnd, win32.SW_HIDE)
+				}
+				data, _ := json.Marshal(m.ID)
+				w.app.clipboard.Emit(shell.Clipboard, "openPreview", data)
 			case "window":
 				w.app.show(w.app.byLabel(m.Window))
 			case "editBegin":
