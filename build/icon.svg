@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Base squircle background -->
+    <linearGradient id="bg" x1="140" y1="100" x2="884" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FAFBFD"/>
+      <stop offset="52%" stop-color="#E7ECF3"/>
+      <stop offset="100%" stop-color="#D4DCE7"/>
+    </linearGradient>
+    <radialGradient id="spec" cx="26%" cy="18%" r="62%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.92"/>
+      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="160" y1="100" x2="860" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/>
+      <stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#94A3B8" stop-opacity="0.42"/>
+    </linearGradient>
+
+    <!-- Back dark frosted glass sheet -->
+    <linearGradient id="back" x1="250" y1="240" x2="620" y2="700" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6B7788"/>
+      <stop offset="55%" stop-color="#4B5668"/>
+      <stop offset="100%" stop-color="#374151"/>
+    </linearGradient>
+    <linearGradient id="back-rim" x1="250" y1="240" x2="620" y2="700" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.52"/>
+      <stop offset="100%" stop-color="#1E293B" stop-opacity="0.30"/>
+    </linearGradient>
+
+    <!-- Front frosted glass sheet -->
+    <linearGradient id="front" x1="380" y1="316" x2="770" y2="788" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"/>
+      <stop offset="55%" stop-color="#F6F9FD" stop-opacity="0.90"/>
+      <stop offset="100%" stop-color="#E7EEF7" stop-opacity="0.86"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="370" y1="310" x2="660" y2="620" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.65"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="front-rim" x1="380" y1="316" x2="770" y2="788" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="1"/>
+      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#94A3B8" stop-opacity="0.45"/>
+    </linearGradient>
+
+    <!-- Accent selection pill -->
+    <linearGradient id="pill" x1="424" y1="388" x2="730" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#007AFF" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#0A84FF" stop-opacity="0.10"/>
+    </linearGradient>
+
+    <clipPath id="squircle-clip">
+      <path d="M 337 100 L 687 100 C 858 100 924 166 924 337 L 924 687 C 924 858 858 924 687 924 L 337 924 C 166 924 100 858 100 687 L 100 337 C 100 166 166 100 337 100 Z"/>
+    </clipPath>
+    <clipPath id="front-clip">
+      <rect x="380" y="316" width="394" height="466" rx="64"/>
+    </clipPath>
+
+    <filter id="base-shadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#0F172A" flood-opacity="0.16"/>
+    </filter>
+    <filter id="back-shadow" x="-25%" y="-20%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="20" stdDeviation="22" flood-color="#0F172A" flood-opacity="0.20"/>
+    </filter>
+    <filter id="front-shadow" x="-25%" y="-20%" width="150%" height="150%">
+      <feDropShadow dx="-8" dy="24" stdDeviation="26" flood-color="#0F172A" flood-opacity="0.22"/>
+    </filter>
+  </defs>
+
+  <!-- Squircle Base -->
+  <g filter="url(#base-shadow)">
+    <path d="M 337 100 L 687 100 C 858 100 924 166 924 337 L 924 687 C 924 858 858 924 687 924 L 337 924 C 166 924 100 858 100 687 L 100 337 C 100 166 166 100 337 100 Z" fill="url(#bg)"/>
+  </g>
+  <g clip-path="url(#squircle-clip)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#spec)"/>
+    <!-- Subtle inner specular rim -->
+    <path d="M 337 103 L 687 103 C 856 103 921 168 921 337 L 921 687 C 921 856 856 921 687 921 L 337 921 C 168 921 103 856 103 687 L 103 337 C 103 168 168 103 337 103 Z" fill="none" stroke="url(#rim)" stroke-width="5"/>
+  </g>
+
+  <!-- Back Sheet -->
+  <g filter="url(#back-shadow)">
+    <rect x="250" y="242" width="380" height="456" rx="64" fill="url(#back)"/>
+    <rect x="252.5" y="244.5" width="375" height="451" rx="61.5" fill="none" stroke="url(#back-rim)" stroke-width="4"/>
+    <!-- Subtle lines on back sheet -->
+    <rect x="306" y="324" width="166" height="20" rx="10" fill="#FFFFFF" fill-opacity="0.28"/>
+    <rect x="306" y="370" width="118" height="16" rx="8" fill="#FFFFFF" fill-opacity="0.16"/>
+  </g>
+
+  <!-- Front Liquid Glass Sheet -->
+  <g filter="url(#front-shadow)">
+    <rect x="380" y="316" width="394" height="466" rx="64" fill="url(#front)"/>
+  </g>
+  <g clip-path="url(#front-clip)">
+    <!-- Optical diagonal reflection -->
+    <polygon points="360,316 640,316 420,660 360,660" fill="url(#sheen)"/>
+    <!-- Highlighted selected row (VitroPaste signature glass highlight) -->
+    <rect x="424" y="388" width="306" height="92" rx="26" fill="url(#pill)" stroke="#007AFF" stroke-opacity="0.22" stroke-width="2.5"/>
+    <rect x="448" y="412" width="12" height="44" rx="6" fill="#007AFF"/>
+    <rect x="480" y="424" width="194" height="20" rx="10" fill="#007AFF" fill-opacity="0.88"/>
+
+    <!-- Minimalist neutral history rows -->
+    <rect x="444" y="524" width="256" height="22" rx="11" fill="#334155" fill-opacity="0.34"/>
+    <rect x="444" y="572" width="188" height="18" rx="9" fill="#475569" fill-opacity="0.20"/>
+    <line x1="444" y1="622" x2="710" y2="622" stroke="#64748B" stroke-opacity="0.16" stroke-width="2.5"/>
+    <rect x="444" y="654" width="222" height="20" rx="10" fill="#334155" fill-opacity="0.24"/>
+    <rect x="444" y="694" width="144" height="16" rx="8" fill="#475569" fill-opacity="0.15"/>
+  </g>
+  <!-- Crisp glass rim on front sheet -->
+  <rect x="382" y="318" width="390" height="462" rx="62" fill="none" stroke="url(#front-rim)" stroke-width="4.5"/>
+</svg>

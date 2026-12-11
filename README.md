@@ -1,3 +1,5 @@
+<img src="build/icon.svg" alt="VitroPaste" width="96" height="96">
+
 # VitroPaste
 
 VitroPaste 0.1.2 是一款本地剪贴板管理器，支持 macOS 和 Windows。呼出无色玻璃面板可以查找、预览、复制和粘贴历史记录。支持纯文本、HTML、RTF、图片和文件列表，以及中文、全拼和首字母检索。
@@ -38,7 +40,7 @@ CGO_ENABLED=0 go test -run '^$' -bench BenchmarkSearch50k ./internal/storage
 
 发布方可在构建时注入 `VITROPASTE_UPDATE_PUBLIC_KEY`（Base64 Ed25519 公钥），以及 `VITROPASTE_STABLE_URL`、`VITROPASTE_BETA_URL`、`VITROPASTE_NIGHTLY_URL`。HTTPS 清单中的 `payload` 包含 `version`、`notes` 和按 `darwin-arm64` 等目标标识组织的 `assets`（各含 `url`、`sha256`）。`signature` 为对原始 payload JSON 字节签名后的 Base64 值。验证签名后才接受新版，下载和打开安装器均会验证摘要。
 
-重新生成 Windows 资源时，先运行 `go run build/icon.go build`，再用 rsrc v0.10.2 对 amd64 与 arm64 分别执行 `rsrc -arch <arch> -manifest build/vitropaste.manifest -ico build/icon.ico -o cmd/vitropaste/rsrc_windows_<arch>.syso`。
+应用图标源文件为 `build/icon.svg`。更新图标时，先将 `build/icon.svg` 栅格化为 1024×1024 透明背景的 `build/icon.png`，再运行 `go run build/icon.go build cmd/vitropaste` 重新生成 `build/icon.ico` 及 Windows 资源对象 `cmd/vitropaste/rsrc_windows_{amd64,arm64}.syso`。
 
 ### 首版验收
 
