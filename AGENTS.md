@@ -20,6 +20,7 @@
 ## 构建与验证
 
 - Go 版本以 `go.mod` 为准。保持 `CGO_ENABLED=0`，Makefile 已设置该变量。
+- `dist/` 根目录只保留最新一套标准发布产物。复测用临时目录构建，验包后更新根目录对应产物及 `SHA256SUMS`，交付链接指向根目录。
 - 修改 `screens.templ` 后执行 `make generate`，将生成的 `screens_templ.go` 一并提交。直接编辑生成文件的改动会在下次生成时丢失。
 - 提交前运行 `make check`。它交叉编译 macOS 和 Windows 的 amd64、arm64 四个目标，并在当前主机执行 `go vet` 和单元测试。
 - 改动原生剪贴板时，可在 macOS 桌面会话运行 `VITROPASTE_NATIVE_TEST=1 CGO_ENABLED=0 go test -count=1 ./internal/platform/darwin`。测试使用独立命名剪贴板。涉及窗口命中、拖动、缩放或系统授权时，交付说明应区分已编译的平台和实际运行过的平台。

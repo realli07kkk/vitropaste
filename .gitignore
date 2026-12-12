@@ -34,3 +34,5 @@ go.work.sum
 # .vscode/
 
 /dist/
+
+.DS_Store

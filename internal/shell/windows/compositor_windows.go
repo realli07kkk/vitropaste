@@ -79,16 +79,17 @@ func windowShadowPadding(label shell.WindowLabel) shadowPadding {
 
 type scene struct {
 	label           shell.WindowLabel
+	hwnd            win32.HWND
 	compositor      *winrt.ICompositor
-	hostBackdrop    *winrt.ICompositionBrush
 	glassSprite     *winrt.ISpriteVisual
+	tintVisual      *winrt.IVisual
 	blurDPI         float32
 	shadowDPI       float32
-	backdropUsed    bool
-	brushSet        bool
+	material        string
+	policy          string
+	materialChanged func()
 	dark            bool
 	tint            *winrt.ICompositionColorBrush
-	tintBrush       *winrt.ICompositionBrush
 	shadowRoot      *winrt.IVisual
 	ambientVisual   *winrt.IVisual
 	contactVisual   *winrt.IVisual
@@ -127,20 +128,24 @@ func compositor() *winrt.ICompositor {
 	defer instance.Release()
 	return qi[winrt.ICompositor](instance, &winrt.IID_ICompositor)
 }
-func newScene(c *winrt.ICompositor, hwnd, shadowHwnd win32.HWND, backdrop bool, label shell.WindowLabel) *scene {
+func newScene(c *winrt.ICompositor, hwnd, shadowHwnd win32.HWND, label shell.WindowLabel) *scene {
 	id := syscall.GUID{Data1: 0x29e691fa, Data2: 0x4567, Data3: 0x4dca, Data4: [8]byte{0xb3, 0x19, 0xd0, 0xf2, 0x07, 0xeb, 0x68, 0x07}}
 	interop := qi[win32.IUnknown](c, &id)
 	target := create[win32.IInspectable]("CreateDesktopWindowTarget", (*interop.LpVtbl)[3], interop, uintptr(hwnd), 0)
 	root := create[winrt.IContainerVisual]("CreateContainerVisual", c.Vtbl().CreateContainerVisual, c)
 	web := create[winrt.IContainerVisual]("CreateContainerVisual", c.Vtbl().CreateContainerVisual, c)
 	sprite := create[winrt.ISpriteVisual]("CreateSpriteVisual", c.Vtbl().CreateSpriteVisual, c)
+	wash := create[winrt.ISpriteVisual]("Create tint visual", c.Vtbl().CreateSpriteVisual, c)
 	tint := create[winrt.ICompositionColorBrush]("Create tint", c.Vtbl().CreateColorBrushWithColor, c, lightFallbackColor)
+	tintBrush := qi[winrt.ICompositionBrush](tint, &winrt.IID_ICompositionBrush)
+	check("Put_Brush tint visual", int32(syscallCall2(wash.Vtbl().Put_Brush, ptr(wash), ptr(tintBrush))))
 	s := &scene{
 		label:       label,
+		hwnd:        hwnd,
 		compositor:  c,
 		glassSprite: sprite,
 		tint:        tint,
-		tintBrush:   qi[winrt.ICompositionBrush](tint, &winrt.IID_ICompositionBrush),
+		tintVisual:  qi[winrt.IVisual](wash, &winrt.IID_IVisual),
 		webTarget:   web,
 		root:        qi[winrt.IVisual](root, &winrt.IID_IVisual),
 		glass:       qi[winrt.IVisual](sprite, &winrt.IID_IVisual),
@@ -148,20 +153,13 @@ func newScene(c *winrt.ICompositor, hwnd, shadowHwnd win32.HWND, backdrop bool, 
 	qi[winrt.ICompositionTarget](target, &winrt.IID_ICompositionTarget).Put_Root(s.root)
 	children := root.Get_Children()
 	children.InsertAtBottom(s.glass)
+	// 着色放在背景的子视觉上，跟随同一圆角裁切，WebView 和文字不参与混色。
+	qi[winrt.IContainerVisual](sprite, &winrt.IID_IContainerVisual).Get_Children().InsertAtTop(s.tintVisual)
 	s.web = qi[winrt.IVisual](web, &winrt.IID_IVisual)
 	children.InsertAtTop(s.web)
 	dpi := float32(win32.GetDpiForWindow(hwnd)) / 96
 	if dpi <= 0 {
 		dpi = 1
-	}
-	if backdrop {
-		c3 := qi[winrt.ICompositor3](c, &winrt.IID_ICompositor3)
-		var host *winrt.ICompositionBackdropBrush
-		hr, _, _ := syscall.SyscallN(c3.Vtbl().CreateHostBackdropBrush, ptr(c3), uintptr(unsafe.Pointer(&host)))
-		if int32(hr) >= 0 && host != nil {
-			com.AddToScope(host)
-			s.hostBackdrop = qi[winrt.ICompositionBrush](host, &winrt.IID_ICompositionBrush)
-		}
 	}
 	s.applyBrush(dpi, true)
 	c5 := qi[winrt.ICompositor5](c, &winrt.IID_ICompositor5)
@@ -245,45 +243,76 @@ func syscallCall2(fn, a1, a2 uintptr) uintptr {
 	hr, _, _ := syscall.SyscallN(fn, a1, a2)
 	return hr
 }
+
+const (
+	materialVibrancy = "vibrancy"
+	materialBlur     = "blur"
+	materialSolid    = "solid"
+)
+
+var dwmSetWindowAttribute = windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute")
+
+func (s *scene) paintBackdrop(brush *winrt.ICompositionBrush, light, dark uintptr) {
+	color := light
+	if s.dark {
+		color = dark
+	}
+	check("Put_Color backdrop tint", int32(syscallCall2(s.tint.Vtbl().Put_Color, ptr(s.tint), color)))
+	check("Put_Brush backdrop", int32(syscallCall2(s.glassSprite.Vtbl().Put_Brush, ptr(s.glassSprite), ptr(brush))))
+}
+
+func (s *scene) attachLiveBackdrop(dpi float32) string {
+	const useHostBackdropBrush = 17 // DWMWA_USE_HOSTBACKDROPBRUSH
+	enabled := int32(1)
+	hr, _, _ := dwmSetWindowAttribute.Call(uintptr(s.hwnd), useHostBackdropBrush, ptr(&enabled), unsafe.Sizeof(enabled))
+	check("DWMWA_USE_HOSTBACKDROPBRUSH", int32(hr))
+	c3 := qi[winrt.ICompositor3](s.compositor, &winrt.IID_ICompositor3)
+	host := create[winrt.ICompositionBackdropBrush]("CreateHostBackdropBrush", c3.Vtbl().CreateHostBackdropBrush, c3)
+	source := qi[winrt.ICompositionBrush](host, &winrt.IID_ICompositionBrush)
+
+	err := checked(func() {
+		s.paintBackdrop(glassEffect(s.compositor, source, dpi, s.dark, true), lightTintColor, darkTintColor)
+	})
+	if err == nil {
+		return materialVibrancy
+	}
+	slog.Warn("backdrop vibrancy unavailable", "window", s.label, "error", err)
+	s.paintBackdrop(glassEffect(s.compositor, source, dpi, s.dark, false), lightBlurTintColor, darkBlurTintColor)
+	return materialBlur
+}
+
 func (s *scene) applyBrush(dpi float32, force bool) {
 	if dpi <= 0 {
 		dpi = 1
 	}
-	wantBackdrop := s.hostBackdrop != nil && hostBackdropActive()
-	if wantBackdrop {
-		tintColor := lightTintColor
-		if s.dark {
-			tintColor = darkTintColor
-		}
-		syscall.SyscallN(s.tint.Vtbl().Put_Color, ptr(s.tint), tintColor)
-		if !s.backdropUsed || !s.brushSet || force || s.blurDPI != dpi {
-			if err := checked(func() {
-				com.WithScope(func() {
-					brush, _ := glassEffect(s.compositor, s.hostBackdrop, dpi, s.dark, s.tint)
-					s.glassSprite.Put_Brush(brush)
-				})
-			}); err != nil {
-				slog.Warn("backdrop vibrancy glass unavailable, falling back", "error", err)
-				wantBackdrop = false
-			} else {
-				s.backdropUsed = true
-				s.brushSet = true
-				s.blurDPI = dpi
-			}
+	policy := backdropPolicy()
+	if !force && s.material != "" && dpi == s.blurDPI && policy == s.policy {
+		return
+	}
+	mode := materialSolid
+	if policy == "" {
+		err := checked(func() {
+			com.WithScope(func() {
+				mode = s.attachLiveBackdrop(dpi)
+			})
+		})
+		if err != nil {
+			slog.Warn("live backdrop unavailable", "window", s.label, "error", err)
 		}
 	}
-	if !wantBackdrop {
-		fallbackColor := lightFallbackColor
-		if s.dark {
-			fallbackColor = darkFallbackColor
+	if mode == materialSolid {
+		if err := checked(func() { s.paintBackdrop(nil, lightFallbackColor, darkFallbackColor) }); err != nil {
+			slog.Error("cannot apply solid backdrop", "window", s.label, "error", err)
+			mode = ""
 		}
-		syscall.SyscallN(s.tint.Vtbl().Put_Color, ptr(s.tint), fallbackColor)
-		if s.backdropUsed || !s.brushSet {
-			s.glassSprite.Put_Brush(s.tintBrush)
-			s.backdropUsed = false
-			s.brushSet = true
+	}
+	changed := mode != s.material || policy != s.policy
+	s.material, s.policy, s.blurDPI = mode, policy, dpi
+	if changed {
+		slog.Info("window backdrop", "window", s.label, "mode", mode, "policy", policy, "dark", s.dark, "scale", dpi)
+		if s.materialChanged != nil {
+			s.materialChanged()
 		}
-		s.blurDPI = dpi
 	}
 }
 func (s *scene) updateShadowDPI(dpi float32) {
@@ -329,6 +358,7 @@ func (s *scene) place(r shell.Rect, radius, scale float64) {
 	s.setGeometrySize(s.geometry, size)
 	s.setRadius(s.geometry, winrt.Vector2{X: rad, Y: rad})
 	s.setSize(s.glass, size)
+	s.setSize(s.tintVisual, size)
 	s.setOffset(s.glass, offset)
 	s.glass.Put_IsVisible(true)
 	if s.ambientVisual == nil || s.contactVisual == nil {

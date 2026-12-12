@@ -177,7 +177,8 @@ func Defaults(locale string) Settings {
 			Content: Content{FetchLinkMetadata: true, AutoPaste: "doubleClickPaste", MiddleClick: "disabled", ShowOriginalPreview: true, DeleteConfirm: true, DeleteFavoriteConfirm: true, DeletePinnedConfirm: true, DeleteFavoriteItemsOnlyInFavoriteGroup: true, UpdateOnReuse: true, Sort: "updatedAtDesc", ItemActions: []string{"copy", "star", "pinItem", "delete"}, ItemActionOrder: slices.Clone(actions)},
 			Display: Display{TextMaxLines: 3, ImageMaxHeight: 64, FileMaxCount: 3}, History: History{Retention: Retention{Unit: "forever"}},
 			Search: Search{ClearOnHide: true}, Window: Window{Position: "center", ScrollToTopOnOpen: true, SelectRangeOnOpen: "preserve", SelectCategoryOnOpen: "preserve", SelectGroupOnOpen: "preserve", LightweightMode: true, IdleDestroySeconds: 60},
-			Preview: Preview{HoverDelayMS: "ms500", ImageHoverEnabled: true, SpaceEnabled: true},
+			Preview:  Preview{HoverDelayMS: "ms500", ImageHoverEnabled: true, SpaceEnabled: true},
+			Feedback: Feedback{CopySound: true},
 		},
 	}
 }

@@ -196,6 +196,7 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 					target.appearance()
 				}
 			case "ready":
+				w.publishBackdrop()
 				if w.label == shell.Update {
 					v, _ := json.Marshal(w.app.session.UpdateStatus())
 					w.Emit(w.label, "release", v)
@@ -271,6 +272,12 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 		})
 	}, true)
 	check("WebMessageReceived", int32(w.view.Add_WebMessageReceived(messages, &token)))
+}
+func (w *window) publishBackdrop() {
+	if w.view != nil {
+		live, _ := json.Marshal(w.material == materialVibrancy || w.material == materialBlur)
+		w.Emit(w.label, "liveBackdrop", live)
+	}
 }
 func (w *window) appearance() {
 	if w.view == nil {

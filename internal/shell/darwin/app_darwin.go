@@ -76,6 +76,7 @@ func Run(start desktop.Startup) error {
 		if err != nil {
 			return
 		}
+		a.session.StartClipboard(a.board)
 		a.input, err = native.NewInput()
 		if err != nil {
 			return

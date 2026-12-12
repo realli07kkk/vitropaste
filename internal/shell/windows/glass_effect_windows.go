@@ -32,13 +32,14 @@ var (
 	gaussianBlur = guid("{1FEB6D69-2FE6-4AC9-8C58-1D7F93E7A6A5}")
 	saturation   = guid("{5CB2D9CF-327D-459F-A0CE-40C0B2086BF7}")
 	colorMatrix  = guid("{921F03D6-641C-47DF-852D-B4BB6153AE11}")
-	composite    = guid("{48FC9F51-F6AC-48F1-8B58-3B28AC46F76D}")
 )
 
 // WinRT Color 按 A、R、G、B 排列，小端低字节为 alpha。
 const (
-	lightTintColor     = uintptr(0xfefcf924) // rgba(249, 252, 254, 0.14)
-	darkTintColor      = uintptr(0x241d1b2e) // rgba(27, 29, 36, 0.18)
+	lightTintColor     = uintptr(0xfefcf91a) // rgba(249, 252, 254, 0.10)
+	darkTintColor      = uintptr(0x241d1b1f) // rgba(27, 29, 36, 0.12)
+	lightBlurTintColor = uintptr(0xfefcf980) // 基础模糊用 50% 亮雾保证黑底可读
+	darkBlurTintColor  = uintptr(0x241d1b9e) // 深色基础模糊用 62% 暗雾保证白底可读
 	lightFallbackColor = uintptr(0xf2eae6ff) // rgb(230, 234, 242) 冷银玻璃雾底，避免 96% 纯白压平层次与未模糊文字重影
 	darkFallbackColor  = uintptr(0x2b2421ff) // rgb(33, 36, 43) 炭灰雾底
 	lightAmbientShadow = uintptr(0x00000038) // rgba(0, 0, 0, 0.22)
@@ -54,41 +55,41 @@ func blurSigma(dpi float32) float32 {
 	return min(max(30*dpi, 24), 72)
 }
 
-// hostBackdropActive 检查当前会话是否支持实时桌面背景透明采样。
+// backdropPolicy 返回当前会话禁止背景采样的原因，空字符串表示允许尝试。
 // RDP 远程会话或系统关闭透明效果时，DWM 仍可能对 HostBackdrop 返回 S_OK 但输出纯黑，
 // 需主动切到高质感柔雾底板，避免浅色模式被黑底混成灰暗泥色。
-func hostBackdropActive() bool {
+func backdropPolicy() string {
 	if remote, _ := win32.GetSystemMetrics(win32.SM_REMOTESESSION); remote != 0 {
-		return false
+		return "remote-session"
 	}
 	k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, registry.QUERY_VALUE)
 	if err == nil {
 		defer k.Close()
 		if v, _, err := k.GetIntegerValue("EnableTransparency"); err == nil && v == 0 {
-			return false
+			return "transparency-disabled"
 		}
 	}
-	return true
+	return ""
 }
 
 // vibrancyMatrix 将模糊提鲜后的背景线性压缩映射到高/低亮度安全区（与 macOS Vibrancy 同源），
-// 在保留 ~30% 实时背景透光感的同时，确保纯黑或纯白背景下都不失真发灰或死白。
+// 增大背景对输出的贡献，同时为正文保留对比度。Alpha 固定为 1，避免模糊层后方透出原文。
 func vibrancyMatrix(dark bool) [20]float32 {
 	if dark {
 		return [20]float32{
-			0.36, 0, 0, 0,
-			0, 0.36, 0, 0,
-			0, 0, 0.36, 0,
+			0.46, 0, 0, 0,
+			0, 0.46, 0, 0,
+			0, 0, 0.46, 0,
 			0, 0, 0, 0,
-			0.085, 0.09, 0.11, 1,
+			0.04, 0.045, 0.06, 1,
 		}
 	}
 	return [20]float32{
-		0.42, 0, 0, 0,
-		0, 0.42, 0, 0,
-		0, 0, 0.42, 0,
+		0.56, 0, 0, 0,
+		0, 0.56, 0, 0,
+		0, 0, 0.56, 0,
 		0, 0, 0, 0,
-		0.58, 0.59, 0.61, 1,
+		0.44, 0.45, 0.46, 1,
 	}
 }
 
@@ -212,13 +213,7 @@ func factory[T any](class string, iid *syscall.GUID) *T {
 	com.GetContext().GetCurrentScope().Add(unsafe.Pointer(p))
 	return p
 }
-func glassEffect(
-	c *winrt.ICompositor,
-	host *winrt.ICompositionBrush,
-	dpi float32,
-	dark bool,
-	tint *winrt.ICompositionColorBrush,
-) (*winrt.ICompositionBrush, *winrt.ICompositionColorBrush) {
+func glassEffect(c *winrt.ICompositor, host *winrt.ICompositionBrush, dpi float32, dark, vibrancy bool) *winrt.ICompositionBrush {
 	box := factory[winrt.IPropertyValueStatics]("Windows.Foundation.PropertyValue", &winrt.IID_IPropertyValueStatics)
 	uintValue := func(n uintptr) *win32.IUnknown {
 		v := create[win32.IUnknown]("CreateUInt32", box.Vtbl().CreateUInt32, box, n)
@@ -249,39 +244,28 @@ func glassEffect(
 		return qi[win32.IUnknown](value, &winrt.IID_IPropertyValue)
 	}
 	param := factory[winrt.ICompositionEffectSourceParameterFactory]("Windows.UI.Composition.CompositionEffectSourceParameter", &winrt.IID_ICompositionEffectSourceParameterFactory)
-	source := func(name string) *win32.IUnknown {
-		h := winrt.NewHStr(name)
-		p := create[winrt.ICompositionEffectSourceParameter]("Create source parameter", param.Vtbl().Create, param, h.Ptr)
-		runtime.KeepAlive(h)
-		return qi[win32.IUnknown](p, &iidSource)
+	name := winrt.NewHStr("Backdrop")
+	p := create[winrt.ICompositionEffectSourceParameter]("Create source parameter", param.Vtbl().Create, param, name.Ptr)
+	stage := effect(gaussianBlur, []*win32.IUnknown{floatValue(blurSigma(dpi)), uintValue(1), uintValue(1)}, qi[win32.IUnknown](p, &iidSource))
+	if vibrancy {
+		sat := float32(1.85)
+		if dark {
+			sat = 1.75
+		}
+		stage = effect(saturation, []*win32.IUnknown{floatValue(sat)}, stage)
+		stage = effect(colorMatrix, []*win32.IUnknown{
+			matrixValue(vibrancyMatrix(dark)),
+			uintValue(1), // D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED
+			boolValue(true),
+		}, stage)
 	}
-	sat := float32(1.85)
-	if dark {
-		sat = 1.75
-	}
-	stage := effect(gaussianBlur, []*win32.IUnknown{floatValue(blurSigma(dpi)), uintValue(1), uintValue(1)}, source("Backdrop"))
-	stage = effect(saturation, []*win32.IUnknown{floatValue(sat)}, stage)
-	stage = effect(colorMatrix, []*win32.IUnknown{matrixValue(vibrancyMatrix(dark)), uintValue(0), boolValue(true)}, stage)
-	top := effect(composite, []*win32.IUnknown{uintValue(0)}, stage, source("Tint"))
-	f := create[winrt.ICompositionEffectFactory]("CreateEffectFactory", c.Vtbl().CreateEffectFactory, c, ptr(top))
+	f := create[winrt.ICompositionEffectFactory]("CreateEffectFactory", c.Vtbl().CreateEffectFactory, c, ptr(stage))
 	check("Composition effect graph", f.Get_ExtendedError().Value)
 	b := create[winrt.ICompositionEffectBrush]("CreateBrush", f.Vtbl().CreateBrush, f)
-	if tint == nil {
-		color := lightTintColor
-		if dark {
-			color = darkTintColor
-		}
-		tint = create[winrt.ICompositionColorBrush]("Create tint", c.Vtbl().CreateColorBrushWithColor, c, color)
-	}
-	bind := func(name string, brush *winrt.ICompositionBrush) {
-		h := winrt.NewHStr(name)
-		hr, _, _ := syscall.SyscallN(b.Vtbl().SetSourceParameter, ptr(b), h.Ptr, ptr(brush))
-		runtime.KeepAlive(h)
-		check("SetSourceParameter "+name, int32(hr))
-	}
-	bind("Backdrop", host)
-	bind("Tint", qi[winrt.ICompositionBrush](tint, &winrt.IID_ICompositionBrush))
-	return qi[winrt.ICompositionBrush](b, &winrt.IID_ICompositionBrush), tint
+	hr, _, _ := syscall.SyscallN(b.Vtbl().SetSourceParameter, ptr(b), name.Ptr, ptr(host))
+	runtime.KeepAlive(name)
+	check("SetSourceParameter Backdrop", int32(hr))
+	return qi[winrt.ICompositionBrush](b, &winrt.IID_ICompositionBrush)
 }
 func (s *scene) setTint(dark bool) {
 	changed := s.dark != dark

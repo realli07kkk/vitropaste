@@ -91,6 +91,7 @@ function keepPreview() {
   dismissTimer = null;
 }
 function receive({name,payload}) {
+  if (name === "liveBackdrop") root.dataset.liveBackdrop = String(payload === true);
   if (name === "appearance") theme(payload);
   if (name === "notice") toast(String(payload));
   if (["pastePermission","permissionResult","pasteDenied"].includes(name)) {

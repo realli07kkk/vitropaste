@@ -21,17 +21,39 @@ import (
 )
 
 type Engine struct {
-	Library        *library.Library
-	mu             sync.Mutex
-	guard          clipboard.WritebackGuard
-	pluginSequence uint64
-	pluginImage    string
-	links          linkQueue
-	paused         atomic.Bool
+	Library         *library.Library
+	mu              sync.Mutex
+	guard           clipboard.WritebackGuard
+	initialSequence *uint64
+	playCopySound   func()
+	pluginSequence  uint64
+	pluginImage     string
+	links           linkQueue
+	paused          atomic.Bool
 }
 
 func (e *Engine) Paused() bool { return e.paused.Load() }
 func (e *Engine) Pause(v bool) { e.paused.Store(v) }
+
+// StartClipboard 保留启动时的剪贴板内容供首次采集，只有之后的复制才发声。
+func (e *Engine) StartClipboard(b platform.Board) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	seq := b.Sequence()
+	e.initialSequence = &seq
+}
+
+func (e *Engine) copyFeedback(feedback settings.Feedback) {
+	if !feedback.CopySound {
+		return
+	}
+	play := e.playCopySound
+	if play == nil {
+		play = sound.Play
+	}
+	play()
+}
+
 func (e *Engine) Settings() settings.Settings {
 	var cfg settings.Settings
 	e.Library.With(func(d *library.Data) error { cfg = d.Settings.Snapshot(); return nil })
@@ -52,6 +74,8 @@ func (e *Engine) Capture(ctx context.Context, b platform.Board) (result storage.
 		return result, nil
 	}
 	seq := b.Sequence()
+	initial := e.initialSequence != nil && *e.initialSequence == seq
+	e.initialSequence = nil
 	ownImage := e.pluginImage
 	if seq != e.pluginSequence {
 		ownImage = ""
@@ -115,14 +139,14 @@ func (e *Engine) Capture(ctx context.Context, b platform.Board) (result storage.
 		entry.Sensitive = entry.Sensitive || p.Concealed
 		cacheIcons(ctx, d, b, p, origin)
 		result, err = d.Store.Record(ctx, entry, origin)
+		if err == nil && result.ID != "" && !initial {
+			e.copyFeedback(cfg.Clipboard.Feedback)
+		}
 		if err == nil && cfg.Clipboard.Content.FetchLinkMetadata && !entry.Sensitive && entry.Kind == clipboard.Text && entry.SearchText != nil && len(*entry.SearchText) <= 8192 && clipboard.SemanticKind(entry.SubKind, *entry.SearchText) == "url" {
 			e.QueueLink(d.Generation, result.ID)
 		}
 		return err
 	})
-	if err == nil && result.ID != "" && e.Settings().Clipboard.Feedback.CopySound {
-		sound.Play()
-	}
 	return result, err
 }
 func (e *Engine) Write(ctx context.Context, b platform.Board, id string, plain bool) error {
@@ -153,9 +177,7 @@ func (e *Engine) Write(ctx context.Context, b platform.Board, id string, plain b
 			e.guard.Suppress(item.Kind, item.Content)
 		}
 		prefs := d.Settings.Snapshot().Clipboard
-		if prefs.Feedback.CopySound {
-			sound.Play()
-		}
+		e.copyFeedback(prefs.Feedback)
 		c := prefs.Content
 		if c.AutoFavorite {
 			if err = d.Store.SetFavorite(ctx, id, true); err != nil {

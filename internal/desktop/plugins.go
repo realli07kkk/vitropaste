@@ -48,6 +48,7 @@ func (e *Engine) publishPluginImage(board platform.Board, r plugins.Result) (sav
 			return err
 		}
 		copied = true
+		e.copyFeedback(cfg.Clipboard.Feedback)
 		e.pluginSequence = board.Sequence()
 		e.pluginImage = clipboard.PNGName(r.PNG)
 		c := cfg.Clipboard.Capture

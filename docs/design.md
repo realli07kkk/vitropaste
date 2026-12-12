@@ -78,17 +78,17 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
   - 旧系统回退使用 `NSVisualEffectView`（`material = 13` HUDWindow、`blendingMode = 0` behindWindow、`state = 1` active）。
   - `WKWebView` 关闭背景绘制（`drawsBackground = false`）并使用 `nonPersistentDataStore`；外观随偏好同步为 `NSAppearanceNameAqua`、`NSAppearanceNameDarkAqua` 或系统默认（`nil`）。
 - **Windows**（`glass_effect_windows.go`、`compositor_windows.go`、`webview_windows.go`）：
-  - 基于 `Windows.UI.Composition` 宿主背景采样：`GaussianBlur(30 × DPI，限幅 24~72px)` + `Saturation(浅色 1.85 / 深色 1.75)` + `ColorMatrix` 亮度安全区映射（浅色 `0.42×背景 + 0.58`、深色 `0.36×背景 + 0.085`）+ 轻薄 `Composite(Tint)`（浅色 `0xfefcf924` 14%、深色 `0x241d1b2e` 18%，WinRT 小端低字节为 Alpha）；在保留 ~30% 实时背景模糊透光感的同时防止黑底发灰或白底过实；DPI 或主题变更时自动重建主玻璃笔刷；WebView2 通过 `ICoreWebView2CompositionController` 透明合成在其上方。
-  - 主动检测系统透明采样可用性（`SM_REMOTESESSION` 远程会话及注册表 `EnableTransparency == 0`），并在 `WM_SETTINGCHANGE` 时实时刷新；无实时桌面背景采样（如 RDP、Windows Server 或系统关闭透明）或 Effect 不可用时，直接切到不透明冷银灰（`0xf2eae6ff`）/ 炭灰（`0x2b2421ff`）玻璃雾底，避免漏出未模糊的文字重影并与亮白选中卡片拉开纵深层次。
+  - 使用 `Windows.UI.Composition` 采样窗后内容。`vibrancy` 模式使用 `GaussianBlur(30 × DPI，限幅 24~72px)`、饱和度（浅色 1.85 / 深色 1.75）和预乘 Alpha 的 `ColorMatrix`（浅色红通道 `0.56×背景 + 0.44`、深色红通道 `0.46×背景 + 0.04`）。浅色 10% / 深色 12% 的着色由独立子视觉绘制，与背景共用圆角裁切。透明 WebView2 在两者之上绘制文字和控件。
+  - 完整效果创建或绑定失败时，`blur` 模式单独模糊宿主背景，并使用浅色 50% / 深色 62% 的着色维持可读性。RDP、系统关闭透明、宿主采样不可用或基础模糊也失败时，`solid` 模式使用不透明冷银灰（`0xf2eae6ff`）或炭灰（`0x2b2421ff`）。窗口显示时复查会话策略，系统设置、合成器、DPI 或主题变化时更新材质。日志 `window backdrop` 记录窗口标签与选用模式。
   - 外阴影托管在独立全穿透伴随阴影窗内，使用共享圆角几何驱动的 `ICompositionVisualSurface` 圆角 Mask 与双层 `DropShadow`：主窗口环境影 `BlurRadius = 26 × DPI` / 垂直偏移 `+8 × DPI`、接触影 `BlurRadius = 6 × DPI` / 偏移 `+1.5 × DPI`（`FitsContent` 浮窗分别为 `18/+5` 与 `4/+1`），阴影透明度随深浅色同步切换；Mask 不可用时自动降级为内缩阴影。
 
 ### 3.2 CSS 平台 Token 与对比度分层
 - **面板底雾（`--panel`）**：
   - **macOS（默认 `:root` / `:root[data-theme="dark"]`）**：依托系统自适应 vibrancy，浅色叠加左上镜面高光（`44%` 白径向）与 `36% → 28%` 极轻纯白雾；深色叠加 `7%` 微亮径向与 `32% → 40%` 暗雾。
-  - **Windows（`:root[data-platform="windows"]`）**：依托原生高透光 `ColorMatrix` Vibrancy 或冷银/炭灰雾底，保持轻透镜面雾面：浅色左上 `46%` 高光 + `24% → 16%` 轻白雾；深色左上 `10%` 高光 + `26% → 34%` 暗雾。
+  - **Windows（`:root[data-platform="windows"]`）**：原生层确认已绑定实时笔刷后，浅色面板使用左上 `32%` 高光与 `16% → 10%` 白雾，使窗后色块仍能透出。实色回退层使用 `46%` 高光与 `24% → 16%` 白雾。深色使用 `26% → 34%` 暗雾，实时玻璃的高光为 `4%`，实色回退为 `10%`。
 - **选中行玻璃层（`--row-selected`）**：
-  - 浅色 macOS 为 `39% → 19%` 亮玻璃渐变，Windows 采用更明快的 `92% → 78%` 亮白浮起玻璃渐变与冷银玻璃底拉开层次；
-  - 深色 macOS 为 `15.5% → 9.5%` 亮雾，Windows 为 `17% → 10%`。
+  - 浅色 macOS 为 `39% → 19%` 亮玻璃渐变。Windows 实时玻璃使用 `48% → 26%`，冷银实色底上的选中行使用 `92% → 78%`。
+  - 深色 macOS 为 `15.5% → 9.5%` 亮雾，Windows 实时玻璃为 `6% → 4%`，实色回退为 `17% → 10%`。
 - **文本与信息层级阶梯**：
   - 浅色（macOS）：`--ink` `88%` > `--source-ink` `72%` > `--timestamp` `60%` > `--muted` `50%` > `--muted-soft` `38%`（均为黑色不透明度）；Windows 端为补偿透明合成下的灰度抗锯齿分别上调至 `90% / 78% / 66% / 58% / 50%`，并将正文与次级文本字重统一为 `400`、标题强调为 `600`，避免 `Segoe UI Variable` 可变字重与微软雅黑粗细割裂。
   - 深色（macOS）：`--ink` `92%` > `--source-ink` `80%` > `--timestamp` `68%` > `--muted` `54%` > `--muted-soft` `38%`（均为白色不透明度）；Windows 端分别微调至 `93% / 82% / 70% / 58% / 46%`。
@@ -192,6 +192,7 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 - `#preview`、`dialog` 确认框、`#notice` 底部提示条、`.menu` 右键菜单与设置页折叠组 `details` 统一使用 `--island` 磨砂玻璃语义（其中 `dialog`/`#notice`/`.menu`/`details` 共用 `blur(24px) saturate(150%)` 与 `--card-shadow`）。
 - 右键菜单悬停与键盘聚焦态采用系统强调色白字（普通项 `--accent`，删除项 `--danger`）。
 - `#notice` 居中悬浮于底部 `10px`，默认 `5s` 自动消失；macOS 粘贴权限被拒时附加「打开授权设置」快捷按钮。
+- 收录外部复制、从历史复制或将插件图片写入剪贴板时，每次成功复制播放一声短促的快门音。启动时读取已有内容和监听到应用自己的写回时保持安静。「偏好设置 → 外观与启动 → 复制提示音」控制所有复制音效，新安装默认开启。
 
 ### 6.4 快捷键录制器（`.shortcut-recorder`）
 - 偏好设置与首次引导页中的全局快捷键均采用按键录制交互（不再手填文本）；macOS 以紧凑符号键帽（`⌃ ⌥ ⇧ ⌘`）呈现，Windows 以文字键帽（`Ctrl + Alt + Shift + Win`）呈现，引导页底部摘要同步按当前平台键帽语义渲染。

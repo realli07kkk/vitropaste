@@ -115,4 +115,18 @@ PY_CHECK
   "$makensis" -V2 "-DSOURCE=$repo/build" "-DBUNDLE=$bundle" "-DOUTFILE=$out/VitroPaste-$version-windows-$arch-setup.exe" build/installer.nsi
   sign_windows "$out/VitroPaste-$version-windows-$arch-setup.exe"
 done
-(cd "$out" && shasum -a 256 "VitroPaste-$version-macOS.dmg" "VitroPaste-$version-windows-amd64-setup.exe" "VitroPaste-$version-windows-arm64-setup.exe" > SHA256SUMS)
+(
+  cd "$out"
+  dmg="VitroPaste-$version-macOS.dmg"
+  x64="VitroPaste-$version-windows-amd64-setup.exe"
+  arm64="VitroPaste-$version-windows-arm64-setup.exe"
+  shasum -a 256 "$dmg" "$x64" "$arm64" > "$work/SHA256SUMS"
+  cp "$work/SHA256SUMS" SHA256SUMS
+  # 新包全部生成后才清理仓库 dist 中的旧发布包。自定义输出目录由调用方管理。
+  if [ "$(pwd -P)" = "$repo/dist" ]; then
+    for file in VitroPaste-[0-9]*-macOS.dmg VitroPaste-[0-9]*-windows-amd64-setup.exe VitroPaste-[0-9]*-windows-arm64-setup.exe; do
+      case "$file" in "$dmg"|"$x64"|"$arm64") continue ;; esac
+      if [ -f "$file" ]; then rm -f "$file"; fi
+    done
+  fi
+)

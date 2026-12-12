@@ -152,9 +152,8 @@ func Run(start desktop.Startup) error {
 					slog.Warn("CreateWindowEx shadow", "error", se)
 				}
 			}
-			enabled := int32(1)
-			hr, _, _ := windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute").Call(uintptr(h), 17, uintptr(unsafe.Pointer(&enabled)), 4)
-			w := &window{hwnd: h, shadowHwnd: sh, app: a, label: label, scene: newScene(c, h, sh, int32(hr) >= 0, label)}
+			w := &window{hwnd: h, shadowHwnd: sh, app: a, label: label, scene: newScene(c, h, sh, label)}
+			w.materialChanged = w.publishBackdrop
 			a.windows[h] = w
 			if label == shell.Clipboard {
 				a.clipboard = w
@@ -191,6 +190,7 @@ func Run(start desktop.Startup) error {
 	if err != nil {
 		return err
 	}
+	a.session.StartClipboard(a.board)
 	if err = a.installSystem(); err != nil {
 		return err
 	}
@@ -387,6 +387,9 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 	case win32.WM_SHOWWINDOW:
 		if wp == 0 {
 			w.endDrag()
+		} else {
+			// 隐藏期间可能换过会话或修改过透明设置。已有实时笔刷可以直接复用。
+			w.applyBrush(float32(w.scale()), w.material == materialSolid && w.policy == "")
 		}
 		w.syncShadowVisible(wp != 0)
 		if wp == 0 && w.label == shell.Preview && w.view != nil {
@@ -477,16 +480,12 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 	case win32.WM_SETTINGCHANGE:
 		if dark := systemDark(); dark != nil && a.session != nil && a.session.Settings().Appearance.Theme == "auto" {
 			a.dark = dark
-			for _, target := range a.windows {
-				target.appearance()
-			}
-		} else {
-			for _, target := range a.windows {
-				if target.scene != nil {
-					target.scene.applyBrush(target.scene.blurDPI, true)
-				}
-			}
+			w.appearance()
 		}
+		// 此消息广播给每个顶层窗口，只更新收到消息的场景。
+		w.applyBrush(w.blurDPI, false)
+	case win32.WM_DWMCOMPOSITIONCHANGED:
+		w.applyBrush(w.blurDPI, true)
 	case uninstallMessage:
 		win32.PostQuitMessage(0)
 		return 0

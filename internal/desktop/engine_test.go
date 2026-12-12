@@ -21,6 +21,7 @@ type fakeBoard struct {
 	origin      storage.Origin
 	seq         uint64
 	fail, reads int
+	writeErr    error
 }
 
 func (b *fakeBoard) Sequence() uint64 { return b.seq }
@@ -32,8 +33,15 @@ func (b *fakeBoard) Read(settings.Capture) (platform.Payload, error) {
 	}
 	return b.p, nil
 }
-func (b *fakeBoard) Write(p platform.Payload) error { b.p = p; b.seq++; return nil }
-func (b *fakeBoard) Foreground() storage.Origin     { return b.origin }
+func (b *fakeBoard) Write(p platform.Payload) error {
+	if b.writeErr != nil {
+		return b.writeErr
+	}
+	b.p = p
+	b.seq++
+	return nil
+}
+func (b *fakeBoard) Foreground() storage.Origin { return b.origin }
 func TestCapturePipeline(t *testing.T) {
 	ctx := context.Background()
 	l, err := paths.Resolve(t.TempDir(), "dev")
@@ -45,7 +53,8 @@ func TestCapturePipeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lib.Close()
-	e := Engine{Library: lib}
+	plays := 0
+	e := Engine{Library: lib, playCopySound: func() { plays++ }}
 	b := &fakeBoard{origin: storage.Origin{Platform: "macos", App: &storage.SourceApp{ID: "excluded", Name: "sample"}}}
 	err = lib.With(func(d *library.Data) error {
 		return d.Settings.Update([]byte(`{"clipboard":{"filters":{"excludedAppIds":["excluded"]}}}`))
@@ -54,21 +63,27 @@ func TestCapturePipeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.Capture(ctx, b)
-	if b.reads != 0 {
-		t.Fatal("read excluded source")
+	if b.reads != 0 || plays != 0 {
+		t.Fatal("processed excluded source")
 	}
 	b.origin.App = nil
-	b.fail = 3
 	b.p = platform.Payload{Kind: clipboard.Text, Text: clipboard.TextPayload{Plain: "    会议\n    纪要\n", RTF: "{\\rtf1 sample}"}}
+	e.StartClipboard(b)
+	if initial, err := e.Capture(ctx, b); err != nil || initial.ID == "" || plays != 0 {
+		t.Fatal("initial clipboard snapshot", initial, err, plays)
+	}
+	b.seq++
+	b.fail = 3
+	reads := b.reads
 	r, err := e.Capture(ctx, b)
-	if err != nil || r.ID == "" || b.reads != 4 {
-		t.Fatal(r, err, b.reads)
+	if err != nil || r.ID == "" || b.reads != reads+4 || plays != 1 {
+		t.Fatal(r, err, b.reads, plays)
 	}
-	if err = e.Write(ctx, b, r.ID, true); err != nil || b.p.Text.RTF != "" || b.p.Text.Plain != "    会议\n    纪要\n" {
-		t.Fatal(b.p, err)
+	if err = e.Write(ctx, b, r.ID, true); err != nil || b.p.Text.RTF != "" || b.p.Text.Plain != "    会议\n    纪要\n" || plays != 2 {
+		t.Fatal(b.p, err, plays)
 	}
-	if duplicate, err := e.Capture(ctx, b); err != nil || duplicate.ID != "" {
-		t.Fatal(duplicate, err)
+	if duplicate, err := e.Capture(ctx, b); err != nil || duplicate.ID != "" || plays != 2 {
+		t.Fatal(duplicate, err, plays)
 	}
 	e.Pause(true)
 	prior := b.reads
@@ -81,8 +96,8 @@ func TestCapturePipeline(t *testing.T) {
 	png.Encode(&data, image.NewNRGBA(image.Rect(0, 0, 620, 30)))
 	b.p = platform.Payload{Kind: clipboard.Image, PNG: data.Bytes()}
 	r, err = e.Capture(ctx, b)
-	if err != nil || r.ID == "" {
-		t.Fatal(r, err)
+	if err != nil || r.ID == "" || plays != 3 {
+		t.Fatal(r, err, plays)
 	}
 	p, err := e.DragPayload(ctx, r.ID)
 	if err != nil || len(p.Files) != 1 {
