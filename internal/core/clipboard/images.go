@@ -9,12 +9,28 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/realli07kkk/vitropaste/internal/atomicfile"
 	"github.com/zeebo/blake3"
 	"golang.org/x/image/draw"
 )
+
+// ImageFileCandidate 仅筛选可尝试预览的本机文件。实际格式由解码器确认。
+func ImageFileCandidate(path string) bool {
+	if !filepath.IsAbs(path) || NetworkPath(path) || strings.ContainsAny(path, "\x00\r\n") {
+		return false
+	}
+	if runtime.GOOS == "windows" && strings.Contains(path[len(filepath.VolumeName(path)):], ":") {
+		return false
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".jpg", ".jpeg", ".png", ".heic", ".heif", ".avif", ".gif", ".webp", ".bmp", ".tif", ".tiff":
+		return true
+	}
+	return false
+}
 
 func ImagePath(resources, name string, thumb bool) (string, error) {
 	hash, ok := strings.CutSuffix(name, ".png")

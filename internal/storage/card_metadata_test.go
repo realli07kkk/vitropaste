@@ -51,11 +51,13 @@ func TestHistoryCategories(t *testing.T) {
 		{clipboard.Text, "html", "参考 https://example.org", "text"},
 		{clipboard.Text, "rtf", " https://example.org ", "link"},
 		{clipboard.Text, "", "www.example.org", "link"},
-		{clipboard.Files, "", "/tmp/a.txt", "text"},
+		{clipboard.Text, "path", "/tmp/photo.JPG", "text"},
+		{clipboard.Files, "", "/tmp/a.txt", "files"},
+		{clipboard.Files, "", "/tmp/photo.JPG", "files"},
 		{clipboard.Image, "", "a.png", "image"},
 	} {
 		entry := clipboard.Entry{Kind: tc.kind, SubKind: tc.format, Content: tc.plain}
-		if tc.format != "" {
+		if tc.format == "html" || tc.format == "rtf" {
 			entry.SearchText = &tc.plain
 			entry.Content = "<span>" + tc.plain + "</span>"
 		}
@@ -63,7 +65,7 @@ func TestHistoryCategories(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, tab := range []string{"text", "image", "link"} {
+		for _, tab := range []string{"text", "image", "link", "files"} {
 			page, err := s.Window(t.Context(), ListQuery{Tab: tab, Limit: 20})
 			if err != nil {
 				t.Fatal(err)

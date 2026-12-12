@@ -37,7 +37,7 @@ function updateTooltips() {
   const favorites = filters.querySelector('[data-action="toggleFavorites"]');
   favorites.setAttribute("aria-pressed", String(filters.tab.value === "favorite"));
   const chip = filters.querySelector(".category-clear");
-  const categories = en ? {text:"Text",image:"Images",link:"Links"} : {text:"文本",image:"图片",link:"链接"};
+  const categories = en ? {text:"Text",image:"Images",link:"Links",files:"Files"} : {text:"文本",image:"图片",link:"链接",files:"文件"};
   const label = categories[filters.tab.value];
   chip.hidden = !label;
   chip.textContent = label || "";
@@ -538,6 +538,14 @@ document.addEventListener("auxclick",e=>{
 });
 document.addEventListener("contextmenu",e=>{if(e.target.closest(".record")){e.preventDefault();pick(activeID(e.target));send({action:"window",window:panel.dataset.menu,id:selected,mode:currentTab});}});
 document.addEventListener("dragstart",e=>{if(e.target.closest(".record")){e.preventDefault();clearTimeout(hoverTimer);send({action:"drag",id:activeID(e.target)});}});
+// 原文件可能已移动或无法解码，移除失效图片后保留文件名、图标和路径。
+document.addEventListener("error", e => {
+  const img = e.target;
+  if (!img.matches?.('.record[data-kind="files"] .record-image, .file-thumbnail, .file-preview .preview-image')) return;
+  const hovered = previewKind === "hover" && preview.contains(img);
+  (img.closest(".image-row") || img).remove();
+  if (hovered && !preview.querySelector(".preview-image")) closePreview();
+}, true);
 document.addEventListener("pointerover",e=>{
   if (!panel || e.pointerType !== "mouse" || previewKind === "manual" || e.buttons || $("#confirm").open) return;
   if (e.target.closest(".record-actions")) { clearTimeout(hoverTimer); return; }
@@ -545,10 +553,11 @@ document.addEventListener("pointerover",e=>{
   if (!row || (row.contains(e.relatedTarget) && !e.relatedTarget?.closest?.(".record-actions"))) return;
   clearTimeout(hoverTimer);
   if (row.dataset.id === previewID) { keepPreview(); return; }
-  if (row.dataset.kind === "image" && panel.dataset.hoverImage === "true") {
+  const thumbnail = row.querySelector(".record-image, .file-thumbnail");
+  if (panel.dataset.hoverImage === "true" && thumbnail) {
     hoverTimer = setTimeout(() => {
       if (row.isConnected && row.matches(":hover") && !row.querySelector(".record-actions:hover") &&
-          !previewID && !$("#confirm").open && selected===row.dataset.id) openPreview(selected,"hover");
+          thumbnail.isConnected && !previewID && !$("#confirm").open && selected===row.dataset.id) openPreview(selected,"hover");
     }, Number(panel.dataset.delay.slice(2)));
   }
 });
@@ -571,7 +580,7 @@ if (panel) {
 }
 function focusRecord(row) {
   if (document.activeElement === filters.q) {
-    $("#selection-status").textContent = row.querySelector(".record-body").textContent.trim().slice(0, 100);
+    $("#selection-status").textContent = row.querySelector(".record-body").innerText.trim().slice(0, 100);
   } else {
     row.focus({preventScroll:true});
   }

@@ -10,6 +10,7 @@ import (
 	"github.com/realli07kkk/vitropaste/internal/core/i18n"
 	native "github.com/realli07kkk/vitropaste/internal/platform/windows"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"unsafe"
 
@@ -19,6 +20,8 @@ import (
 	"github.com/zzl/go-webview2/wv2"
 	"github.com/zzl/go-win32api/v2/win32"
 )
+
+const fileResponseMessage = win32.WM_APP + 21
 
 func (w *window) initialize(env *wv2.ICoreWebView2Environment, e3 *wv2.ICoreWebView2Environment3) {
 	if w.initializing || w.view != nil {
@@ -65,6 +68,21 @@ func comString(get func(*win32.PWSTR) com.Error) string {
 	defer win32.CoTaskMemFree(unsafe.Pointer(p))
 	return win32.PwstrToStr(p)
 }
+func respond(env *wv2.ICoreWebView2Environment, args *wv2.ICoreWebView2WebResourceRequestedEventArgs, rec *httptest.ResponseRecorder) {
+	b := rec.Body.Bytes()
+	stream := win32.SHCreateMemStream(unsafe.SliceData(b), uint32(len(b)))
+	if stream == nil {
+		panic(hresultError{"SHCreateMemStream", int32(win32.E_OUTOFMEMORY)})
+	}
+	defer stream.Release()
+	var response *wv2.ICoreWebView2WebResourceResponse
+	var headers strings.Builder
+	rec.Header().Write(&headers)
+	check("CreateWebResourceResponse", int32(env.CreateWebResourceResponse(stream, int32(rec.Code), http.StatusText(rec.Code), headers.String(), &response)))
+	defer response.Release()
+	check("SetResponse", int32(args.SetResponse(response)))
+}
+
 func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 	var token wv2.EventRegistrationToken
 	cursor := wv2.NewICoreWebView2CursorChangedEventHandlerByFunc(func(comp *wv2.ICoreWebView2CompositionController, _ *win32.IUnknown) com.Error {
@@ -85,19 +103,29 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 			var req *wv2.ICoreWebView2WebResourceRequest
 			check("get request", int32(args.GetRequest(&req)))
 			defer req.Release()
-			rec := shell.Resource(w.app.router, shell.WindowsOrigin, comString(req.GetMethod), comString(req.GetUri))
-			b := rec.Body.Bytes()
-			stream := win32.SHCreateMemStream(unsafe.SliceData(b), uint32(len(b)))
-			if stream == nil {
-				panic(hresultError{"SHCreateMemStream", int32(win32.E_OUTOFMEMORY)})
+			method, uri := comString(req.GetMethod), comString(req.GetUri)
+			if !strings.HasPrefix(uri, shell.WindowsOrigin+shell.FileImagePath) {
+				respond(env, args, shell.Resource(w.app.router, shell.WindowsOrigin, method, uri))
+				return
 			}
-			defer stream.Release()
-			var response *wv2.ICoreWebView2WebResourceResponse
-			var headers strings.Builder
-			rec.Header().Write(&headers)
-			check("CreateWebResourceResponse", int32(env.CreateWebResourceResponse(stream, int32(rec.Code), http.StatusText(rec.Code), headers.String(), &response)))
-			defer response.Release()
-			check("SetResponse", int32(args.SetResponse(response)))
+			// 后台只生成响应字节。WebView2 的对象均在窗口线程使用并释放。
+			var deferral *wv2.ICoreWebView2Deferral
+			check("GetDeferral", int32(args.GetDeferral(&deferral)))
+			args.AddRef()
+			view := w.view
+			go func() {
+				rec := shell.Resource(w.app.router, shell.WindowsOrigin, method, uri)
+				w.app.fileResponses <- func() {
+					defer args.Release()
+					defer deferral.Release()
+					defer deferral.Complete()
+					if w.view == view {
+						// 页面已切换或请求已取消时，放弃这张预览。
+						_ = checked(func() { respond(env, args, rec) })
+					}
+				}
+				win32.PostMessage(w.hwnd, fileResponseMessage, 0, 0)
+			}()
 		})
 	}, true)
 	check("WebResourceRequested", int32(w.view.Add_WebResourceRequested(resource, &token)))

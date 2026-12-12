@@ -30,6 +30,8 @@ import (
 )
 
 type app struct {
+	fileResponses chan func()
+
 	shortcuts desktop.ShortcutBindings
 	winVHook  win32.HHOOK
 	winVProc  uintptr
@@ -91,7 +93,7 @@ func Run(start desktop.Startup) error {
 	defer com.UninitializeContext()
 	scope := com.NewScope()
 	defer scope.Leave()
-	a := &app{dark: systemDark(), windows: make(map[win32.HWND]*window)}
+	a := &app{dark: systemDark(), windows: make(map[win32.HWND]*window), fileResponses: make(chan func(), 8)}
 	err = checked(func() {
 		dispatcher()
 		c := compositor()
@@ -410,6 +412,13 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 				}
 			}
 		}
+	case fileResponseMessage:
+		select {
+		case reply := <-a.fileResponses:
+			reply()
+		default:
+		}
+		return 0
 	case navMessage:
 		if w.view != nil && win32.IsWindowVisible(h) != 0 {
 			key, _ := json.Marshal(navKeys[uint32(wp)])

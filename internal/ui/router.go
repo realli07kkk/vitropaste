@@ -55,6 +55,7 @@ func NewRouter(session *desktop.Session) *Router {
 		r.mux.HandleFunc("GET /fragments"+spec.Path, func(w http.ResponseWriter, q *http.Request) { r.detail(w, q, label) })
 	}
 	r.mux.HandleFunc("GET /image/{id}", r.image)
+	r.mux.HandleFunc("GET "+shell.FileImagePath+"{id}/{index}", r.fileImage)
 	r.mux.HandleFunc("GET /icon/{id}", r.icon)
 	r.mux.HandleFunc("GET /link-icon/{id}", r.linkImage(false))
 	r.mux.HandleFunc("GET /link-thumb/{id}", r.linkImage(true))
@@ -163,6 +164,12 @@ func (r *Router) list(w http.ResponseWriter, q *http.Request) {
 			}
 			if i.Kind == "files" && !(i.Sensitive && s.Config.Clipboard.Sensitive.RedactSecrets) {
 				c.Files, c.ExtraFiles = fileChips(q.Context(), d, i, max(1, int(s.Config.Clipboard.Display.FileMaxCount)))
+				if len(c.Files) == 1 && c.ExtraFiles == 0 && c.Files[0].Image != "" {
+					file := c.Files[0]
+					c.Image, c.Title = file.Image+"?thumbnail=1", file.Name
+					_, dir := splitPath(file.Path, i.Platform == "windows")
+					c.Subtitle = compactDirectory(dir)
+				}
 			}
 			c.DeleteAllowed, c.DeleteConfirm = s.Config.Clipboard.Content.DeletePolicy(c.Pinned, c.Favorite, query.Tab)
 			c.Actions = s.Commands(c, query.Tab)
@@ -175,6 +182,8 @@ func kindLabel(s pages.Screen, k string, link bool) string {
 	switch {
 	case k == "image":
 		return s.T("图片", "Image")
+	case k == "files":
+		return s.T("文件", "Files")
 	case link:
 		return s.T("链接", "Link")
 	default:
@@ -229,6 +238,10 @@ func (r *Router) detail(w http.ResponseWriter, q *http.Request, label shell.Wind
 						if m.Masked && reveal {
 							m.Card.Image += "?reveal=1"
 						}
+					} else if i.Kind == clipboard.Files {
+						if label == shell.Preview {
+							m.Card.Files = itemFiles(i).preview(m.Masked && reveal)
+						}
 					} else {
 						if m.Card.SubKind == "color" && clipboard.DetectTextKind(plain) == "color" {
 							m.Card.Color = strings.TrimSpace(plain)
@@ -269,12 +282,10 @@ func (r *Router) image(w http.ResponseWriter, q *http.Request) {
 	})
 }
 func fileChips(ctx context.Context, d *library.Data, item storage.ListItem, limit int) ([]pages.FileChip, int) {
-	paths := strings.Split(item.DisplayContent, "\n")
-	types := strings.Split(item.FileTypes, ",")
-	var chips []pages.FileChip
-	for i, path := range paths[:min(len(paths), limit)] {
-		name, _ := splitPath(path, item.Platform == "windows")
-		chip := pages.FileChip{Name: name, Directory: i < len(types) && types[i] == "d"}
+	files := historyFiles{id: item.ID, platform: item.Platform, paths: strings.Split(item.DisplayContent, "\n"), types: strings.Split(item.FileTypes, ",")}
+	chips := make([]pages.FileChip, min(limit, len(files.paths)))
+	for i := range chips {
+		chip := files.entry(i)
 		key := strings.ToLower(filepath.Ext(chip.Name))
 		if chip.Directory {
 			key = "directory"
@@ -284,9 +295,9 @@ func fileChips(ctx context.Context, d *library.Data, item storage.ListItem, limi
 		if _, err := d.Store.FileIcon(ctx, key, item.Platform); err == nil {
 			chip.IconURL = "/file-icon?platform=" + url.QueryEscape(item.Platform) + "&key=" + url.QueryEscape(key)
 		}
-		chips = append(chips, chip)
+		chips[i] = chip
 	}
-	return chips, len(paths) - len(chips)
+	return chips, len(files.paths) - len(chips)
 }
 func (r *Router) fileIcon(w http.ResponseWriter, q *http.Request) {
 	v := q.URL.Query()

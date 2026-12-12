@@ -3,7 +3,10 @@
 package darwin
 
 import (
+	"context"
 	"encoding/json"
+	"net/http/httptest"
+	"strings"
 	"unsafe"
 
 	"github.com/go-macos/objc"
@@ -11,10 +14,15 @@ import (
 )
 
 func (a *app) register() error {
+	pending := make(map[id]context.CancelFunc)
 	c, err := objc.RegisterClassWithProtocols("VitroPasteWebHandler", objc.GetClass("NSObject"), []*objc.Protocol{objc.GetProtocol("WKURLSchemeHandler"), objc.GetProtocol("WKScriptMessageHandler")}, []objc.MethodDef{
-		{Cmd: sel("webView:startURLSchemeTask:"), Fn: func(_ id, _ objc.SEL, _ id, task id) { a.serve(task) }},
-		// 同步完成响应，没有待取消的异步任务。
-		{Cmd: sel("webView:stopURLSchemeTask:"), Fn: func(_ id, _ objc.SEL, _ id, _ id) {}},
+		{Cmd: sel("webView:startURLSchemeTask:"), Fn: func(_ id, _ objc.SEL, _ id, task id) { a.serve(task, pending) }},
+		{Cmd: sel("webView:stopURLSchemeTask:"), Fn: func(_ id, _ objc.SEL, _ id, task id) {
+			if cancel := pending[task]; cancel != nil {
+				cancel()
+				delete(pending, task)
+			}
+		}},
 		{Cmd: sel("userContentController:didReceiveScriptMessage:"), Fn: func(_ id, _ objc.SEL, _ id, m id) {
 			frame := msg(m, "frameInfo")
 			if !objc.Send[bool](frame, sel("isMainFrame")) {
@@ -46,10 +54,33 @@ func (a *app) register() error {
 	a.handler = msg(id(c), "new")
 	return nil
 }
-func (a *app) serve(task id) {
+func (a *app) serve(task id, pending map[id]context.CancelFunc) {
 	req := msg(task, "request")
-	url := msg(req, "URL")
-	w := shell.Resource(a.router, shell.MacOrigin, objc.GoString(msg(req, "HTTPMethod")), objc.GoString(msg(url, "absoluteString")))
+	method := objc.GoString(msg(req, "HTTPMethod"))
+	raw := objc.GoString(msg(msg(req, "URL"), "absoluteString"))
+	if !strings.HasPrefix(raw, shell.MacOrigin+shell.FileImagePath) {
+		respond(task, shell.Resource(a.router, shell.MacOrigin, method, raw))
+		return
+	}
+	// WebKit 取消后不能再向 task 发送响应。登记、取消和回调均在主线程完成。
+	ctx, cancel := context.WithCancel(context.Background())
+	pending[task] = cancel
+	msg(task, "retain")
+	go func() {
+		result := shell.ResourceContext(ctx, a.router, shell.MacOrigin, method, raw)
+		objc.DispatchMain(func() {
+			defer msg(task, "release")
+			if ctx.Err() == nil {
+				delete(pending, task)
+				cancel()
+				respond(task, result)
+			}
+		})
+	}()
+}
+
+func respond(task id, w *httptest.ResponseRecorder) {
+	url := msg(msg(task, "request"), "URL")
 	headers := msg(objc.ClassID("NSMutableDictionary"), "dictionary")
 	for key := range w.Header() {
 		msg(headers, "setObject:forKey:", str(w.Header().Get(key)), str(key))

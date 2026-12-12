@@ -94,7 +94,7 @@ func (s *Store) query(ctx context.Context, q ListQuery, count bool) (Page, error
 	case "link":
 		filters = append(filters, link)
 	case "text":
-		filters = append(filters, "kind IN ('text','files') AND NOT ("+link+")")
+		filters = append(filters, "kind='text' AND NOT ("+link+")")
 	}
 	if expr != "" {
 		if q.IncludeLinkPreviews {

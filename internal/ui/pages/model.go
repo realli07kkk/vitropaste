@@ -24,8 +24,8 @@ type Screen struct {
 func (s Screen) T(zh, en string) string { return s.L.Text(zh, en) }
 
 type FileChip struct {
-	Name, IconURL string
-	Directory     bool
+	Path, Name, IconURL, Image string
+	Directory                  bool
 }
 type Card struct {
 	Title, Subtitle, SiteIcon                                 string
@@ -126,7 +126,7 @@ func (s Screen) Fields() []Section {
 		check("clipboard.window.lightweightMode", t("释放空闲窗口", "Release idle windows"), cb.Window.LightweightMode),
 		number("clipboard.window.idleDestroySeconds", t("空闲秒数", "Idle seconds"), cb.Window.IdleDestroySeconds),
 		choose("clipboard.window.selectRangeOnOpen", t("打开时的范围", "Range on open"), cb.Window.SelectRangeOnOpen, "preserve", t("记忆", "Remember"), "all", t("全部", "All"), "favorite", t("收藏", "Favorites")),
-		choose("clipboard.window.selectCategoryOnOpen", t("打开时的类别", "Category on open"), cb.Window.SelectCategoryOnOpen, "preserve", t("记忆", "Remember"), "all", t("全部", "All"), "text", t("文本", "Text"), "image", t("图片", "Images"), "link", t("链接", "Links")),
+		choose("clipboard.window.selectCategoryOnOpen", t("打开时的类别", "Category on open"), cb.Window.SelectCategoryOnOpen, "preserve", t("记忆", "Remember"), "all", t("全部", "All"), "text", t("文本", "Text"), "image", t("图片", "Images"), "link", t("链接", "Links"), "files", t("文件", "Files")),
 	}
 	group := choose("clipboard.window.selectGroupOnOpen", t("打开时的分组", "Group on open"), cb.Window.SelectGroupOnOpen, "preserve", t("记忆", "Remember"), "all", t("全部", "All"))
 	for _, g := range s.Groups {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -43,6 +44,33 @@ func TestBrowserHistory(t *testing.T) {
 			return err
 		}
 		origin := storage.Origin{Platform: "macos", App: &storage.SourceApp{ID: "com.example.demo", Name: "Notes"}}
+		if runtime.GOOS == "windows" {
+			origin.Platform = "windows"
+		}
+		var buf bytes.Buffer
+		pic := image.NewNRGBA(image.Rect(0, 0, 240, 120))
+		for y := range 120 {
+			for x := range 240 {
+				pic.SetNRGBA(x, y, color.NRGBA{R: uint8(20 + x/2), G: uint8(170 - y), B: 228, A: 255})
+			}
+		}
+		if err = png.Encode(&buf, pic); err != nil {
+			return err
+		}
+		file := clipboard.File{Path: filepath.Join(t.TempDir(), "封面.PNG")}
+		if err = os.WriteFile(file.Path, buf.Bytes(), 0600); err != nil {
+			return err
+		}
+		for _, files := range [][]clipboard.File{
+			{{Path: filepath.Join(t.TempDir(), "说明.txt")}, file},
+			{{Path: filepath.Join(t.TempDir(), "已移走.JPG")}},
+			{file},
+		} {
+			entry, _ := clipboard.PrepareFiles(files)
+			if _, err = d.Store.Record(ctx, entry, origin); err != nil {
+				return err
+			}
+		}
 		for i := 1020; i >= 0; i-- {
 			plain := fmt.Sprintf("Sample record %04d", i)
 			switch i {
@@ -64,16 +92,6 @@ func TestBrowserHistory(t *testing.T) {
 					return err
 				}
 			}
-		}
-		var buf bytes.Buffer
-		pic := image.NewNRGBA(image.Rect(0, 0, 240, 120))
-		for y := range 120 {
-			for x := range 240 {
-				pic.SetNRGBA(x, y, color.NRGBA{R: uint8(20 + x/2), G: uint8(170 - y), B: 228, A: 255})
-			}
-		}
-		if err = png.Encode(&buf, pic); err != nil {
-			return err
 		}
 		img, err := clipboard.StorePNG(d.Layout.Resources(), buf.Bytes())
 		if err != nil {
@@ -116,7 +134,7 @@ func TestBrowserHistory(t *testing.T) {
 		if err := os.MkdirAll(dest, 0700); err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"light.png", "dark.png", "narrow.png"} {
+		for _, name := range []string{"light.png", "dark.png", "narrow.png", "files.png", "file-preview.png"} {
 			shot, err := os.ReadFile(filepath.Join(dir, name))
 			if err != nil {
 				t.Fatal(err)

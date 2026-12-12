@@ -152,7 +152,7 @@ templ Rows(l List) {
 				<div class="record-body">
 					if c.Image != "" {
 						<div class="image-row">
-							<img class="record-image" src={ c.Image } alt={ l.T("图片缩略图", "Image thumbnail") }/>
+							<img class="record-image" src={ c.Image } alt={ l.T("图片缩略图", "Image thumbnail") } loading="lazy"/>
 							<div class="image-info">
 								<strong>{ c.Title }</strong>
 								if l.Height >= 86 && (c.Note=="" || l.Height>=126) {
@@ -163,7 +163,8 @@ templ Rows(l List) {
 								}
 							</div>
 						</div>
-					} else if c.Color != "" {
+					}
+					if c.Color != "" {
 						<div class="color-row">
 							<span class="color-swatch" data-color={ c.Color }></span>
 							<code>{ c.Color }</code>
@@ -173,6 +174,9 @@ templ Rows(l List) {
 						<div class="file-chips">
 							for _, f := range c.Files {
 								<span class="file-chip">
+									if f.Image != "" && c.Image == "" {
+										<img class="file-thumbnail" src={ f.Image+"?thumbnail=1" } alt="" loading="lazy"/>
+									}
 									if f.IconURL != "" {
 										<img src={ f.IconURL } alt=""/>
 									} else if f.Directory {
@@ -187,7 +191,7 @@ templ Rows(l List) {
 								<span class="file-chip">{ "+"+strconv.Itoa(c.ExtraFiles) }</span>
 							}
 						</div>
-					} else if c.Title != "" {
+					} else if c.Title != "" && c.Image == "" {
 						<div class="semantic-row" data-semantic={ c.SubKind }>
 							if c.SiteIcon != "" {
 								<img class="semantic-icon" src={ c.SiteIcon } alt=""/>
@@ -210,13 +214,13 @@ templ Rows(l List) {
 								}
 							</div>
 						</div>
-					} else {
+					} else if c.Image == "" {
 						<p class={ templ.KV("monospace", c.Monospace) }>{ c.Summary }</p>
 					}
 					if c.Context != "" {
 						<span class="wide-detail record-context">{ c.Context }</span>
 					}
-					if c.Note != "" && c.Image == "" {
+					if c.Note != "" && (c.Image == "" || len(c.Files)>0) {
 						<small class="note-pill">{ c.Note }</small>
 					}
 				</div>
@@ -306,12 +310,23 @@ templ PreviewContent(d Detail) {
 		}
 		if d.Card.Image!="" {
 			<img class="preview-image" src={ d.Card.Image } alt={ d.T("图片预览", "Image preview") }/>
+		} else if len(d.Card.Files) > 0 {
+			<div class="rich file-preview">
+				for _, f := range d.Card.Files {
+					<div>
+						if f.Image != "" {
+							<img class="preview-image" src={ f.Image } alt={ f.Name } loading="lazy"/>
+						}
+						<pre>{ f.Path }</pre>
+					</div>
+				}
+			</div>
 		} else {
 			<div class="rich">
 				@templ.Raw(d.Body)
 			</div>
 		}
-		if !d.Masked && d.Card.Image != "" && d.Card.Note != "" {
+		if !d.Masked && (d.Card.Image != "" || len(d.Card.Files)>0) && d.Card.Note != "" {
 			<p class="preview-note">{ d.Card.Note }</p>
 		}
 		if d.Masked {
