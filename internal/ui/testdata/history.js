@@ -16,6 +16,20 @@ async page => {
   await page.reload();
   await index(0);
   const first=await picked();
+  const aiButton = row(0).locator(".record-actions .vision-button");
+  check(await aiButton.getAttribute("data-action")==="visionManage","existing description");
+  await aiButton.click();
+  await page.locator("#preview .vision-text").waitFor();
+  await page.screenshot({path:"vision.png"});
+  await page.locator('[data-action=visionEditOpen]').click();
+  await page.locator(".vision-editor textarea").fill("新的描述");
+  await page.locator('[data-action=visionEdit]').click();
+  check(await page.evaluate(()=>sent.some(m=>m.action==="visionEdit"&&m.index===0&&m.value==="新的描述")),"edit image description");
+  await page.locator("#preview [data-action=visionRemove]").click();
+  check(await page.evaluate(()=>sent.some(m=>m.action==="visionRemove"&&m.index===0)),"remove description");
+  await page.keyboard.press("Escape");
+  await page.mouse.move(2,2);
+  await row(0).focus();
   await page.evaluate(()=>document.documentElement.style.background="linear-gradient(120deg,#b3cce4,#eaeef8 52%,#ffc198)");
   await page.keyboard.press("ArrowDown");
   await page.waitForTimeout(200);
@@ -146,8 +160,23 @@ async page => {
   await page.keyboard.press("ArrowDown");
   await page.locator("#preview pre").filter({hasText:"说明.txt"}).waitFor();
   await waitForImage("#preview .preview-image");
+  await page.locator("#preview [data-action=visionStart]").click();
+  check(await page.evaluate(()=>sent.some(m=>m.action==="visionStart"&&m.index===1)),"wrong file index");
   await page.keyboard.press("Escape");
   await page.goto(page.url().replace(/\/$/,"/preference"));
+  check(!(await page.content()).includes("never-render-this-key"),"key leaked in preferences");
+  await page.setViewportSize({width:760,height:610});
+  await page.locator("#vision-settings summary").click();
+  check(await page.locator("#vision-form [name=api]").inputValue()==="responses" &&
+        await page.locator("#vision-form [name=baseURL]").inputValue()==="https://api.deepseek.com" &&
+        await page.locator("#vision-form [name=model]").inputValue()==="deepseek-flash","DeepSeek defaults");
+  await page.locator("#vision-form [name=password]").fill("test-test-test");
+  await page.locator("#vision-form [data-action=visionTest]").click();
+  check(await page.evaluate(()=>sent.some(m=>m.action==="visionTest" && m.patch.api==="responses"&&m.password==="test-test-test" && m.patch.enabled)),"vision connection test");
+  await page.locator("#vision-form [type=submit]").click();
+  check(await page.evaluate(()=>sent.some(m=>m.action==="visionSave" && m.patch.api==="responses"&&m.patch.paste==="sequence")),"vision config");
+  await page.screenshot({path:"vision-settings.png"});
+  await page.locator("#vision-settings summary").click();
   check(await page.locator("#density").inputValue()==="3","density default");
   await page.locator("#density").evaluate(e=>e.closest("details").open=true);
   await page.locator("#density").selectOption("2");

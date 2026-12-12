@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -82,6 +83,13 @@ func PrepareStaged(ctx context.Context, path string) error {
 	if err = metadata.Close(); err != nil {
 		return err
 	}
+	desc, err := s.db.QueryContext(ctx, "SELECT item_id,file_index,source_hash,description,model_id,created_at,updated_at FROM image_descriptions LIMIT 0")
+	if err != nil {
+		return err
+	}
+	if err = desc.Close(); err != nil {
+		return err
+	}
 	var result string
 	if err = s.db.QueryRowContext(ctx, "PRAGMA quick_check").Scan(&result); err != nil {
 		return err
@@ -153,12 +161,30 @@ func (s *Store) MergeStaged(ctx context.Context, path string) (MergeResult, erro
 		FROM incoming.clipboard_items i WHERE NOT EXISTS(SELECT 1 FROM main.clipboard_items c WHERE c.id=i.id)
 		AND NOT EXISTS(SELECT 1 FROM main.clipboard_items c WHERE c.kind=i.kind AND c.content_hash=i.content_hash)
 	) WHERE pick=1`
-	r, err := tx.ExecContext(ctx, query)
+	rows, err := tx.QueryContext(ctx, query+" RETURNING id")
 	if err != nil {
 		return MergeResult{}, err
 	}
-	n, err := r.RowsAffected()
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return MergeResult{}, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return MergeResult{}, err
+	}
+	n := int64(len(ids))
+	// 只合并确实新增的行，避免备份里的同 ID 或同指纹记录覆盖本机说明。
+	keys, err := json.Marshal(ids)
 	if err != nil {
+		return MergeResult{}, err
+	}
+	const fields = "item_id,file_index,source_hash,description,model_id,created_at,updated_at"
+	if _, err = tx.ExecContext(ctx, "INSERT INTO main.image_descriptions("+fields+") SELECT "+fields+" FROM incoming.image_descriptions WHERE description<>'' AND item_id IN (SELECT value FROM json_each(?)) AND item_id IN (SELECT id FROM main.clipboard_items WHERE is_sensitive=0 AND kind IN ('image','files'))", string(keys)); err != nil {
 		return MergeResult{}, err
 	}
 	if err = tx.Commit(); err != nil {

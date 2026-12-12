@@ -74,6 +74,9 @@ func (a *app) removeSystem() {
 	win32.Shell_NotifyIconW(win32.NIM_DELETE, &a.tray)
 }
 func (a *app) show(w *window) {
+	if a.session != nil {
+		a.session.CancelCaption()
+	}
 	if w == nil {
 		return
 	}

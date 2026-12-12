@@ -6,12 +6,15 @@ import (
 
 	"github.com/realli07kkk/vitropaste/internal/core/i18n"
 	"github.com/realli07kkk/vitropaste/internal/core/settings"
+	"github.com/realli07kkk/vitropaste/internal/core/vision"
 	"github.com/realli07kkk/vitropaste/internal/plugins"
 	"github.com/realli07kkk/vitropaste/internal/shell"
 	"github.com/realli07kkk/vitropaste/internal/storage"
 )
 
 type Screen struct {
+	Vision                    vision.Config
+	VisionReady, HasKey       bool
 	Plugins                   plugins.Snapshot
 	L                         i18n.Language
 	Label                     shell.WindowLabel
@@ -23,11 +26,42 @@ type Screen struct {
 
 func (s Screen) T(zh, en string) string { return s.L.Text(zh, en) }
 
+type ImageAI struct {
+	Index                     int
+	Text                      string
+	Busy, Available, Multiple bool
+}
+
+func (a ImageAI) Action() string {
+	if a.Multiple {
+		return "visionManage"
+	}
+	if a.Busy {
+		return "visionCancel"
+	}
+	if a.Text != "" {
+		return "visionManage"
+	}
+	return "visionStart"
+}
+func (a ImageAI) Label(s Screen) string {
+	switch a.Action() {
+	case "visionCancel":
+		return s.T("取消图片理解", "Cancel image analysis")
+	case "visionManage":
+		return s.T("查看和管理 AI 描述", "Manage image descriptions")
+	default:
+		return s.T("AI 图片理解", "Describe image with AI")
+	}
+}
+
 type FileChip struct {
+	AI                         ImageAI
 	Path, Name, IconURL, Image string
 	Directory                  bool
 }
 type Card struct {
+	AI                                                        ImageAI
 	Title, Subtitle, SiteIcon                                 string
 	DetailMeta, Context                                       string
 	Monospace                                                 bool

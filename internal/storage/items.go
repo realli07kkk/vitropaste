@@ -97,6 +97,8 @@ func (s *Store) query(ctx context.Context, q ListQuery, count bool) (Page, error
 		filters = append(filters, "kind='text' AND NOT ("+link+")")
 	}
 	if expr != "" {
+		expr = "(" + expr + " OR (i.is_sensitive=0 AND i.id IN (SELECT item_id FROM image_descriptions WHERE description<>'' AND instr(lower(description),lower(?))>0)))"
+		args = append(args, strings.TrimSpace(q.Keyword))
 		if q.IncludeLinkPreviews {
 			expr = "(" + expr + " OR (i.is_sensitive=0 AND i.id IN (SELECT l.item_id FROM link_preview_items l JOIN link_previews p ON p.url_hash=l.url_hash WHERE p.status='ready' AND instr(lower(p.title),lower(?))>0)))"
 			args = append(args, strings.TrimSpace(q.Keyword))

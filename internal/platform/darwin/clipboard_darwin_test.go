@@ -82,6 +82,31 @@ func TestPrivatePasteboard(t *testing.T) {
 		if err != nil || !bytes.Equal(got.PNG, png) {
 			t.Fatal(got.Kind, err)
 		}
+		caption := clipboard.TextPayload{Plain: "说明", HTML: "<p>说明</p>"}
+		for _, payload := range []platform.Payload{
+			{Kind: clipboard.Image, PNG: png, Text: caption},
+			{Kind: clipboard.Files, Files: []clipboard.File{{Path: file}}, Text: caption},
+		} {
+			if err = board.Write(payload); err != nil {
+				t.Fatal(err)
+			}
+			got, err = board.Read(cfg)
+			if err != nil || got.Kind != payload.Kind || got.Kind == clipboard.Files && (len(got.Files) != 1 || got.Files[0].Path != file) || got.Kind == clipboard.Image && !bytes.Equal(got.PNG, png) {
+				t.Fatal("原内容未保留", got, err)
+			}
+			for format, want := range map[string]string{"html": caption.HTML, "text": caption.Plain} {
+				if value, err := board.Text(format, 0); err != nil || value != want {
+					t.Fatal(format, value, err)
+				}
+			}
+		}
+		input, err := NewInput()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pid := FrontPID(); pid > 0 && input.FrontWindow(pid) == 0 {
+			t.Log("当前前台应用没有可用窗口，连续粘贴将停止")
+		}
 	})
 }
 

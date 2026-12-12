@@ -229,6 +229,9 @@ type format struct {
 func (b *Board) wireFormats(p platform.Payload) ([]format, error) {
 	var formats []format
 	add := func(id uint32, data []byte) { formats = append(formats, format{id: id, data: data}) }
+	if p.Kind != clipboard.Text && p.Text.HTML != "" {
+		add(b.html, htmlBytes(p.Text.HTML))
+	}
 	switch p.Kind {
 	case clipboard.Text:
 		add(13, wide(p.Text.Plain))
@@ -258,6 +261,9 @@ func (b *Board) wireFormats(p platform.Payload) ([]format, error) {
 		add(15, append(header, 0, 0))
 	default:
 		return nil, errors.New("invalid clipboard payload")
+	}
+	if p.Kind != clipboard.Text && p.Text.HTML != "" {
+		add(13, wide(p.Text.Plain))
 	}
 	return formats, nil
 }

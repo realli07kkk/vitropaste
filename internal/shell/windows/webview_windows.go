@@ -185,11 +185,15 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 				} else {
 					plain = plain || cfg.CopyPlain
 				}
-				err := w.app.session.Write(context.Background(), w.app.board, m.ID, plain)
+				m.Plain = plain
+				next, err := w.app.session.WriteAction(context.Background(), w.app.board, m)
 				if err == nil {
 					if m.Action == "paste" {
 						w.app.hideClipboard()
 						err = native.Paste(target)
+						if err == nil && next != nil {
+							w.app.session.ScheduleCaption(next, w.app.board, func() bool { return native.Target() == target }, func() error { return native.PasteFocused(target) })
+						}
 						if err != nil {
 							lang := i18n.Language(w.app.session.Settings().Appearance.Language)
 							w.app.show(w.app.clipboard)

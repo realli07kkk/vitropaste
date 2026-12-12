@@ -2,6 +2,7 @@ package pages
 
 import (
 	"github.com/realli07kkk/vitropaste/internal/shell"
+ "github.com/realli07kkk/vitropaste/internal/core/vision"
 	"runtime"
 	"strconv"
 	"strings"
@@ -155,7 +156,15 @@ templ Rows(l List) {
 							<img class="record-image" src={ c.Image } alt={ l.T("图片缩略图", "Image thumbnail") } loading="lazy"/>
 							<div class="image-info">
 								<strong>{ c.Title }</strong>
-								if l.Height >= 86 && (c.Note=="" || l.Height>=126) {
+								if c.AI.Busy || c.AI.Text!="" {
+									<span class="vision-line" aria-live="polite">
+										if c.AI.Busy {
+											{ l.T("正在理解图片…","Analyzing image…") }
+										} else {
+											{ c.AI.Text }
+										}
+									</span>
+								} else if l.Height >= 86 && (c.Note=="" || l.Height>=126) {
 									<span class="wide-detail">{ c.Subtitle }</span>
 								}
 								if c.Note != "" {
@@ -185,6 +194,9 @@ templ Rows(l List) {
 										<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2h8l4 4v12H4z"></path></svg>
 									}
 									<span>{ f.Name }</span>
+									if c.Image=="" && f.AI.Available {
+										@visionButton(l.Screen,f.AI,true)
+									}
 								</span>
 							}
 							if c.ExtraFiles > 0 {
@@ -266,6 +278,9 @@ templ Rows(l List) {
 							<button type="button" class="favorite-toggle" data-action="favorite" data-value={ strconv.FormatBool(!c.Favorite) } aria-label={ l.T("收藏", "Favorite") } aria-pressed={ strconv.FormatBool(c.Favorite) } title={ favoriteHint(l.Screen, c.Favorite) }>
 								@starIcon()
 							</button>
+							if c.AI.Available {
+								@visionButton(l.Screen,c.AI,false)
+							}
 							for _, cmd := range c.Actions {
 								<button type="button" data-action={ cmd.Action } data-value={ cmd.Value } data-plain={ strconv.FormatBool(cmd.Plain) } data-confirm={ confirmText(l.Screen, cmd.Confirm) } aria-label={ cmd.Label } title={ cmd.Label }>
 									switch cmd.Action {
@@ -310,6 +325,7 @@ templ PreviewContent(d Detail) {
 		}
 		if d.Card.Image!="" {
 			<img class="preview-image" src={ d.Card.Image } alt={ d.T("图片预览", "Image preview") }/>
+			@description(d,d.Card.AI)
 		} else if len(d.Card.Files) > 0 {
 			<div class="rich file-preview">
 				for _, f := range d.Card.Files {
@@ -318,6 +334,9 @@ templ PreviewContent(d Detail) {
 							<img class="preview-image" src={ f.Image } alt={ f.Name } loading="lazy"/>
 						}
 						<pre>{ f.Path }</pre>
+						if f.Image!="" {
+							@description(d,f.AI)
+						}
 					</div>
 				}
 			</div>
@@ -495,6 +514,7 @@ templ preferences(s Screen) {
 			if runtime.GOOS=="darwin" {
 				<details><summary>{ s.T("粘贴权限","Paste permission") }</summary><p class="permission-state" aria-live="polite"></p><button data-action="permission">{ s.T("检查并授权","Check permission") }</button></details>
 			}
+			@visionSettings(s)
 			<details><summary>{ s.T("插件","Plugins") }</summary><div id="plugins">@PluginSettings(s)</div></details>
 			for i,group:=range s.Fields() {
 				<details open?={ i==0 }>
@@ -719,4 +739,88 @@ templ updates(s Screen) {
 			</button>
 		</footer>
 	</main>
+}
+
+templ visionSettings(s Screen) {
+	<details id="vision-settings">
+		<summary>{ s.T("AI 图片理解","AI image descriptions") }</summary>
+		<form id="vision-form" autocomplete="off">
+			<label class="field"><span>{ s.T("启用图片理解","Enable image descriptions") }</span><input name="enabled" type="checkbox" checked?={ s.Vision.Enabled }/></label>
+			<small>{ s.T("复制后只在本机生成缩略图。点击图片旁的星光按钮时，才会把该图的缩略图和提示词发送到以下服务。","Thumbnails are prepared locally. Only clicking the sparkle button sends that image’s thumbnail and prompt to this service.") }</small>
+			<label class="field"><span>{ s.T("API 类型","API type") }</span>
+				<select name="api"><option value="chat" selected?={ s.Vision.API=="chat" }>Chat Completions</option><option value="responses" selected?={ s.Vision.API=="responses" }>Responses</option></select>
+			</label>
+			<label class="field"><span>API Base URL</span><input type="url" name="baseURL" value={ s.Vision.BaseURL } placeholder={ vision.DefaultBaseURL } spellcheck="false"/></label>
+			<label class="field"><span>API Key</span>
+				if s.HasKey {
+					<input name="password" type="password" autocomplete="new-password" placeholder={ s.T("已保存，留空保留原密钥","Saved. Leave blank to keep") }/>
+				} else {
+					<input name="password" type="password" autocomplete="new-password" placeholder={ s.T("输入 API Key","Enter API key") }/>
+				}
+			</label>
+			<small>{ s.T("密钥以明文保存在本机 vision.json，不随历史备份导出。更换地址时请重新填写。","Keys are stored as plain text in the local vision.json and excluded from history backups. Re-enter the key when changing addresses.") }</small>
+			<label class="field"><span>{ s.T("模型 ID","Model ID") }</span><input name="model" value={ s.Vision.Model } placeholder={ vision.DefaultModel } spellcheck="false"/></label>
+			<label class="field"><span>{ s.T("图文粘贴方式","Paste images and text") }</span><select name="paste">
+				<option value="sequence" selected?={ s.Vision.Paste!="rich" }>{ s.T("先原图，后文字（聊天窗口）","Image then text (chat)") }</option>
+				<option value="rich" selected?={ s.Vision.Paste=="rich" }>{ s.T("HTML 图文（富文本编辑器）","HTML (rich text editors)") }</option>
+			</select></label>
+			<label>{ s.T("图片理解提示词","Prompt") }<textarea name="prompt" rows="4" data-default={ vision.DefaultPrompt }>{ s.Vision.Prompt }</textarea></label>
+			<div class="actions">
+				<button type="button" data-action="visionDefault">{ s.T("恢复默认提示词","Reset prompt") }</button>
+				if s.HasKey {
+					<button type="button" data-action="visionClear" data-confirm={ s.T("清除本机密钥并停用图片理解？","Clear this key and disable image descriptions?") }>{ s.T("清除密钥","Clear key") }</button>
+				}
+				<button type="button" data-action="visionTest" title={ s.T("发送内置样图，将调用一次模型","Send a sample image in one model request") }>{ s.T("测试连接","Test connection") }</button>
+				<button class="primary" type="submit">{ s.T("保存配置","Save settings") }</button>
+			</div>
+			<output id="vision-status" aria-live="polite"></output>
+		</form>
+	</details>
+}
+
+templ visionButton(s Screen,a ImageAI,chip bool) {
+	<button type="button" class={ "vision-button",templ.KV("vision-chip",chip),templ.KV("described",a.Text!="") } data-action={ a.Action() } data-vision-index={ strconv.Itoa(a.Index) } aria-label={ a.Label(s) } title={ a.Label(s) } inert?={ chip }>
+		if a.Busy && !a.Multiple {
+			<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="m9 9 6 6m0-6-6 6"></path></svg>
+		} else {
+			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3c1.1 6.1 2.9 8 9 9-6.1 1.1-7.9 2.9-9 9-1.1-6.1-2.9-7.9-9-9 6.1-1 7.9-2.9 9-9Zm9-2v6m-3-3h6m-2 12v4m-2-2h4"></path></svg>
+		}
+	</button>
+}
+
+templ description(d Detail,a ImageAI) {
+	if a.Available || a.Text!="" || a.Busy {
+		<div class="vision-detail" data-id={ d.Card.ID } data-vision-index={ strconv.Itoa(a.Index) }>
+			if a.Text!="" {
+				<p class="vision-text">{ a.Text }</p>
+			}
+			<div class="actions">
+				if a.Busy {
+					<small aria-live="polite">{ d.T("正在理解图片…","Analyzing image…") }</small>
+					<button data-action="visionCancel">{ d.T("取消","Cancel") }</button>
+				} else if a.Available {
+					if a.Text=="" {
+						<button data-action="visionStart">{ d.T("AI 图片理解","Describe image") }</button>
+					} else {
+						<button data-action="visionStart">{ d.T("重新理解","Regenerate") }</button>
+					}
+				}
+				if a.Text!="" {
+					<button data-action="visionEditOpen">{ d.T("编辑","Edit") }</button>
+					<button data-action="copy" data-mode="description">{ d.T("复制描述","Copy description") }</button>
+					<button data-action="paste" data-mode="original">{ d.T("仅粘贴原内容","Paste original") }</button>
+					<button data-action="visionRemove">{ d.T("移除描述","Remove description") }</button>
+				}
+			</div>
+			if a.Text!="" {
+				<div class="vision-editor" hidden>
+					<textarea aria-label={ d.T("编辑图片描述","Edit description") } rows="5"></textarea>
+					<div class="actions">
+						<button data-action="visionEditCancel">{ d.T("取消","Cancel") }</button>
+						<button data-action="visionEdit" class="primary">{ d.T("保存描述","Save description") }</button>
+					</div>
+				</div>
+			}
+		</div>
+	}
 }

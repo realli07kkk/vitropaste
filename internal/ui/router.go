@@ -18,6 +18,7 @@ import (
 	"github.com/realli07kkk/vitropaste/internal/core/clipboard"
 	"github.com/realli07kkk/vitropaste/internal/core/i18n"
 	"github.com/realli07kkk/vitropaste/internal/core/richtext"
+	"github.com/realli07kkk/vitropaste/internal/core/vision"
 	"github.com/realli07kkk/vitropaste/internal/desktop"
 	"github.com/realli07kkk/vitropaste/internal/library"
 	"github.com/realli07kkk/vitropaste/internal/shell"
@@ -81,6 +82,14 @@ func (r *Router) render(w http.ResponseWriter, q *http.Request, label shell.Wind
 			return err
 		}
 		s := pages.Screen{L: i18n.Language(cfg.Appearance.Language), Label: label, Config: cfg, Groups: groups, Root: d.Layout.Root, BackupPath: r.session.PendingBackup, Version: desktop.Version, Paused: r.session.Paused()}
+		if label == shell.Clipboard || label == shell.Preference || label == shell.Preview {
+			cfg := vision.Load(d.Layout.Anchor)
+			s.VisionReady, s.HasKey = cfg.Ready(), cfg.Key != ""
+			if label == shell.Preference {
+				cfg.Key = ""
+				s.Vision = cfg
+			}
+		}
 		if label == shell.Preference {
 			s.Plugins = r.session.Plugins.Snapshot()
 		}
@@ -143,6 +152,16 @@ func (r *Router) list(w http.ResponseWriter, q *http.Request) {
 				m.EmptyFilter = s.T("当前分类没有记录", "No records in this category")
 			}
 		}
+		var imageIDs []string
+		for _, i := range page.Items {
+			if !i.Sensitive && (i.Kind == "image" || i.Kind == "files") {
+				imageIDs = append(imageIDs, i.ID)
+			}
+		}
+		descriptions, err := d.Store.Descriptions(q.Context(), imageIDs...)
+		if err != nil {
+			return nil, err
+		}
 		for _, i := range page.Items {
 			kind := kindLabel(s, i.Kind, i.IsLink)
 			c := pages.Card{ID: i.ID, Kind: i.Kind, KindLabel: kind, Meta: kind, Pinned: i.Pinned, Favorite: i.Favorite, Sensitive: i.Sensitive}
@@ -172,6 +191,18 @@ func (r *Router) list(w http.ResponseWriter, q *http.Request) {
 				}
 			}
 			c.DeleteAllowed, c.DeleteConfirm = s.Config.Clipboard.Content.DeletePolicy(c.Pinned, c.Favorite, query.Tab)
+			if !i.Sensitive && (i.Kind == "image" || i.Kind == "files") {
+				r.imageAI(&c, d.Generation, s.VisionReady, descriptions[i.ID])
+				if i.Kind == "files" && c.ExtraFiles > 0 && !c.AI.Available && s.VisionReady {
+					files := historyFiles{platform: i.Platform, paths: strings.Split(i.DisplayContent, "\n"), types: strings.Split(i.FileTypes, ",")}
+					for j := len(c.Files); j < len(files.paths); j++ {
+						if files.entry(j).Image != "" {
+							c.AI.Available, c.AI.Multiple = true, true
+							break
+						}
+					}
+				}
+			}
 			c.Actions = s.Commands(c, query.Tab)
 			m.Cards = append(m.Cards, c)
 		}
@@ -258,6 +289,13 @@ func (r *Router) detail(w http.ResponseWriter, q *http.Request, label shell.Wind
 			}
 		}
 		if label == shell.Preview {
+			if !m.Card.Sensitive && (m.Card.Kind == "image" || m.Card.Kind == "files") {
+				desc, err := d.Store.Descriptions(q.Context(), id)
+				if err != nil {
+					return nil, err
+				}
+				r.imageAI(&m.Card, d.Generation, s.VisionReady, desc[id])
+			}
 			return pages.PreviewContent(m), nil
 		}
 		return pages.Menu(m, label == shell.ContextSubmenu), nil

@@ -16,6 +16,7 @@ import (
 
 	"github.com/realli07kkk/vitropaste/internal/core/clipboard"
 	"github.com/realli07kkk/vitropaste/internal/core/paths"
+	"github.com/realli07kkk/vitropaste/internal/core/vision"
 	"github.com/realli07kkk/vitropaste/internal/desktop"
 	"github.com/realli07kkk/vitropaste/internal/instance"
 	"github.com/realli07kkk/vitropaste/internal/library"
@@ -38,6 +39,11 @@ func TestBrowserHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lib.Close()
+	cfg := vision.Load(layout.Anchor)
+	cfg.Enabled, cfg.Key = true, "never-render-this-key"
+	if err := cfg.Save(layout.Anchor); err != nil {
+		t.Fatal(err)
+	}
 	if err = lib.With(func(d *library.Data) error {
 		group, err := d.Store.CreateGroup(ctx, "稍后阅读", "folder")
 		if err != nil {
@@ -101,6 +107,13 @@ func TestBrowserHistory(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		hash := strings.TrimSuffix(img.Content, ".png")
+		if err = d.Store.TrackImage(ctx, r.ID, 0, hash); err != nil {
+			return err
+		}
+		if err = d.Store.SaveDescription(ctx, r.ID, storage.ImageDescription{Hash: hash, Text: "蓝绿色渐变的横向图片，右侧逐渐变亮。"}); err != nil {
+			return err
+		}
 		note := "封面草稿"
 		return d.Store.SetNote(ctx, r.ID, &note)
 	}); err != nil {
@@ -134,7 +147,7 @@ func TestBrowserHistory(t *testing.T) {
 		if err := os.MkdirAll(dest, 0700); err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"light.png", "dark.png", "narrow.png", "files.png", "file-preview.png"} {
+		for _, name := range []string{"light.png", "dark.png", "narrow.png", "files.png", "file-preview.png", "vision.png", "vision-settings.png"} {
 			shot, err := os.ReadFile(filepath.Join(dir, name))
 			if err != nil {
 				t.Fatal(err)

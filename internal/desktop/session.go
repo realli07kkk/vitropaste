@@ -16,9 +16,10 @@ import (
 type Startup func() (*Session, http.Handler, error)
 
 type Session struct {
-	Plugins      *plugins.Manager
-	lastRevision uint64
-	selectionTab string
+	pendingCaption *Caption
+	Plugins        *plugins.Manager
+	lastRevision   uint64
+	selectionTab   string
 
 	updates     updates
 	selectionMu sync.RWMutex
@@ -37,6 +38,7 @@ func NewSession(lib *library.Library, p *instance.Primary, launch instance.Reque
 }
 func (s *Session) Tick(show func(instance.Request)) {
 	now := time.Now()
+	s.finishCaption(now)
 	if now.Before(s.nextCheck) {
 		return
 	}

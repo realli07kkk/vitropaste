@@ -453,6 +453,12 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 		}
 		if a.session != nil {
 			a.pollPlugin()
+			for _, event := range a.session.PollVision() {
+				if target := a.byLabel(event.Label); target != nil && target.view != nil {
+					data, _ := json.Marshal(event)
+					target.Emit(target.label, "visionChanged", data)
+				}
+			}
 			a.session.Tick(func(r instance.Request) {
 				if r.Backup != "" {
 					a.show(a.byLabel(shell.Preference))

@@ -106,22 +106,29 @@ func Paste(target win32.HWND) error {
 	}
 	for n := 0; n < 26; n++ {
 		if win32.GetForegroundWindow() == target {
-			input := make([]win32.INPUT, 4)
-			for i, k := range []win32.VIRTUAL_KEY{win32.VK_CONTROL, 0x56, 0x56, win32.VK_CONTROL} {
-				input[i].Type_ = win32.INPUT_KEYBOARD
-				key := (*win32.KEYBDINPUT)(unsafe.Pointer(&input[i].INPUT_Anonymous))
-				key.WVk = k
-				if i >= 2 {
-					key.DwFlags = win32.KEYEVENTF_KEYUP
-				}
-			}
-			count, err := win32.SendInput(4, &input[0], int32(unsafe.Sizeof(input[0])))
-			if count != 4 {
-				return fmt.Errorf("paste input rejected (%d/4): %w", count, err)
-			}
-			return nil
+			return PasteFocused(target)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	return errors.New("目标窗口未获得焦点")
+}
+
+func PasteFocused(target win32.HWND) error {
+	if Target() != target {
+		return errors.New("粘贴目标已改变")
+	}
+	input := make([]win32.INPUT, 4)
+	for i, k := range []win32.VIRTUAL_KEY{win32.VK_CONTROL, 0x56, 0x56, win32.VK_CONTROL} {
+		input[i].Type_ = win32.INPUT_KEYBOARD
+		key := (*win32.KEYBDINPUT)(unsafe.Pointer(&input[i].INPUT_Anonymous))
+		key.WVk = k
+		if i >= 2 {
+			key.DwFlags = win32.KEYEVENTF_KEYUP
+		}
+	}
+	count, err := win32.SendInput(4, &input[0], int32(unsafe.Sizeof(input[0])))
+	if count != 4 {
+		return fmt.Errorf("paste input rejected (%d/4): %w", count, err)
+	}
+	return nil
 }

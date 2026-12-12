@@ -15,6 +15,7 @@ import (
 
 type Input struct {
 	check, request func() bool
+	windows        func(uint32, uint32) id
 	createSource   func(int32) uintptr
 	createEvent    func(uintptr, uint16, bool) uintptr
 	setFlags       func(uintptr, uint64)
@@ -32,6 +33,7 @@ func NewInput() (*Input, error) {
 		return nil, err
 	}
 	i := new(Input)
+	purego.RegisterLibFunc(&i.windows, h, "CGWindowListCopyWindowInfo")
 	purego.RegisterLibFunc(&i.check, h, "CGPreflightPostEventAccess")
 	purego.RegisterLibFunc(&i.request, h, "CGRequestPostEventAccess")
 	purego.RegisterLibFunc(&i.createSource, h, "CGEventSourceCreate")
@@ -89,26 +91,7 @@ func (i *Input) Paste(pid int32, panel id) error {
 			if err := i.CheckPaste(pid); err != nil {
 				return err
 			}
-			source := i.createSource(-1)
-			if source == 0 {
-				return errors.New("无法创建粘贴事件源")
-			}
-			defer i.release(source)
-			down, up := i.createEvent(source, 9, true), i.createEvent(source, 9, false)
-			if down != 0 {
-				defer i.release(down)
-			}
-			if up != 0 {
-				defer i.release(up)
-			}
-			if down == 0 || up == 0 {
-				return errors.New("无法创建粘贴事件")
-			}
-			i.setFlags(down, 1<<20)
-			i.setFlags(up, 1<<20)
-			i.post(pid, down)
-			i.post(pid, up)
-			return nil
+			return i.PasteFocused(pid)
 		}
 		if err := objc.PumpRunLoop(0.02); err != nil {
 			return err
@@ -207,4 +190,56 @@ func (k *Hotkeys) Close() {
 		k.unregister(ref)
 	}
 	k.remove(k.handler)
+}
+
+func (i *Input) PasteFocused(pid int32) error {
+	if FrontPID() != pid {
+		return errors.New("粘贴目标已改变")
+	}
+	if err := i.CheckPaste(pid); err != nil {
+		return err
+	}
+	source := i.createSource(-1)
+	if source == 0 {
+		return errors.New("无法创建粘贴事件源")
+	}
+	defer i.release(source)
+	down, up := i.createEvent(source, 9, true), i.createEvent(source, 9, false)
+	if down != 0 {
+		defer i.release(down)
+	}
+	if up != 0 {
+		defer i.release(up)
+	}
+	if down == 0 || up == 0 {
+		return errors.New("无法创建粘贴事件")
+	}
+	i.setFlags(down, 1<<20)
+	i.setFlags(up, 1<<20)
+	i.post(pid, down)
+	i.post(pid, up)
+	return nil
+}
+
+// FrontWindow 在同一进程打开多个窗口时区分当前粘贴目标。只比较窗口号，不读取窗口内容。
+func (i *Input) FrontWindow(pid int32) uint32 {
+	if FrontPID() != pid {
+		return 0
+	}
+	windows := i.windows(1, 0)
+	if windows == 0 {
+		return 0
+	}
+	defer i.release(uintptr(windows))
+	for n := 0; n < int(send(windows, "count")); n++ {
+		info := send(windows, "objectAtIndex:", n)
+		number := func(key string) uint32 {
+			value := send(info, "objectForKey:", objc.NSString(key))
+			return objc.Send[uint32](value, objc.Sel("unsignedIntValue"))
+		}
+		if number("kCGWindowOwnerPID") == uint32(pid) && number("kCGWindowLayer") == 0 {
+			return number("kCGWindowNumber")
+		}
+	}
+	return 0
 }

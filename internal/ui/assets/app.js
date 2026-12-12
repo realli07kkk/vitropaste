@@ -68,7 +68,7 @@ function closePreview(cancelHover = true) {
     preview.replaceChildren();
   }
 }
-async function loadPreview(mode = "") {
+async function loadPreview(mode = "", imageIndex) {
   previewRequest?.abort();
   const controller = new AbortController();
   previewRequest = controller;
@@ -80,12 +80,16 @@ async function loadPreview(mode = "") {
     endReveal();
     preview.replaceChildren(...doc.body.childNodes);
     preview.hidden = false;
+    if (imageIndex!==undefined) {
+      const detail = preview.querySelector(`.vision-detail[data-vision-index="${imageIndex}"]`);
+      detail?.scrollIntoView({block:"nearest"});
+    }
     decorate();
   } catch (err) {
     if (!controller.signal.aborted) { closePreview(); toast(en ? "Preview unavailable" : "暂时无法预览"); }
   }
 }
-function openPreview(id, kind = "manual") {
+function openPreview(id, kind = "manual", imageIndex) {
   if (!panel || panelHidden || !id || searchDirty) return;
   const row = rowByID(id);
   if (!row || !visibleRow(row)) return;
@@ -94,7 +98,7 @@ function openPreview(id, kind = "manual") {
   previewID = id;
   previewKind = kind;
   send({action:"selectPreview", id});
-  loadPreview();
+  loadPreview("", imageIndex);
 }
 function scheduleDismiss() {
   if (previewKind === "hover" && !dismissTimer) dismissTimer = setTimeout(() => closePreview(false), 240);
@@ -106,7 +110,17 @@ function keepPreview() {
 function receive({name,payload}) {
   if (name === "liveBackdrop") root.dataset.liveBackdrop = String(payload === true);
   if (name === "appearance") theme(payload);
-  if (name === "notice") toast(String(payload));
+  if (name === "notice") {
+    toast(String(payload));
+    if ($("#vision-status")?.dataset.testing) resetVisionTest(payload);
+  }
+  if (name === "visionChanged") {
+    if (page === "preference") resetVisionTest(payload.Notice);
+    if (panel) {
+      if (payload.Notice) toast(payload.Notice);
+      if (payload.ID) receive({name:"historyChanged"});
+    }
+  }
   if (["pastePermission","permissionResult","pasteDenied"].includes(name)) {
     const path = (en ? "System Settings → Privacy & Security → " : "系统设置 → 隐私与安全性 → ") + payload.pane;
     const denied = en ? `Targeted paste is not enabled for this copy of VitroPaste. Check ${path}.` : `当前版本的 VitroPaste 尚未获得粘贴授权。请查看「${path}」。`;
@@ -221,6 +235,7 @@ function receive({name,payload}) {
     if (panelHidden || searchDirty) return;
     queuedEnter = null;
     if (selected && !activeRow) preserveSelection = true;
+    if (previewID && preview.querySelector(".vision-detail") && !preview.querySelector(".vision-editor:not([hidden])")) loadPreview();
   }
   window.htmx?.trigger(document.body,name,{value:payload});
 }
@@ -305,6 +320,7 @@ function activateRow(row, active) {
   row.classList.toggle("selected",active);
   row.setAttribute("aria-current",String(active));
   row.querySelector(".record-actions").inert = !active;
+  row.querySelectorAll(".vision-chip").forEach(button => button.inert = !active);
 }
 function pick(id) {
   const row = rowByID(id);
@@ -478,6 +494,26 @@ function confirmAction(message) {
   const box=$("#confirm");box.querySelector("p").textContent=message;
   return new Promise(resolve=>{box.addEventListener("close",()=>resolve(box.returnValue==="ok"),{once:true});box.returnValue="cancel";box.showModal();});
 }
+function resetVisionTest(message) {
+  const status = $("#vision-status");
+  if (!status) return;
+  status.textContent = message;
+  delete status.dataset.testing;
+  $("#vision-form [data-action=visionTest]").disabled = false;
+}
+function sendVisionConfig(action, clear=false) {
+  const form = $("#vision-form");
+  if (!clear && !form.reportValidity()) return;
+  const {password, enabled, ...patch} = Object.fromEntries(new FormData(form));
+  patch.enabled = enabled === "on";
+  if (action === "visionTest") {
+    const status = $("#vision-status");
+    status.textContent = en ? "Testing with a sample image…" : "正在用内置样图测试…";
+    status.dataset.testing = "true";
+    form.querySelector("[data-action=visionTest]").disabled = true;
+  }
+  send({action, password, patch, flag:clear});
+}
 async function act(b) {
   let action=b.dataset.action;const id=activeID(b);
   if (b.closest(".record") && (panelHidden || searchDirty || b.closest(".record") !== activeRow || !visibleRow(activeRow))) return;
@@ -505,11 +541,43 @@ async function act(b) {
   }
   const mode = b.dataset.mode || $(".menu")?.dataset.tab || currentTab;
   if(b.dataset.confirm && !(await confirmAction(b.dataset.confirm)))return;
+  if (action==="visionDefault") {
+    const prompt = $("#vision-form textarea");
+    prompt.value = prompt.dataset.default;
+    return;
+  }
+  if (action==="visionTest") {sendVisionConfig(action);return;}
+  if (action==="visionClear") {sendVisionConfig("visionSave",true);return;}
+  const detail = b.closest(".vision-detail");
+  const index = Number(b.dataset.visionIndex ?? detail?.dataset.visionIndex ?? 0);
+  if (action==="visionManage") {openPreview(id,"manual",b.matches(".vision-chip") ? index : undefined);return;}
+  if (detail) {
+    if (panelHidden || !panel || id!==previewID || id!==selected || searchDirty) return;
+    keepPreview();
+    previewKind="manual";
+    const editor = detail.querySelector(".vision-editor");
+    if (action==="visionEditOpen" || action==="visionEditCancel" || action==="visionEdit") {
+      const input = editor.querySelector("textarea");
+      const open = action==="visionEditOpen";
+      if (open) input.value = detail.querySelector(".vision-text").textContent;
+      if (action==="visionEdit" && !input.value.trim()) {input.focus();return;}
+      editor.hidden = !open;
+      detail.querySelector(".vision-text").hidden = open;
+      detail.querySelector(":scope > .actions").hidden = open;
+      if (open) input.focus();
+      if (action==="visionEdit") send({action,id,index,value:input.value});
+      return;
+    }
+  }
+  if (action.startsWith("vision")) {
+    send({action,id,index});
+    return;
+  }
   if(action==="editNote"&&!$("#note")){send({action:"window",window:panel.dataset.menu,id,mode:currentTab});return;}
   if(action==="editNote") {$("#note").hidden=false;$('[data-action="note"]').hidden=false;$("#note").focus();return;}
   if(action==="preview" && panel){openPreview(id);return;}
   if(action==="menu"){send({action:"window",window:panel.dataset.menu,id,mode:currentTab});return;}
-  send({action,id,window:b.dataset.window,plain:b.dataset.plain==="true",confirmed:!!b.dataset.confirm,
+  send({action,id,index,window:b.dataset.window,plain:b.dataset.plain==="true",confirmed:!!b.dataset.confirm,
         field:b.dataset.field,mode,value:action==="note"?$("#note").value:b.dataset.value});
 }
 document.addEventListener("click", e=>{
@@ -543,12 +611,15 @@ document.addEventListener("error", e => {
   const img = e.target;
   if (!img.matches?.('.record[data-kind="files"] .record-image, .file-thumbnail, .file-preview .preview-image')) return;
   const hovered = previewKind === "hover" && preview.contains(img);
+  if (img.matches(".record-image")) img.closest(".record")?.querySelector(".vision-button")?.remove();
+  if (img.matches(".file-thumbnail")) img.closest(".file-chip")?.querySelector(".vision-chip")?.remove();
+  if (img.matches(".preview-image")) img.parentElement.querySelector(".vision-detail")?.remove();
   (img.closest(".image-row") || img).remove();
   if (hovered && !preview.querySelector(".preview-image")) closePreview();
 }, true);
 document.addEventListener("pointerover",e=>{
   if (!panel || e.pointerType !== "mouse" || previewKind === "manual" || e.buttons || $("#confirm").open) return;
-  if (e.target.closest(".record-actions")) { clearTimeout(hoverTimer); return; }
+  if (e.target.closest(".record-actions,.vision-chip")) { clearTimeout(hoverTimer); return; }
   const row = e.target.closest(".record");
   if (!row || (row.contains(e.relatedTarget) && !e.relatedTarget?.closest?.(".record-actions"))) return;
   clearTimeout(hoverTimer);
@@ -724,7 +795,9 @@ document.addEventListener("change",e=>{
   sendSetting(el.dataset.setting, value);
 });
 document.addEventListener("submit",async e=>{
-  const form=e.target;if(!form.dataset.command)return;e.preventDefault();
+  const form=e.target;
+  if (form.id==="vision-form") {e.preventDefault();sendVisionConfig("visionSave");return;}
+  if(!form.dataset.command)return;e.preventDefault();
   const values=Object.fromEntries(new FormData(form));
   if (form.dataset.command === "export") {
     const file = values.path.split(/[\\/]/).at(-1);

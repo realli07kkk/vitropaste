@@ -12,7 +12,16 @@ import (
 var decoders = make(chan struct{}, 2)
 
 func PNG(ctx context.Context, path string, thumbnail bool, maxBytes int64) []byte {
-	if !clipboard.ImageFileCandidate(path) {
+	edge := 1280
+	if thumbnail {
+		edge = 300
+	}
+	return ScaledPNG(ctx, path, edge, maxBytes)
+}
+
+// ScaledPNG 限制长边，列表、预览和图片理解分别传入自己的尺寸。
+func ScaledPNG(ctx context.Context, path string, edge int, maxBytes int64) []byte {
+	if edge <= 0 || !clipboard.ImageFileCandidate(path) {
 		return nil
 	}
 	select {
@@ -27,10 +36,6 @@ func PNG(ctx context.Context, path string, thumbnail bool, maxBytes int64) []byt
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || (maxBytes > 0 && info.Size() > maxBytes) {
 		return nil
-	}
-	edge := 1280
-	if thumbnail {
-		edge = 300
 	}
 	return render(path, edge)
 }

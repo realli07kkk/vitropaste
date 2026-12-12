@@ -64,6 +64,7 @@ func (r *Router) fileImage(w http.ResponseWriter, q *http.Request) {
 	var path string
 	var maxBytes int64
 	var generation uint64
+	var describedHash string
 	lookup := func(d *library.Data) error {
 		i, err := d.Store.Item(q.Context(), q.PathValue("id"))
 		if err != nil || i.Kind != clipboard.Files {
@@ -80,6 +81,9 @@ func (r *Router) fileImage(w http.ResponseWriter, q *http.Request) {
 		if path != "" && (path != file.Path || generation != d.Generation) {
 			return sql.ErrNoRows
 		}
+		if path == "" && !i.Sensitive {
+			describedHash = d.Store.FileDescriptionHash(q.Context(), i.ID, index)
+		}
 		path, generation = file.Path, d.Generation
 		maxBytes = int64(cfg.Capture.MaxImageMB) << 20
 		return nil
@@ -90,10 +94,42 @@ func (r *Router) fileImage(w http.ResponseWriter, q *http.Request) {
 	}
 	// 耗时解码不持有历史库锁，返回前再检查记录、遮盖偏好和当前选中项。
 	data := fileimage.PNG(q.Context(), path, q.URL.Query().Get("thumbnail") == "1", maxBytes)
+	if len(data) > 0 && describedHash != "" {
+		r.session.CheckFileDescription(q.Context(), generation, q.PathValue("id"), index, describedHash)
+	}
 	if len(data) == 0 || r.session.Library.With(lookup) != nil {
 		http.NotFound(w, q)
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
 	http.ServeContent(w, q, "preview.png", time.Time{}, bytes.NewReader(data))
+}
+
+// 文件列表裁剪只影响显示，操作始终使用原始序号。
+func (r *Router) imageAI(c *pages.Card, gen uint64, ready bool, descriptions []storage.ImageDescription) {
+	texts := make(map[int]string, len(descriptions))
+	for _, d := range descriptions {
+		texts[d.Index] = d.Text
+	}
+	state := func(index int) pages.ImageAI {
+		return pages.ImageAI{Index: index, Available: ready, Busy: r.session.VisionBusy(gen, c.ID, index), Text: texts[index]}
+	}
+	if c.Image != "" {
+		c.AI = state(0)
+	}
+	for i, f := range c.Files {
+		if f.Image == "" {
+			continue
+		}
+		v := state(i)
+		c.Files[i].AI = v
+		if c.Image == "" {
+			c.AI.Multiple = len(c.Files)+c.ExtraFiles > 1
+			c.AI.Available = ready
+			c.AI.Busy = c.AI.Busy || v.Busy
+			if v.Text != "" {
+				c.AI.Text = v.Text
+			}
+		}
+	}
 }

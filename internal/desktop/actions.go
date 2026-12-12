@@ -39,6 +39,8 @@ func (s *Session) SelectIn(id, tab string) {
 func (s *Session) Apply(ctx context.Context, label shell.WindowLabel, m shell.Message) (Outcome, error) {
 	result := Outcome{}
 	switch m.Action {
+	case "visionSave", "visionTest", "visionStart", "visionCancel", "visionRemove", "visionEdit":
+		return s.visionAction(ctx, label, m)
 	case "pluginDirectory", "pluginRescan", "pluginEnable", "pluginDisable", "pluginRun", "pluginShortcut":
 		if label != shell.Preference {
 			return result, errors.New("plugin settings require preferences")
@@ -90,6 +92,7 @@ func (s *Session) Apply(ctx context.Context, label shell.WindowLabel, m shell.Me
 			if m.Mode != "merge" && m.Mode != "overwrite" {
 				return result, errors.New("choose an import strategy")
 			}
+			s.cancelVision("", -1)
 			_, err := s.Library.Import(ctx, m.Path, m.Password, m.Mode == "merge")
 			if err == nil {
 				s.PendingBackup = ""
@@ -187,9 +190,10 @@ func (s *Session) Apply(ctx context.Context, label shell.WindowLabel, m shell.Me
 			if !m.Confirmed {
 				return errors.New("clear requires confirmation")
 			}
+			s.cancelVision("", -1)
 			r, err := st.ClearHistory(ctx)
 			if err == nil {
-				err = removeImages(d, r)
+				err = errors.Join(removeImages(d, r), s.cleanVision(ctx, d))
 			}
 			return err
 		case "delete":
@@ -205,9 +209,10 @@ func (s *Session) Apply(ctx context.Context, label shell.WindowLabel, m shell.Me
 			if !m.Confirmed && confirm {
 				return errors.New("delete requires confirmation")
 			}
+			s.cancelVision(i.ID, -1)
 			r, err := st.DeleteItem(ctx, i.ID)
-			if err == nil {
-				err = removeImages(d, r)
+			if err == nil && (i.Kind == clipboard.Files || i.Kind == clipboard.Image) {
+				err = errors.Join(removeImages(d, r), s.cleanVision(ctx, d))
 			}
 			return err
 		default:

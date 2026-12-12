@@ -17,6 +17,7 @@ import (
 	"github.com/realli07kkk/vitropaste/internal/library"
 	"github.com/realli07kkk/vitropaste/internal/platform"
 	"github.com/realli07kkk/vitropaste/internal/platform/sound"
+	"github.com/realli07kkk/vitropaste/internal/shell"
 	"github.com/realli07kkk/vitropaste/internal/storage"
 )
 
@@ -29,6 +30,7 @@ type Engine struct {
 	pluginSequence  uint64
 	pluginImage     string
 	links           linkQueue
+	vision          visionState
 	paused          atomic.Bool
 }
 
@@ -139,6 +141,9 @@ func (e *Engine) Capture(ctx context.Context, b platform.Board) (result storage.
 		entry.Sensitive = entry.Sensitive || p.Concealed
 		cacheIcons(ctx, d, b, p, origin)
 		result, err = d.Store.Record(ctx, entry, origin)
+		if err == nil && result.ID != "" && !entry.Sensitive {
+			e.prepareImages(d.Generation, result.ID, entry)
+		}
 		if err == nil && result.ID != "" && !initial {
 			e.copyFeedback(cfg.Clipboard.Feedback)
 		}
@@ -150,25 +155,43 @@ func (e *Engine) Capture(ctx context.Context, b platform.Board) (result storage.
 	return result, err
 }
 func (e *Engine) Write(ctx context.Context, b platform.Board, id string, plain bool) error {
+	_, err := e.WriteAction(ctx, b, shell.Message{ID: id, Action: "copy", Plain: plain})
+	return err
+}
+
+func (e *Engine) WriteAction(ctx context.Context, b platform.Board, m shell.Message) (*Caption, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.Library.With(func(d *library.Data) error {
+	var next *Caption
+	id := m.ID
+	err := e.Library.With(func(d *library.Data) error {
 		item, err := d.Store.Item(ctx, id)
 		if err != nil {
 			return err
 		}
-		p, err := payloadFor(d, item, plain)
+		p, err := payloadFor(d, item, m.Plain)
 		if err != nil {
 			return err
+		}
+		if !item.Sensitive && (item.Kind == clipboard.Image || item.Kind == clipboard.Files) {
+			next, err = e.decoratePaste(ctx, d, item, m, &p)
+			if err != nil {
+				return err
+			}
 		}
 		// 原生通知和入库经同一把锁串行；只在写成功后登记，写失败不会误吞用户的复制。
 		if err = b.Write(p); err != nil {
 			return err
 		}
-		if p.Kind == clipboard.Text {
-			e.guard.SuppressWrite(b.Sequence(), clipboard.Text, p.Text.Plain, p.Text.HTML, p.Text.RTF)
-		} else {
-			e.guard.SuppressWrite(b.Sequence(), item.Kind, item.Content)
+		seq := b.Sequence()
+		if next != nil {
+			next.seq = seq
+		}
+		if p.Text.Plain != "" {
+			e.guard.SuppressWrite(seq, clipboard.Text, p.Text.Plain, p.Text.HTML, p.Text.RTF)
+		}
+		if p.Kind != clipboard.Text {
+			e.guard.SuppressWrite(seq, item.Kind, item.Content)
 		}
 		prefs := d.Settings.Snapshot().Clipboard
 		e.copyFeedback(prefs.Feedback)
@@ -183,6 +206,10 @@ func (e *Engine) Write(ctx context.Context, b platform.Board, id string, plain b
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return next, nil
 }
 
 func (e *Engine) Cleanup(ctx context.Context) error {
@@ -208,7 +235,7 @@ func (e *Engine) Cleanup(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		return errors.Join(removeImages(d, r), e.cleanLinkFiles(ctx, d))
+		return errors.Join(removeImages(d, r), e.cleanLinkFiles(ctx, d), e.cleanVision(ctx, d))
 	})
 }
 

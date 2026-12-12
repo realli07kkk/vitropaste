@@ -59,8 +59,11 @@ func (e *Engine) publishPluginImage(board platform.Board, r plugins.Result) (sav
 		if err != nil {
 			return err
 		}
-		_, err = d.Store.Record(context.Background(), entry, origin)
+		rec, err := d.Store.Record(context.Background(), entry, origin)
 		saved = err == nil
+		if saved {
+			e.prepareImages(d.Generation, rec.ID, entry)
+		}
 		return err
 	})
 	return

@@ -278,8 +278,9 @@ func (a *app) command(w *window, m shell.Message) {
 	case "copy", "paste":
 		plain := m.Plain
 		cfg := a.session.Settings().Clipboard.Content
+		target := a.target
 		if m.Action == "paste" {
-			if err := a.input.CheckPaste(a.target); err != nil {
+			if err := a.input.CheckPaste(target); err != nil {
 				a.report(w, err)
 				return
 			}
@@ -287,11 +288,16 @@ func (a *app) command(w *window, m shell.Message) {
 		} else {
 			plain = plain || cfg.CopyPlain
 		}
-		err := a.session.Write(context.Background(), a.board, m.ID, plain)
+		m.Plain = plain
+		next, err := a.session.WriteAction(context.Background(), a.board, m)
 		if err == nil {
 			if m.Action == "paste" {
 				panel := a.windows[shell.Clipboard]
-				err = a.input.Paste(a.target, panel.panel)
+				err = a.input.Paste(target, panel.panel)
+				if err == nil && next != nil {
+					win := a.input.FrontWindow(target)
+					a.session.ScheduleCaption(next, a.board, func() bool { return win != 0 && a.input.FrontWindow(target) == win }, func() error { return a.input.PasteFocused(target) })
+				}
 				if !objc.Send[bool](panel.panel, sel("isVisible")) {
 					a.hide(panel)
 				}
@@ -448,6 +454,7 @@ func (a *app) quit() {
 	}
 }
 func (a *app) show(label shell.WindowLabel) {
+	a.session.CancelCaption()
 	w := a.windows[label]
 	if w == nil {
 		var err error
@@ -511,6 +518,12 @@ func (a *app) report(w *window, err error) {
 }
 func (a *app) tick() {
 	a.pollPlugin()
+	for _, event := range a.session.PollVision() {
+		if w := a.windows[event.Label]; w != nil {
+			data, _ := json.Marshal(event)
+			w.Emit(w.label, "visionChanged", data)
+		}
+	}
 	if a.session.SearchUpdated() {
 		a.changed()
 	}

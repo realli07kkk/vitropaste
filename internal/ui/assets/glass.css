@@ -1032,3 +1032,58 @@ details { border-radius: 12px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* AI 摘要复用图片副标题位置，避免改变虚拟滚动高度。 */
+.vision-line {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.vision-line::before {
+  content: "AI";
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--accent);
+  margin-right: 6px;
+}
+.range:is([data-height="80"], [data-height="86"]) .image-info:has(.vision-line):has(.note-pill) strong { display: none; }
+.range[data-height="80"] .image-info:has(.vision-line) { gap: 0; }
+.record .vision-button.described, .record .vision-button[data-action=visionCancel] { color: var(--accent); }
+.vision-chip {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  margin-right: -4px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 6px;
+  opacity: 0;
+  pointer-events: none;
+}
+.record.selected .vision-chip, .record:focus-within .vision-chip { opacity: 1; pointer-events: auto; }
+.vision-chip:hover, .vision-chip:focus-visible { background: var(--control-hover); color: var(--ink); }
+.vision-chip:focus-visible { outline-offset: -2px; }
+.vision-chip svg { fill: none; stroke: currentColor; stroke-linejoin: round; stroke-linecap: round; stroke-width: 1.5; }
+#vision-form { display: grid; gap: 5px; }
+#vision-form .field :is(input:not([type=checkbox]),select) { width: 52%; }
+#vision-form small, #vision-status { color: var(--muted); font-size: 12px; line-height: 1.5; }
+#vision-form textarea { margin-top: 6px; line-height: 1.5; resize: vertical; }
+#vision-form .actions, .vision-detail .actions { justify-content: flex-end; flex-wrap: wrap; }
+.vision-detail {
+  margin: 8px 6px 4px;
+  width: min(510px, calc(100vw - 74px));
+  max-width: 100%;
+  user-select: text;
+  -webkit-user-select: text;
+}
+#preview:has(.vision-detail) .preview-image { margin-inline: auto; max-height: max(120px, calc(100vh - 195px)); }
+.vision-detail .actions { gap: 5px; }
+.vision-detail button { padding: 4px 9px; font-size: 12px; }
+.vision-text { margin: 0 0 10px; color: var(--ink); font-size: 13.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }

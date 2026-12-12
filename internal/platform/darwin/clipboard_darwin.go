@@ -107,12 +107,21 @@ func (b *Board) Files() ([]clipboard.File, error) {
 func (b *Board) Write(p platform.Payload) error {
 	items := send(class("NSMutableArray"), "array")
 	if p.Kind == clipboard.Files {
-		for _, f := range p.Files {
+		for n, f := range p.Files {
 			url := send(class("NSURL"), "fileURLWithPath:", objc.NSString(f.Path))
 			if url == 0 {
 				return errors.New("invalid file URL")
 			}
-			send(items, "addObject:", url)
+			if n == 0 && p.Text.HTML != "" {
+				item := send(class("NSPasteboardItem"), "new")
+				defer send(item, "release")
+				if !objc.Send[bool](item, objc.Sel("setString:forType:"), send(url, "absoluteString"), objc.NSString("public.file-url")) || !setCaption(item, p.Text) {
+					return errors.New("cannot prepare rich file")
+				}
+				send(items, "addObject:", item)
+			} else {
+				send(items, "addObject:", url)
+			}
 		}
 	} else {
 		item := send(class("NSPasteboardItem"), "new")
@@ -126,7 +135,7 @@ func (b *Board) Write(p platform.Payload) error {
 				return errors.New("cannot prepare text")
 			}
 		case clipboard.Image:
-			if !set("image", p.PNG) {
+			if !setCaption(item, p.Text) || !set("image", p.PNG) {
 				return errors.New("cannot prepare image")
 			}
 		default:
@@ -143,6 +152,16 @@ func (b *Board) Write(p platform.Payload) error {
 	}
 	return nil
 }
+func setCaption(item id, t clipboard.TextPayload) bool {
+	if t.HTML == "" {
+		return true
+	}
+	set := func(kind, value string) bool {
+		return objc.Send[bool](item, objc.Sel("setData:forType:"), makeData([]byte(value)), objc.NSString(typeName(kind)))
+	}
+	return set("html", t.HTML) && set("text", t.Plain)
+}
+
 func (b *Board) Foreground() storage.Origin {
 	app := send(send(class("NSWorkspace"), "sharedWorkspace"), "frontmostApplication")
 	o := storage.Origin{Platform: "macos"}
