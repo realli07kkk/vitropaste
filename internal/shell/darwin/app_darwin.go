@@ -473,6 +473,8 @@ func (a *app) show(label shell.WindowLabel) {
 		w.hiddenAt = time.Time{}
 		spec, _ := shell.Spec(label)
 		if spec.Focusable {
+			// 置顶的剪贴板面板会遮住已获得焦点的普通窗口。
+			a.dismissClipboard()
 			msg(objc.App(), "activateIgnoringOtherApps:", true)
 			msg(w.panel, "makeKeyAndOrderFront:", id(0))
 		} else {

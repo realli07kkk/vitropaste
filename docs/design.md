@@ -222,8 +222,9 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 ### 6.5 窗口定位、非激活焦点与生命周期
 - **定位策略**：支持屏幕中央（`center`）、记住位置与尺寸（`remember`）、跟随鼠标（`followCursor`），均按光标所在显示器的可用工作区裁剪边界。
 - **焦点与外部点击收起**：
+  - 两端打开或再次唤起偏好设置、首次引导、软件更新等可聚焦窗口时，先收起置顶的剪贴板面板及其子浮窗，再激活目标窗口。
   - macOS：`clipboard` 与 `context-menu` 使用非激活 `VitroPasteKeyPanel`（`makeKeyWindow` 支持悬停跟踪与搜索键入而不抢占前台应用激活态）；面板可见期间注册本地 + 全局 `NSEvent` monitor，点击剪贴板家族窗体之外即收起面板及子浮窗。
-  - Windows：`clipboard` 为 `WS_EX_NOACTIVATE` 非激活浮窗，常态通过 `WH_KEYBOARD_LL` 转发导航键、通过 `WH_MOUSE_LL` 监测外部点击收起，并通过 `EVENT_SYSTEM_FOREGROUND` 持续追踪最近外部应用窗口（过滤任务栏与系统壳窗口）以保证托盘呼出及右键菜单粘贴准确命中目标应用；次级窗口标题栏（避开右侧关闭按钮）与主面板左侧拖拽标/上缘留白直走原生 `HTCAPTION` 拖动，工具栏其余空白区由非模态鼠标捕获接管；打开可聚焦次级窗口时自动收起置顶主面板避免遮挡；点击或聚焦输入控件时通过 `editBegin` / `editEnd` 切换编辑态。
+  - Windows：`clipboard` 为 `WS_EX_NOACTIVATE` 非激活浮窗，常态通过 `WH_KEYBOARD_LL` 转发导航键、通过 `WH_MOUSE_LL` 监测外部点击收起，并通过 `EVENT_SYSTEM_FOREGROUND` 持续追踪最近外部应用窗口（过滤任务栏与系统壳窗口）以保证托盘呼出及右键菜单粘贴准确命中目标应用；次级窗口标题栏（避开右侧关闭按钮）与主面板左侧拖拽标/上缘留白直走原生 `HTCAPTION` 拖动，工具栏其余空白区由非模态鼠标捕获接管；点击或聚焦输入控件时通过 `editBegin` / `editEnd` 切换编辑态。
 - Windows 在开始写回前锁定有效的外部窗口，原生粘贴失败时重新显示面板并明确内容是否已经复制。中键按下、释放和按键状态一并转发。
 - **轻量模式**：开启 `lightweightMode` 时，除主面板外的窗口隐藏满 `idleDestroySeconds`（最小 `5s`，默认 `60s`）后自动释放（macOS 销毁窗体，Windows 释放 WebView2 控制器）。
 
