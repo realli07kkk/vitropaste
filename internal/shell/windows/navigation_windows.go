@@ -35,7 +35,9 @@ func (a *app) initHooks() {
 				case win32.WM_KEYDOWN:
 					// 只处理可见非激活面板里的导航键；修饰组合、IME 和实际编辑交给前台应用。
 					if win32.GetAsyncKeyState(0x11) >= 0 && win32.GetAsyncKeyState(0x12) >= 0 && win32.GetAsyncKeyState(0x5b) >= 0 && win32.GetAsyncKeyState(0x5c) >= 0 {
-						win32.PostMessage(a.clipboard.hwnd, navMessage, uintptr(k.VkCode), 0)
+						if !h.consumed[k.VkCode] || k.VkCode == 0x26 || k.VkCode == 0x28 {
+							win32.PostMessage(a.clipboard.hwnd, navMessage, uintptr(k.VkCode), 0)
+						}
 						h.consumed[k.VkCode] = true
 						return 1
 					}

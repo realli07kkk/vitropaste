@@ -35,7 +35,32 @@ func TestGlassEffectFactory(t *testing.T) {
 		for _, dark := range []bool{false, true} {
 			for _, vibrancy := range []bool{true, false} {
 				err := checked(func() {
-					com.WithScope(func() { glassEffect(c, source, 1, dark, vibrancy) })
+					com.WithScope(func() {
+						brush := glassEffect(c, source, 1, dark, vibrancy)
+						if vibrancy && os.Getenv("VITROPASTE_EDGE_OPTICS") == "1" {
+							container := create[winrt.IContainerVisual]("CreateContainerVisual", c.Vtbl().CreateContainerVisual, c)
+							s := &scene{compositor: c}
+							s.initEdges(container.Get_Children())
+							if s.edges == nil {
+								t.Error("edge initialization failed")
+								return
+							}
+							for _, dpi := range []float32{1, 1.25, 1.5, 2} {
+								s.updateEdges(brush, dpi)
+								for _, v := range s.edges.visuals {
+									if !v.Get_IsVisible() {
+										t.Errorf("edge binding failed at %v", dpi)
+									}
+								}
+							}
+							s.updateEdges(nil, 1)
+							for _, v := range s.edges.visuals {
+								if v.Get_IsVisible() {
+									t.Error("fallback left visible edge")
+								}
+							}
+						}
+					})
 				})
 				if err != nil {
 					t.Errorf("dark=%t vibrancy=%t: %v", dark, vibrancy, err)

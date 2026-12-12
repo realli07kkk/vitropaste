@@ -149,7 +149,7 @@ func (r *Router) list(w http.ResponseWriter, q *http.Request) {
 				c.Source = *i.AppName
 				c.Meta += " · " + *i.AppName
 			}
-			if i.AppIcon != nil {
+			if i.AppIcon != nil && !(i.Sensitive && s.Config.Clipboard.Sensitive.RedactSecrets) {
 				c.Icon = "/icon/" + i.ID
 			}
 			if tm, err := time.Parse(time.RFC3339Nano, i.UpdatedAt); err == nil {
@@ -164,6 +164,7 @@ func (r *Router) list(w http.ResponseWriter, q *http.Request) {
 			if i.Kind == "files" && !(i.Sensitive && s.Config.Clipboard.Sensitive.RedactSecrets) {
 				c.Files, c.ExtraFiles = fileChips(q.Context(), d, i, max(1, int(s.Config.Clipboard.Display.FileMaxCount)))
 			}
+			c.DeleteAllowed, c.DeleteConfirm = s.Config.Clipboard.Content.DeletePolicy(c.Pinned, c.Favorite, query.Tab)
 			c.Actions = s.Commands(c, query.Tab)
 			m.Cards = append(m.Cards, c)
 		}
@@ -191,8 +192,8 @@ func formatCardTime(tm, now time.Time) string {
 }
 func (r *Router) detail(w http.ResponseWriter, q *http.Request, label shell.WindowLabel) {
 	r.render(w, q, label, func(s pages.Screen, d *library.Data) (templ.Component, error) {
-		m := pages.Detail{Screen: s, Tab: r.session.SelectionTab, Mode: q.URL.Query().Get("mode")}
-		id := r.session.Selected()
+		id, tab := r.session.Selection()
+		m := pages.Detail{Screen: s, Tab: tab, Mode: q.URL.Query().Get("mode")}
 		if requested := q.URL.Query().Get("id"); label == shell.Preview && requested != "" && q.URL.Query().Get("reveal") != "1" {
 			id = requested
 		}
@@ -203,6 +204,7 @@ func (r *Router) detail(w http.ResponseWriter, q *http.Request, label shell.Wind
 			}
 			if err == nil {
 				m.Card = pages.Card{ID: i.ID, Kind: string(i.Kind), Pinned: i.Pinned, Favorite: i.Favorite, Sensitive: i.Sensitive}
+				m.Card.DeleteAllowed, m.Card.DeleteConfirm = s.Config.Clipboard.Content.DeletePolicy(i.Pinned, i.Favorite, m.Tab)
 				m.Card.SubKind = i.SubKind
 				if i.Kind == clipboard.Text && i.SearchText != nil {
 					m.Card.SubKind = clipboard.SemanticKind(i.SubKind, *i.SearchText)
@@ -216,6 +218,7 @@ func (r *Router) detail(w http.ResponseWriter, q *http.Request, label shell.Wind
 				m.Card.Meta = kindLabel(s, string(i.Kind), link)
 				reveal := label == shell.Preview && q.URL.Query().Get("reveal") == "1" && q.URL.Query().Get("id") == id
 				if m.Masked && !reveal {
+					m.Card.SubKind = ""
 					m.Body = s.T("敏感内容已遮盖", "Sensitive content hidden")
 				} else {
 					if i.Note != nil {

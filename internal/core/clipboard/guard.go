@@ -8,34 +8,51 @@ import (
 
 const writebackTTL = 2 * time.Second
 
-// WritebackGuard 的零值可用。每次登记只抵消一次同指纹的监听事件。
+// 一次原生写回可以有多种表示，监听到其中一种即消费整组。
 type WritebackGuard struct {
 	mu      sync.Mutex
 	pending []pendingWrite
 }
 type pendingWrite struct {
-	hash    string
-	expires time.Time
+	sequence uint64
+	hashes   []string
+	expires  time.Time
 }
 
 func (g *WritebackGuard) prune(now time.Time) {
 	g.pending = slices.DeleteFunc(g.pending, func(p pendingWrite) bool { return now.After(p.expires) })
 }
 func (g *WritebackGuard) Suppress(kind Kind, content string) {
-	hash := Fingerprint(kind, content)
+	g.SuppressWrite(0, kind, content)
+}
+
+func (g *WritebackGuard) SuppressWrite(seq uint64, kind Kind, values ...string) {
+	var hashes []string
+	for _, value := range values {
+		if value != "" {
+			hashes = append(hashes, Fingerprint(kind, value))
+		}
+	}
+	if len(hashes) == 0 {
+		return
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := time.Now()
 	g.prune(now)
-	g.pending = append(g.pending, pendingWrite{hash: hash, expires: now.Add(writebackTTL)})
+	g.pending = append(g.pending, pendingWrite{sequence: seq, hashes: hashes, expires: now.Add(writebackTTL)})
 }
 func (g *WritebackGuard) Consume(kind Kind, content string) bool {
+	return g.ConsumeWrite(0, kind, content)
+}
+
+func (g *WritebackGuard) ConsumeWrite(seq uint64, kind Kind, content string) bool {
 	hash := Fingerprint(kind, content)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.prune(time.Now())
 	for i, p := range g.pending {
-		if p.hash == hash {
+		if p.sequence == seq && slices.Contains(p.hashes, hash) {
 			g.pending = slices.Delete(g.pending, i, i+1)
 			return true
 		}

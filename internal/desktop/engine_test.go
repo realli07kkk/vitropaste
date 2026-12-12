@@ -42,6 +42,41 @@ func (b *fakeBoard) Write(p platform.Payload) error {
 	return nil
 }
 func (b *fakeBoard) Foreground() storage.Origin { return b.origin }
+func TestRichWritebackDoesNotConsumeNextCopy(t *testing.T) {
+	ctx := t.Context()
+	l, err := paths.Resolve(t.TempDir(), "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := library.Open(ctx, l, "zh-CN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	e := Engine{Library: lib, playCopySound: func() {}}
+	for _, p := range []clipboard.TextPayload{{Plain: "  formatting\n", HTML: "<b>formatting</b>"}, {Plain: "  formatting\n", RTF: "{\\rtf1 formatting}"}} {
+		b := &fakeBoard{p: platform.Payload{Kind: clipboard.Text, Text: p}, origin: storage.Origin{Platform: "macos"}, seq: 10}
+		r, err := e.Capture(ctx, b)
+		if err != nil || r.ID == "" {
+			t.Fatal(r, err)
+		}
+		for _, consume := range []bool{true, false} {
+			if err = e.Write(ctx, b, r.ID, false); err != nil {
+				t.Fatal(err)
+			}
+			if consume {
+				if self, err := e.Capture(ctx, b); err != nil || self.ID != "" {
+					t.Fatal(self, err)
+				}
+			}
+			b.seq++
+			b.p.Text = clipboard.TextPayload{Plain: p.Plain}
+			if external, err := e.Capture(ctx, b); err != nil || external.ID == "" {
+				t.Fatal("external copy lost", consume, external, err)
+			}
+		}
+	}
+}
 func TestCapturePipeline(t *testing.T) {
 	ctx := context.Background()
 	l, err := paths.Resolve(t.TempDir(), "dev")

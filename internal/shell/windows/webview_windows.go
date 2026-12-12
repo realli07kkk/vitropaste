@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"github.com/realli07kkk/vitropaste/internal/core/i18n"
 	native "github.com/realli07kkk/vitropaste/internal/platform/windows"
 	"net/http"
 	"strings"
@@ -117,10 +119,7 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 				return
 			}
 			if m.ID != "" && (m.Action == "preview" || m.Action == "window") {
-				w.app.session.Select(m.ID)
-				if m.Mode != "" {
-					w.app.session.SelectionTab = m.Mode
-				}
+				w.app.session.SelectIn(m.ID, m.Mode)
 			}
 			switch m.Action {
 			case "saveImage":
@@ -148,8 +147,9 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 			case "copy", "paste":
 				cfg := w.app.session.Settings().Clipboard.Content
 				plain := m.Plain
+				target := w.app.target
 				if m.Action == "paste" {
-					if w.app.target == 0 || win32.IsWindow(w.app.target) == 0 {
+					if !native.ValidTarget(target) {
 						w.app.report(w, errors.New("没有可粘贴的外部窗口"))
 						return
 					}
@@ -161,7 +161,13 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 				if err == nil {
 					if m.Action == "paste" {
 						w.app.hideClipboard()
-						err = native.Paste(w.app.target)
+						err = native.Paste(target)
+						if err != nil {
+							lang := i18n.Language(w.app.session.Settings().Appearance.Language)
+							w.app.show(w.app.clipboard)
+							w.app.report(w.app.clipboard, fmt.Errorf("%s · %w", lang.Text("已复制，未能粘贴到目标窗口", "Copied, but could not paste into the target window"), err))
+							return
+						}
 					} else if cfg.CopyThenHideWindow {
 						w.app.hideClipboard()
 					}
@@ -196,6 +202,7 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 					target.appearance()
 				}
 			case "ready":
+				w.app.shortcuts.Notify(w, w.label)
 				w.publishBackdrop()
 				if w.label == shell.Update {
 					v, _ := json.Marshal(w.app.session.UpdateStatus())
@@ -224,6 +231,10 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 				if w.label == shell.Clipboard || w.label == shell.ContextMenu {
 					w.edit(false)
 				}
+			case "saveShortcut":
+				w.app.recording = false
+				w.app.shortcuts.Save(w.app.session, w.label, m, w.app.bindKey)
+				w.app.shortcuts.Notify(w, w.label)
 			case "shortcutRecord":
 				w.app.setShortcutRecording(m.Flag, w)
 			case "close":
@@ -238,7 +249,7 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 					w.app.syncPause()
 				}
 				if r.Plugins {
-					w.app.syncPluginKeys(w)
+					w.app.syncHotkeys(w)
 					w.Emit(w.label, "pluginsChanged", json.RawMessage("null"))
 				}
 				if r.Settings {

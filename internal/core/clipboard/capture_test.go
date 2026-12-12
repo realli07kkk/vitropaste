@@ -84,7 +84,7 @@ func TestWritebackConsumption(t *testing.T) {
 	if g.Consume(Files, content) || g.Consume(Text, "other") || !g.Consume(Text, content) || !g.Consume(Text, content) || g.Consume(Text, content) {
 		t.Fatal("incorrect writeback count")
 	}
-	g.pending = []pendingWrite{{hash: Fingerprint(Text, content), expires: time.Now().Add(-time.Second)}}
+	g.pending = []pendingWrite{{hashes: []string{Fingerprint(Text, content)}, expires: time.Now().Add(-time.Second)}}
 	if g.Consume(Text, content) || len(g.pending) != 0 {
 		t.Fatal("expired writeback survived")
 	}

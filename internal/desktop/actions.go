@@ -22,12 +22,18 @@ type Outcome struct {
 	Notice                   string
 }
 
-func (s *Session) Selected() string {
+func (s *Session) Selected() string { id, _ := s.Selection(); return id }
+func (s *Session) Selection() (string, string) {
 	s.selectionMu.RLock()
 	defer s.selectionMu.RUnlock()
-	return s.selection
+	return s.selection, s.selectionTab
 }
-func (s *Session) Select(id string) { s.selectionMu.Lock(); s.selection = id; s.selectionMu.Unlock() }
+func (s *Session) Select(id string) { s.SelectIn(id, "") }
+func (s *Session) SelectIn(id, tab string) {
+	s.selectionMu.Lock()
+	s.selection, s.selectionTab = id, tab
+	s.selectionMu.Unlock()
+}
 
 // Apply 执行仅来自受信任本地页面的显式操作。偏好与数据写入沿用相同仓储入口。
 func (s *Session) Apply(ctx context.Context, label shell.WindowLabel, m shell.Message) (Outcome, error) {
@@ -157,7 +163,7 @@ func (s *Session) Apply(ctx context.Context, label shell.WindowLabel, m shell.Me
 		case "pin":
 			return st.SetPinned(ctx, m.ID, m.Value == "true")
 		case "note":
-			return st.SetNote(ctx, m.ID, optional(m.Value))
+			return st.EditNote(ctx, m.ID, optional(m.Value), d.Settings.Snapshot().Clipboard.Sensitive.RedactSecrets)
 		case "group":
 			return st.SetGroup(ctx, m.ID, optional(m.Value))
 		case "createGroup":
@@ -192,10 +198,11 @@ func (s *Session) Apply(ctx context.Context, label shell.WindowLabel, m shell.Me
 				return err
 			}
 			p := d.Settings.Snapshot().Clipboard.Content
-			if i.Pinned && !p.DeletePinnedItems || i.Favorite && (!p.DeleteFavoriteItems || p.DeleteFavoriteItemsOnlyInFavoriteGroup && m.Mode != "favorite") {
+			allowed, confirm := p.DeletePolicy(i.Pinned, i.Favorite, m.Mode)
+			if !allowed {
 				return errors.New("protected history item")
 			}
-			if !m.Confirmed && (i.Pinned && p.DeletePinnedConfirm || i.Favorite && p.DeleteFavoriteConfirm || !i.Favorite && !i.Pinned && p.DeleteConfirm) {
+			if !m.Confirmed && confirm {
 				return errors.New("delete requires confirmation")
 			}
 			r, err := st.DeleteItem(ctx, i.ID)
@@ -217,7 +224,7 @@ func optional(s string) *string {
 	return &s
 }
 
-const Version = "0.1.2"
+const Version = "0.1.3"
 
 func removeImages(d *library.Data, r storage.CleanupResult) error {
 	for _, name := range r.ImageFiles {

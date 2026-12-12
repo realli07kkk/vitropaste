@@ -8,6 +8,33 @@ import (
 	"testing"
 )
 
+func TestDeletePolicy(t *testing.T) {
+	c := Content{DeleteConfirm: true}
+	if ok, _ := c.DeletePolicy(true, false, "all"); ok {
+		t.Fatal("pinned unprotected")
+	}
+	if ok, _ := c.DeletePolicy(false, true, "favorite"); ok {
+		t.Fatal("favorite unprotected")
+	}
+	c.DeleteFavoriteItems = true
+	c.DeleteFavoriteItemsOnlyInFavoriteGroup = true
+	if ok, _ := c.DeletePolicy(false, true, "all"); ok {
+		t.Fatal("favorite outside group")
+	}
+	if ok, ask := c.DeletePolicy(false, true, "favorite"); !ok || !ask {
+		t.Fatal(ok, ask)
+	}
+	c.DeleteConfirm = false
+	c.DeletePinnedItems = true
+	c.DeletePinnedConfirm = true
+	if ok, ask := c.DeletePolicy(true, true, "favorite"); !ok || !ask {
+		t.Fatal(ok, ask)
+	}
+	if ok, ask := c.DeletePolicy(false, false, "all"); !ok || ask {
+		t.Fatal(ok, ask)
+	}
+}
+
 func TestUpdates(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config", "settings.json")
 	s, err := Open(path, "en_US.UTF-8")

@@ -142,7 +142,8 @@ func (s *Store) query(ctx context.Context, q ListQuery, count bool) (Page, error
 	// rowid 和时间戳始终指向历史记录，来源应用可为空。
 	where = strings.ReplaceAll(where, "rowid IN", "i.rowid IN")
 	order = strings.ReplaceAll(strings.ReplaceAll(order, "created_at", "i.created_at"), "updated_at", "i.updated_at")
-	query += where + " ORDER BY is_pinned DESC, " + order + ", i.rowid DESC LIMIT ? OFFSET ?"
+	ordering := " ORDER BY is_pinned DESC, " + order + ", i.rowid DESC"
+	const paging = " LIMIT ? OFFSET ?"
 	page := Page{Items: []ListItem{}}
 	var rows *sql.Rows
 	var err error
@@ -152,12 +153,25 @@ func (s *Store) query(ctx context.Context, q ListQuery, count bool) (Page, error
 			return Page{}, e
 		}
 		defer tx.Rollback()
-		if e = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM clipboard_items i"+where, args...).Scan(&page.Total); e != nil {
+		ids, total, e := s.windowRows(ctx, tx, q, where, ordering, args)
+		if e != nil {
 			return Page{}, e
 		}
-		rows, err = tx.QueryContext(ctx, query, append(args, q.Limit+1, q.Offset)...)
+		page.Total = total
+		if ids != nil {
+			if len(ids) == 0 {
+				return page, nil
+			}
+			where = " WHERE i.rowid IN (?" + strings.Repeat(",?", len(ids)-1) + ")"
+			args = make([]any, len(ids))
+			for i, id := range ids {
+				args[i] = id
+			}
+			q.Offset = 0
+		}
+		rows, err = tx.QueryContext(ctx, query+where+ordering+paging, append(args, q.Limit+1, q.Offset)...)
 	} else {
-		rows, err = s.db.QueryContext(ctx, query, append(args, q.Limit+1, q.Offset)...)
+		rows, err = s.db.QueryContext(ctx, query+where+ordering+paging, append(args, q.Limit+1, q.Offset)...)
 	}
 	if err != nil {
 		return Page{}, err

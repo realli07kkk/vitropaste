@@ -32,12 +32,6 @@ func (a *app) installSystem() error {
 	if err != nil {
 		return err
 	}
-	a.bindings = [2]string{cfg.Shortcuts.OpenClipboard, cfg.Shortcuts.OpenPreference}
-	for id, binding := range map[uint32]string{1: cfg.Shortcuts.OpenClipboard, 2: cfg.Shortcuts.OpenPreference} {
-		if err := a.keys.Bind(id, binding); err != nil {
-			slog.Warn("shortcut unavailable", "binding", binding, "error", err)
-		}
-	}
 	menuClass, err := objc.RegisterClass("VitroPasteStatusActions", objc.GetClass("NSObject"), []objc.MethodDef{
 		{Cmd: sel("show:"), Fn: func(_ id, _ objc.SEL, _ id) { a.show(shell.Clipboard) }},
 		{Cmd: sel("preferences:"), Fn: func(_ id, _ objc.SEL, _ id) { a.show(shell.Preference) }},
@@ -77,7 +71,7 @@ func (a *app) installSystem() error {
 	msg(menu, "release")
 	a.localizeMenu()
 	a.syncPluginMenu()
-	a.syncPluginKeys(nil)
+	a.syncHotkeys(nil)
 	a.last = a.board.Sequence()
 	if err := native.SetAutoStart(cfg.General.AutoStart); err != nil {
 		slog.Warn("login item sync", "error", err)
@@ -119,18 +113,9 @@ func (a *app) syncPluginMenu() {
 	}
 }
 
-func (a *app) bindPluginKey(id int, value string) error { return a.keys.Bind(uint32(id), value) }
-func (a *app) syncPluginKeys(w *window) {
-	if err := a.pluginBindings.Reset(a.session.Plugins.Snapshot().Actions(), a.bindPluginKey); err != nil {
-		if w != nil {
-			a.report(w, err)
-		} else {
-			slog.Warn("plugin shortcut", "error", err)
-		}
-	}
-}
+func (a *app) bindKey(id int, value string) error { return a.keys.Bind(uint32(id), value) }
 func (a *app) runPlugin(id int) {
-	if key := a.pluginBindings.Key(id); key != "" {
+	if key := a.shortcuts.Key(id); key != "" {
 		if err := a.session.Plugins.Start(key); err != nil {
 			a.report(a.windows[shell.Clipboard], err)
 		}

@@ -104,6 +104,14 @@ type Content struct {
 	ItemActionOrder                        []string `json:"itemActionOrder"`
 }
 
+// DeletePolicy 同时供列表、右键菜单及最终删除校验使用。
+func (c Content) DeletePolicy(pinned, favorite bool, tab string) (allowed, confirm bool) {
+	if pinned && !c.DeletePinnedItems || favorite && (!c.DeleteFavoriteItems || c.DeleteFavoriteItemsOnlyInFavoriteGroup && tab != "favorite") {
+		return false, false
+	}
+	return true, c.DeleteConfirm || pinned && c.DeletePinnedConfirm || favorite && c.DeleteFavoriteConfirm
+}
+
 type Display struct {
 	TextMaxLines   uint8  `json:"textMaxLines"`
 	ImageMaxHeight uint16 `json:"imageMaxHeight"`
@@ -174,7 +182,7 @@ func Defaults(locale string) Settings {
 		Clipboard: Clipboard{
 			Capture:   Capture{Text: true, HTML: true, RTF: true, Image: true, Files: true, MaxTextMB: 4, MaxImageMB: 100, Order: slices.Clone(formats)},
 			Sensitive: Sensitive{CollectSecrets: true, RedactSecrets: true}, Filters: Filters{ExcludedAppIDs: excluded},
-			Content: Content{FetchLinkMetadata: true, AutoPaste: "doubleClickPaste", MiddleClick: "disabled", ShowOriginalPreview: true, DeleteConfirm: true, DeleteFavoriteConfirm: true, DeletePinnedConfirm: true, DeleteFavoriteItemsOnlyInFavoriteGroup: true, UpdateOnReuse: true, Sort: "updatedAtDesc", ItemActions: []string{"copy", "star", "pinItem", "delete"}, ItemActionOrder: slices.Clone(actions)},
+			Content: Content{FetchLinkMetadata: true, AutoPaste: "doubleClickPaste", MiddleClick: "disabled", ShowOriginalPreview: true, DeleteConfirm: true, DeleteFavoriteConfirm: true, DeletePinnedConfirm: true, DeleteFavoriteItemsOnlyInFavoriteGroup: true, UpdateOnReuse: true, Sort: "updatedAtDesc", ItemActions: []string{"copy", "pinItem", "delete"}, ItemActionOrder: slices.DeleteFunc(slices.Clone(actions), func(a string) bool { return a == "star" })},
 			Display: Display{TextMaxLines: 3, ImageMaxHeight: 64, FileMaxCount: 3}, History: History{Retention: Retention{Unit: "forever"}},
 			Search: Search{ClearOnHide: true}, Window: Window{Position: "center", ScrollToTopOnOpen: true, SelectRangeOnOpen: "preserve", SelectCategoryOnOpen: "preserve", SelectGroupOnOpen: "preserve", LightweightMode: true, IdleDestroySeconds: 60},
 			Preview:  Preview{HoverDelayMS: "ms500", ImageHoverEnabled: true, SpaceEnabled: true},

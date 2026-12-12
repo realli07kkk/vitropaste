@@ -6,10 +6,12 @@ const panel = $("#panel");
 const filters = $("#filters");
 const scroller = $("#scroll");
 const preview = $("#preview");
-let previewID = "", previewRequest, dismissTimer;
-let searchDirty = false, historyRequest = null, queuedEnter = false, scrollFrame = 0;
+let previewID = "", previewKind = "", previewRequest, dismissTimer;
+let activeRow = null, selectedIndex = 0, category = "all", hiddenQuery = "";
+let restoring = false, panelHidden = false, composing = false;
+let searchDirty = false, historyRequest = null, queuedEnter = null, scrollFrame = 0;
 let preserveSelection = false, restoreRecordFocus = false;
-let selected = "", currentTab = "all", rangeHeight = 110, pendingIndex = null, hoverTimer, debounce, noticeTimer;
+let selected = "", currentTab = "all", rangeHeight = 106, pendingIndex = null, hoverTimer, debounce, noticeTimer;
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");
 let followSystem = root.dataset.theme === "auto";
 function theme(dark) {
@@ -34,11 +36,18 @@ function updateTooltips() {
   pause.title = pause.getAttribute("aria-pressed") === "true" ? pause.dataset.resume : pause.getAttribute("aria-label");
   const favorites = filters.querySelector('[data-action="toggleFavorites"]');
   favorites.setAttribute("aria-pressed", String(filters.tab.value === "favorite"));
+  const chip = filters.querySelector(".category-clear");
+  const categories = en ? {text:"Text",image:"Images",link:"Links"} : {text:"文本",image:"图片",link:"链接"};
+  const label = categories[filters.tab.value];
+  chip.hidden = !label;
+  chip.textContent = label || "";
+  chip.title = label ? (en ? "Clear category: " : "清除类别：") + label : "";
+  chip.setAttribute("aria-label", chip.title);
   const group = filters.group;
-  const clearGroup = filters.querySelector(".group-clear");
+  const clearGroup = filters.querySelector(".group-clear:not(.category-clear)");
   const groupName = group.selectedOptions[0]?.textContent.trim() || "";
   clearGroup.hidden = !group.value;
-  clearGroup.textContent = groupName + " ×";
+  clearGroup.textContent = groupName;
   clearGroup.title = en ? "Clear group: " + groupName : "清除分组：" + groupName;
   clearGroup.setAttribute("aria-label", clearGroup.title);
   const clearSearch = filters.querySelector(".search-clear");
@@ -52,7 +61,7 @@ function closePreview(cancelHover = true) {
   dismissTimer = null;
   previewRequest?.abort();
   previewRequest = null;
-  previewID = "";
+  previewID = previewKind = "";
   endReveal();
   if (panel) {
     preview.hidden = true;
@@ -76,15 +85,19 @@ async function loadPreview(mode = "") {
     if (!controller.signal.aborted) { closePreview(); toast(en ? "Preview unavailable" : "暂时无法预览"); }
   }
 }
-function openPreview(id) {
-  if (!panel || !id) return;
+function openPreview(id, kind = "manual") {
+  if (!panel || panelHidden || !id || searchDirty) return;
+  const row = rowByID(id);
+  if (!row || !visibleRow(row)) return;
   closePreview();
+  pick(id);
   previewID = id;
+  previewKind = kind;
   send({action:"selectPreview", id});
   loadPreview();
 }
 function scheduleDismiss() {
-  if (previewID && !dismissTimer) dismissTimer = setTimeout(() => closePreview(false), 240);
+  if (previewKind === "hover" && !dismissTimer) dismissTimer = setTimeout(() => closePreview(false), 240);
 }
 function keepPreview() {
   clearTimeout(dismissTimer);
@@ -111,6 +124,10 @@ function receive({name,payload}) {
       ? (en ? `Opened ${path}.` : `已打开「${path}」。`)
       : message);
   }
+  if (name === "shortcutStatus") {
+    shortcutStatus = payload || {};
+    renderShortcutStatus();
+  }
   if (name === "pluginsChanged" && $("#plugins")) htmx.ajax("GET","/fragments/plugins",{target:"#plugins",swap:"innerHTML"});
   if (name === "navigation") navigate(payload);
   if (name === "chosen") {
@@ -125,9 +142,22 @@ function receive({name,payload}) {
     updateTooltips();
   }
   if (name === "openPreview") openPreview(payload);
-  if (name === "hidden" && panel) { clearGlint(); closePreview(); if ($("#confirm").open) $("#confirm").close("cancel"); }
+  if (name === "hidden" && panel) {
+    panelHidden = true;
+    clearTimeout(noticeTimer);
+    $("#notice").replaceChildren();
+    hiddenQuery = queryKey();
+    clearTimeout(debounce);
+    cancelAnimationFrame(scrollFrame);
+    scrollFrame = 0;
+    pendingIndex = null;
+    restoring = preserveSelection = composing = false;
+    clearGlint();
+    closePreview();
+    if ($("#confirm").open) $("#confirm").close("cancel");
+  }
   if (name === "visible" && preview) endReveal();
-  if (name === "hidden" || name === "selection") { stopRecording(true, true); endReveal(); queuedEnter = false; }
+  if (name === "hidden" || name === "selection") { stopRecording(true, true); endReveal(); queuedEnter = null; }
   if (name === "preferencesChanged") {
     const c = payload.clipboard;
     if (page === "preference" || page === "onboarding") {
@@ -136,9 +166,10 @@ function receive({name,payload}) {
         if(value===undefined)return;
         if(el.classList.contains("shortcut-recorder")){if(el!==activeRecorder)renderShortcut(el,String(value||""));}
         else if(el.type==="checkbox")el.checked=value;
-        else if(document.activeElement!==el)el.value=Array.isArray(value)?value.join("\n"):value;
+        else if(document.activeElement!==el)el.value=Array.isArray(value)?value.filter(a=>!el.dataset.setting.startsWith("clipboard.content.itemAction")||a!=="star").join("\n"):value;
       });
       syncShortcutSummaries(payload);
+      syncDisplaySettings();
     }
     if (panel) {
       clearTimeout(hoverTimer);
@@ -168,15 +199,29 @@ function receive({name,payload}) {
     }).catch(()=>toast(en?"Unable to load groups":"读取分组失败"));
   }
   if (name === "changed" && $("#menu")) send({action:"close"});
-  if (name === "visible" && panel) {if(panel.dataset.top==="true"){scroller.scrollTop=0;filters.offset.value="0";}
-    if(panel.dataset.category!=="preserve")filters.tab.value=panel.dataset.category;
-    if(panel.dataset.range==="favorite")filters.tab.value="favorite";
-    else if(panel.dataset.range==="all"&&filters.tab.value==="favorite")filters.tab.value="all";
-    if(panel.dataset.group!=="preserve")filters.group.value=panel.dataset.group.replace(/^group:/,"").replace(/^all$/,"");
+  if (name === "visible" && panel) {
+    panelHidden = false;
+    if (panel.dataset.category !== "preserve") category = panel.dataset.category;
+    const favorite = panel.dataset.range === "favorite" || (panel.dataset.range === "preserve" && currentTab === "favorite");
+    filters.tab.value = favorite ? "favorite" : category;
+    if (panel.dataset.group !== "preserve") filters.group.value = panel.dataset.group.replace(/^group:/,"").replace(/^all$/,"");
+    if (filters.group.selectedIndex < 0) filters.group.value = "";
+    currentTab = filters.tab.value;
+    if (panel.dataset.top === "true" || searchDirty || hiddenQuery !== queryKey()) resetList();
+    else if (selected && !visibleRow(activeRow)) {
+      restoring = true;
+      filters.offset.value = String(Math.max(0,selectedIndex-6));
+    }
     updateTooltips();
-    currentTab=filters.tab.value;if(panel.dataset.focus==="true")filters.q.focus();}
+    if (panel.dataset.focus === "true") filters.q.focus();
+  }
   if (name === "hidden" && filters && panel.dataset.clear==="true") { filters.q.value=""; updateTooltips(); }
-  if (name === "historyChanged" && page === "clipboard") clearTimeout(hoverTimer);
+  if (name === "historyChanged" && panel) {
+    clearTimeout(hoverTimer);
+    if (panelHidden || searchDirty) return;
+    queuedEnter = null;
+    if (selected && !activeRow) preserveSelection = true;
+  }
   window.htmx?.trigger(document.body,name,{value:payload});
 }
 window.addEventListener("vitropaste", e => receive(e.detail));
@@ -244,24 +289,79 @@ async function updateLanguage(language) {
   if ($("#menu") || (preview && !panel)) htmx.trigger(document.body,"selection");
   if(panel) refresh();
 }
+function queryKey() {
+  return JSON.stringify([filters.q.value, filters.tab.value, filters.group.value]);
+}
+function rowByID(id) {
+  return id ? scroller.querySelector('.record[data-id="' + CSS.escape(id) + '"]') : null;
+}
+function visibleRow(row) {
+  if (!row?.isConnected) return false;
+  const r = row.getBoundingClientRect(), view = scroller.getBoundingClientRect();
+  // 只有边缘露出时仍不能辨认内容。兼容自定义行高大于视口的记录。
+  return Math.min(r.bottom,view.bottom) - Math.max(r.top,view.top) >= Math.min(32,r.height,view.height) && r.height > 0;
+}
+function activateRow(row, active) {
+  row.classList.toggle("selected",active);
+  row.setAttribute("aria-current",String(active));
+  row.querySelector(".record-actions").inert = !active;
+}
 function pick(id) {
-  if (glintTarget && (!glintTarget.isConnected || glintTarget.dataset.id !== id)) clearGlint();
-  selected=id||"";
-  for (const row of scroller.querySelectorAll(".record")) {
-    const active = row.dataset.id === selected;
-    row.classList.toggle("selected", active);
-    row.setAttribute("aria-current", String(active));
-    for (const button of row.querySelectorAll(".record-actions button")) button.tabIndex = active ? 0 : -1;
+  const row = rowByID(id);
+  if (id === selected && activeRow === row) return;
+  if (id !== selected) {
+    endReveal();
+    if (previewKind === "hover") closePreview(false);
   }
+  if (glintTarget !== row) clearGlint();
+  if (activeRow?.isConnected) {
+    if (activeRow.contains(document.activeElement)) scroller.focus({preventScroll:true});
+    activateRow(activeRow,false);
+  }
+  selected = id || "";
+  activeRow = row;
+  if (row) {
+    selectedIndex = Number(row.dataset.index);
+    activateRow(row,true);
+  }
+  if (previewKind === "manual" && previewID !== selected) {
+    if (row) {
+      // 方向键可能将选中行带出视口，先定位再为新记录加载预览。
+      focusRecord(row);
+      openPreview(selected);
+    } else closePreview();
+  }
+  updateScrollMask();
+}
+function resetList() {
+  clearTimeout(debounce);
+  pendingIndex = null;
+  closePreview();
+  searchDirty = preserveSelection = restoring = false;
+  scroller.scrollTop = 0;
+  filters.offset.value = "0";
+  pick("");
+  selectedIndex = 0;
 }
 function refresh(reset=false) {
-  if(!filters)return;
-  if(reset){pendingIndex=null;closePreview();searchDirty=false;preserveSelection=false;scroller.scrollTop=0;filters.offset.value="0";selected="";}
+  if (!filters) return;
+  if (reset) resetList();
   window.htmx?.trigger(document.body,"refreshHistory");
 }
 function updateScrollMask() {
-  scroller.toggleAttribute("data-above", scroller.scrollTop > 1);
-  scroller.toggleAttribute("data-below", scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop > 1);
+  const above = scroller.scrollTop > 1, below = scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop > 1;
+  let top = 18, bottom = 24;
+  if (activeRow?.isConnected) {
+    const r = activeRow.getBoundingClientRect(), view = scroller.getBoundingClientRect();
+    if (r.bottom > view.top && r.top < view.bottom) {
+      top = Math.min(top,Math.max(0,r.top-view.top-6));
+      bottom = Math.min(bottom,Math.max(0,view.bottom-r.bottom-6));
+    }
+  }
+  scroller.style.setProperty("--fade-top",(above ? top : 0)+"px");
+  scroller.style.setProperty("--fade-bottom",(below ? bottom : 0)+"px");
+  scroller.toggleAttribute("data-above",above);
+  scroller.toggleAttribute("data-below",below);
 }
 if (scroller) new ResizeObserver(updateScrollMask).observe(scroller);
 function layout() {
@@ -272,77 +372,100 @@ function layout() {
   r.style.setProperty("--image-height",r.dataset.imageHeight+"px");
   r.querySelector(".before").style.height=offset*rangeHeight+"px";
   r.querySelector(".after").style.height=Math.max(0,total-offset-cards.length)*rangeHeight+"px";
-  updateScrollMask();
-  if (!total) selected="";
-  const next = pendingIndex === null ? null : cards[pendingIndex - offset];
-  const active = next || cards.find(row => row.dataset.id === selected)
-    || (!preserveSelection || !selected ? cards[0] : null);
-  pick(active?.dataset.id || (preserveSelection ? selected : ""));
-  if (next) focusRecord(next);
+  cards.forEach((row,i) => { row.dataset.index = String(offset+i); });
+  const original = selected;
+  const previousIndex = selectedIndex;
+  const next = pendingIndex === null ? null : cards[pendingIndex-offset];
+  const same = cards.find(row => row.dataset.id === original);
+  const fallback = cards[Math.max(0,Math.min(cards.length-1,previousIndex-offset))];
+  const active = next || same || ((preserveSelection && original && !restoring) ? null : fallback);
+  if (original && !same && !next) queuedEnter = null;
+  pick(active?.dataset.id || (preserveSelection && total ? original : ""));
+  if (active && (restoring || next || (original && !same))) focusRecord(active);
   else if (restoreRecordFocus && document.activeElement === document.body) {
     (active || scroller).focus({preventScroll:true});
   }
-  restoreRecordFocus = false;
-  preserveSelection = false;
+  restoring = restoreRecordFocus = preserveSelection = false;
   pendingIndex = null;
+  updateScrollMask();
 }
 document.addEventListener("htmx:beforeSwap", e => {
-  if (e.detail.target.id === "history") restoreRecordFocus = !!document.activeElement.closest(".record");
+  if (e.detail.target.id !== "history") return;
+  if (e.detail.xhr !== historyRequest || panelHidden || searchDirty) {
+    e.detail.shouldSwap = false;
+    return;
+  }
+  restoreRecordFocus = !!document.activeElement.closest(".record");
 });
 document.addEventListener("htmx:beforeRequest", e => {
-  if (e.detail.target.id === "history") historyRequest = e.detail.xhr;
+  if (e.detail.target.id === "history") {
+    historyRequest = e.detail.xhr;
+    queuedEnter = null;
+  }
 });
 document.addEventListener("htmx:afterRequest", e => {
   if (e.detail.xhr === historyRequest) {
     historyRequest = null;
-    if (e.detail.failed) {queuedEnter=false; searchDirty=true;}
+    if (e.detail.failed) historyFailure();
   }
 });
+function historyFailure() {
+  queuedEnter = null;
+  restoring = preserveSelection = false;
+  pendingIndex = null;
+  searchDirty = true;
+}
 for (const name of ["htmx:sendError","htmx:timeout"]) {
   document.addEventListener(name, e => {
-    if(e.detail.target?.id==="history"){queuedEnter=false;searchDirty=true;}
+    if(e.detail.target?.id==="history" && e.detail.xhr===historyRequest) historyFailure();
   });
 }
 document.addEventListener("htmx:afterSwap", e => {
   decorate();
-  if(e.detail.target.id==="plugins")initShortcutRecorders();
+  if(e.detail.target.id==="plugins"){initShortcutRecorders();renderShortcutStatus();}
   if (e.detail.target.id !== "history") return;
   layout();
   if (previewID && !Array.from(scroller.querySelectorAll(".record")).some(row => row.dataset.id === previewID)) closePreview();
-  if (queuedEnter && !searchDirty && e.detail.xhr === historyRequest) {
-    queuedEnter=false;
-    if(selected)send({action:"paste",id:selected});
+  if (queuedEnter === e.detail.xhr) {
+    queuedEnter = null;
+    if (!panelHidden && !searchDirty && e.detail.xhr === historyRequest) executeKey("Enter");
   }
 });
 document.addEventListener("htmx:responseError",()=>toast(en?"Unable to load local data":"读取本地数据失败"));
-filters?.addEventListener("submit",e=>{e.preventDefault();refresh(true);});
+filters?.addEventListener("submit",e=>{e.preventDefault();if(!composing)refresh(true);});
 function scheduleSearch(delay=100) {
-  searchDirty=true;
-  queuedEnter=false;
-  const clearSearch=filters.querySelector(".search-clear");
-  if(clearSearch)clearSearch.hidden=!filters.q.value;
+  searchDirty = true;
+  queuedEnter = null;
   clearTimeout(debounce);
-  debounce=setTimeout(()=>refresh(true),delay);
+  closePreview();
+  updateTooltips();
+  if (!composing) debounce=setTimeout(()=>refresh(true),delay);
 }
-filters?.addEventListener("input",e=>{
-  const clearSearch=filters.querySelector(".search-clear");
-  if(clearSearch)clearSearch.hidden=!filters.q.value;
-  searchDirty=true;
-  queuedEnter=false;
-  if(e.isComposing)return;
+function changeFilters() {
+  queuedEnter = null;
+  currentTab = filters.tab.value;
+  updateTooltips();
+  refresh(true);
+}
+filters?.q.addEventListener("compositionstart",()=>{
+  composing = true;
+  queuedEnter = null;
+  searchDirty = true;
   clearTimeout(debounce);
-  debounce=setTimeout(()=>refresh(true),100);
 });
-filters?.addEventListener("compositionend",()=>scheduleSearch(60));
-filters?.q?.addEventListener("search",()=>scheduleSearch(0));
-filters?.addEventListener("change",()=>{currentTab=filters.tab.value;updateTooltips();refresh(true);});
+filters?.q.addEventListener("input",e=>{ if (!e.isComposing && !composing) scheduleSearch(); });
+filters?.q.addEventListener("compositionend",()=>{composing=false;scheduleSearch(60);});
+filters?.q.addEventListener("search",()=>{if (searchDirty) scheduleSearch(0);});
+filters?.group.addEventListener("change",changeFilters);
 scroller?.addEventListener("scroll",()=>{
  if (scrollFrame) return;
  scrollFrame=requestAnimationFrame(()=>{
  scrollFrame=0;
   updateScrollMask();
   const r=$(".range");if(!r)return;
-  closePreview();
+  if (previewKind === "hover" || !visibleRow(activeRow)) closePreview();
+  else clearTimeout(hoverTimer);
+  if (panelHidden || searchDirty || restoring || pendingIndex !== null) return;
   const first=Math.floor(scroller.scrollTop/rangeHeight),offset=Number(r.dataset.offset),count=r.querySelectorAll(".record").length;
   if ((first<offset+2 && offset>0)||(first+Math.ceil(scroller.clientHeight/rangeHeight)>offset+count-3 && offset+count<Number(r.dataset.total))) {
     const next=Math.max(0,first-6);if(next!==Number(filters.offset.value)){filters.offset.value=next;preserveSelection=true;refresh();}
@@ -351,45 +474,34 @@ scroller?.addEventListener("scroll",()=>{
 },{passive:true});
 function activeID(el) { return el?.closest("[data-id]")?.dataset.id || $(".menu")?.dataset.id || selected; }
 function confirmAction(message) {
+  clearGlint();clearTimeout(hoverTimer);
   const box=$("#confirm");box.querySelector("p").textContent=message;
   return new Promise(resolve=>{box.addEventListener("close",()=>resolve(box.returnValue==="ok"),{once:true});box.returnValue="cancel";box.showModal();});
 }
 async function act(b) {
   let action=b.dataset.action;const id=activeID(b);
+  if (b.closest(".record") && (panelHidden || searchDirty || b.closest(".record") !== activeRow || !visibleRow(activeRow))) return;
   if (action==="clearSearch") {
     filters.q.value = "";
-    queuedEnter = false;
+    queuedEnter = null;
     clearTimeout(debounce);
     updateTooltips();
     filters.q.focus();
     refresh(true);
     return;
   }
-  if (action==="clearGroup" || action==="clearFilters") {
-    filters.group.value = "";
-    if (action === "clearFilters") {
-      filters.q.value = "";
-      filters.tab.value = "all";
-      currentTab = "all";
-    }
-    queuedEnter = false;
-    clearTimeout(debounce);
-    updateTooltips();
+  if (action==="clearGroup" || action==="clearFilters" || action==="clearCategory") {
+    if (action !== "clearCategory") filters.group.value = "";
+    if (action !== "clearGroup") filters.tab.value = category = "all";
+    if (action === "clearFilters") filters.q.value = "";
     filters.q.focus();
-    refresh(true);
+    changeFilters();
     return;
   }
   if (action==="toggleFavorites") {
-    filters.tab.value = filters.tab.value === "favorite" ? "all" : "favorite";
-    currentTab = filters.tab.value;
-    queuedEnter = false;
-    clearTimeout(debounce);
-    updateTooltips();
-    refresh(true);
+    filters.tab.value = filters.tab.value === "favorite" ? category : "favorite";
+    changeFilters();
     return;
-  }
-  if (action==="permission") {
-    document.querySelectorAll(".permission-state").forEach(el => el.textContent=en?"Checking paste permission…":"正在检查粘贴权限…");
   }
   const mode = b.dataset.mode || $(".menu")?.dataset.tab || currentTab;
   if(b.dataset.confirm && !(await confirmAction(b.dataset.confirm)))return;
@@ -403,28 +515,41 @@ async function act(b) {
 document.addEventListener("click", e=>{
   if(e.target.closest("#confirm"))return;
   const b=e.target.closest("[data-action]");if(b){e.preventDefault();act(b);return;}
-  const row=e.target.closest(".record");if(row){pick(row.dataset.id);if(panel.dataset.click.startsWith("singleClick"))send({action:panel.dataset.click.endsWith("Paste")?"paste":"copy",id:selected});}
+  const row=e.target.closest(".record");
+  if (!row || panelHidden || searchDirty) return;
+  pick(row.dataset.id);
+  if (panel.dataset.click.startsWith("singleClick") && visibleRow(row)) send({action:panel.dataset.click.endsWith("Paste")?"paste":"copy",id:selected});
 });
 document.addEventListener("dblclick",e=>{
   if(e.target.closest("#preview") && !e.target.closest("button,select,a,input,textarea")) {
     const id = preview.querySelector("[data-preview-id]")?.dataset.previewId;
-    if (id) { e.preventDefault(); send({action:"paste", id}); }
+    if (id && id === previewID && id === selected) { e.preventDefault(); executeKey("Enter"); }
     return;
   }
-  if(e.target.closest("button")||!e.target.closest(".record")||!panel.dataset.click.startsWith("doubleClick"))return;
+  if(panelHidden || searchDirty || e.target.closest("button") || !visibleRow(e.target.closest(".record")) || !panel.dataset.click.startsWith("doubleClick"))return;
   send({action:panel.dataset.click.endsWith("Paste")?"paste":"copy",id:activeID(e.target)});
 });
-document.addEventListener("auxclick",e=>{if(e.button!==1||!e.target.closest(".record")||panel.dataset.middle==="disabled")return;
-  const mode=panel.dataset.middle;send({action:mode.includes("Paste")?"paste":"copy",id:activeID(e.target),plain:mode.endsWith("Plain")});});
+document.addEventListener("auxclick",e=>{
+  const row=e.target.closest(".record");
+  if (e.button!==1 || !row || e.target.closest("button") || panelHidden || searchDirty || !visibleRow(row)) return;
+  pick(row.dataset.id);
+  const mode=panel.dataset.middle;
+  if (mode!=="disabled") send({action:mode.includes("Paste")?"paste":"copy",id:selected,plain:mode.endsWith("Plain")});
+});
 document.addEventListener("contextmenu",e=>{if(e.target.closest(".record")){e.preventDefault();pick(activeID(e.target));send({action:"window",window:panel.dataset.menu,id:selected,mode:currentTab});}});
 document.addEventListener("dragstart",e=>{if(e.target.closest(".record")){e.preventDefault();clearTimeout(hoverTimer);send({action:"drag",id:activeID(e.target)});}});
 document.addEventListener("pointerover",e=>{
+  if (!panel || e.pointerType !== "mouse" || previewKind === "manual" || e.buttons || $("#confirm").open) return;
   if (e.target.closest(".record-actions")) { clearTimeout(hoverTimer); return; }
-  const row=e.target.closest(".record");if(!row||row.contains(e.relatedTarget))return;
+  const row = e.target.closest(".record");
+  if (!row || (row.contains(e.relatedTarget) && !e.relatedTarget?.closest?.(".record-actions"))) return;
   clearTimeout(hoverTimer);
   if (row.dataset.id === previewID) { keepPreview(); return; }
   if (row.dataset.kind === "image" && panel.dataset.hoverImage === "true") {
-    hoverTimer = setTimeout(() => openPreview(row.dataset.id), Number(panel.dataset.delay.slice(2)));
+    hoverTimer = setTimeout(() => {
+      if (row.isConnected && row.matches(":hover") && !row.querySelector(".record-actions:hover") &&
+          !previewID && !$("#confirm").open && selected===row.dataset.id) openPreview(selected,"hover");
+    }, Number(panel.dataset.delay.slice(2)));
   }
 });
 document.addEventListener("pointerout", e => {
@@ -436,7 +561,7 @@ document.addEventListener("pointerout", e => {
 });
 if (panel) {
   preview.addEventListener("pointerenter", () => { clearTimeout(hoverTimer); keepPreview(); });
-  preview.addEventListener("pointerleave", () => { if (previewID) closePreview(); });
+  preview.addEventListener("pointerleave", () => { if (previewKind === "hover") closePreview(); });
   panel.addEventListener("pointermove", e => {
     if (!previewID) return;
     if (preview.contains(e.target) || e.target.closest(".record")?.dataset.id === previewID) keepPreview();
@@ -450,15 +575,65 @@ function focusRecord(row) {
   } else {
     row.focus({preventScroll:true});
   }
-  row.scrollIntoView({block:"nearest"});
+  const r = row.getBoundingClientRect(), view = scroller.getBoundingClientRect();
+  if (r.top < view.top+6 || r.height > view.height-12) scroller.scrollTop += r.top-view.top-6;
+  else if (r.bottom > view.bottom-6) scroller.scrollTop += r.bottom-view.bottom+6;
+  updateScrollMask();
+}
+// 离屏选择保留 ID 和原绝对位置。第一次按键只找回记录，不能补发旧动作。
+function executeKey(key) {
+  if (!selected || panelHidden || searchDirty || restoring || $("#confirm").open) return true;
+  if (key === " " && panel.dataset.space !== "true") return false;
+  if (!visibleRow(activeRow)) {
+    queuedEnter = null;
+    if (activeRow?.isConnected && !historyRequest) focusRecord(activeRow);
+    else {
+      // 即使旧行仍在 DOM，迟到的滚动分页也会把它换掉。用定位请求取代这次分页。
+      restoring = true;
+      preserveSelection = false;
+      filters.offset.value = String(Math.max(0,selectedIndex-6));
+      refresh();
+    }
+    toast(en ? "Selection was off screen. Check the record and press again." : "已定位选中记录，请确认后再按一次。");
+    return true;
+  }
+  const id = selected, mode = currentTab;
+  if (key===" ") {
+    if (previewID===id) closePreview(); else openPreview(id);
+    return true;
+  }
+  if (previewID && (previewID !== id || preview.hidden || preview.querySelector("[data-preview-id]")?.dataset.previewId !== id)) return true;
+  if (key==="Enter") {
+    $("#notice").replaceChildren();
+    send({action:"paste",id});
+    return true;
+  }
+  if (key==="Delete" || key==="Backspace") {
+    if (activeRow.dataset.delete !== "true") {toast(en?"Protected record":"该记录受保护");return true;}
+    const message = activeRow.dataset.confirmDelete;
+    const remove = () => send({action:"delete",id,confirmed:!!message,mode});
+    if (message) confirmAction(message).then(ok => {if (ok && !panelHidden) remove();});
+    else remove();
+    return true;
+  }
+  return false;
 }
 function navigate(key){
-  if ($("#confirm").open) return false;
+  if ($("#confirm").open || panelHidden || composing) return false;
   if(key==="Escape"){if(previewID)closePreview();else send({action:"close"});return true;}
   if(!panel)return false;
   const rows=[...document.querySelectorAll(".record")],idx=rows.findIndex(e=>e.dataset.id===selected);
   if(key==="ArrowDown"||key==="ArrowUp"){
-    const step=key==="ArrowDown"?1:-1,n=idx+step;
+    queuedEnter = null;
+    if (searchDirty || restoring) return true;
+    const step=key==="ArrowDown"?1:-1;
+    if (idx < 0 && selected) {
+      const visible = rows.filter(visibleRow);
+      const row = step > 0 ? visible[0] : visible.at(-1);
+      if (row) {pick(row.dataset.id);focusRecord(row);}
+      return true;
+    }
+    const n=idx+step;
     if(rows[n]){
       pick(rows[n].dataset.id);
       focusRecord(rows[n]);
@@ -472,31 +647,42 @@ function navigate(key){
       }
     }return true;
   }
-  if(key==="Enter" && (searchDirty || historyRequest)){
-    queuedEnter=true;
-    if(searchDirty){clearTimeout(debounce);refresh(true);}
+  if (!["Enter"," ","Delete","Backspace"].includes(key)) return false;
+  if (restoring) return true;
+  if (key==="Enter" && (searchDirty || historyRequest)) {
+    if (searchDirty) refresh(true);
+    else if (preserveSelection && !visibleRow(activeRow)) return executeKey(key);
+    queuedEnter = historyRequest;
     return true;
   }
-  if(!selected)return false;
-  if(key==="Enter"){send({action:"paste",id:selected});return true;}
-  if(key===" "&&panel.dataset.space==="true"){if(previewID===selected)closePreview();else openPreview(selected);return true;}
-  if(key==="Delete"||key==="Backspace"){
-    const id = selected, mode = currentTab;
-    confirmAction(en?"Delete this record?":"删除这条记录？").then(ok => {
-      if (ok) send({action:"delete", id, confirmed:true, mode});
-    });
-    return true;
-  }
-  return false;
+  if (historyRequest || searchDirty) return true;
+  return executeKey(key);
 }
 const editing=el=>!!el?.closest?.("input:not([type=hidden]),textarea,select,[contenteditable],dialog");
-document.addEventListener("pointerdown",e=>{if(e.button===0 && e.target.closest(".toolbar,.dialog-page header") && !e.target.closest("button,input,select,a,label,textarea")){e.preventDefault();send({action:"dragPanel"});}if(editing(e.target))send({action:"editBegin"});});
+document.addEventListener("pointerdown",e=>{
+  if (e.button===0 && e.target.closest(".search-field") && !e.target.closest("button,input")) {
+    e.preventDefault(); filters.q.focus(); return;
+  }
+  if(e.button===0 && e.target.closest(".toolbar,.dialog-page header") && !e.target.closest("button,input,select,a,label,textarea,.search-field")){
+    e.preventDefault(); send({action:"dragPanel"});
+  }
+  if(editing(e.target))send({action:"editBegin"});
+});
 document.addEventListener("focusin",e=>{if(editing(e.target))send({action:"editBegin"});});
 document.addEventListener("focusout",e=>{if(editing(e.target)&&!editing(e.relatedTarget))send({action:"editEnd"});});
 document.addEventListener("keydown",e=>{if(panel && !e.isComposing && !$("#confirm").open && ((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="f" || e.key==="/"&&!editing(e.target))){e.preventDefault();filters.q.focus();return;}
  if(e.isComposing||e.keyCode===229||$("#confirm").open||e.metaKey||e.ctrlKey||e.altKey)return;
   if(e.target.closest("button,a") && ["Enter"," "].includes(e.key))return;
-  if(editing(e.target)&&!(e.target===filters?.q&&["ArrowDown","ArrowUp","Escape","Enter"].includes(e.key)))return;if(navigate(e.key))e.preventDefault();});
+  if(editing(e.target)&&!(e.target===filters?.q&&["ArrowDown","ArrowUp","Escape","Enter"].includes(e.key)))return;if(e.repeat&&["Enter"," ","Delete","Backspace"].includes(e.key)){e.preventDefault();return;}if(navigate(e.key))e.preventDefault();});
+function syncDisplaySettings() {
+  const density = $("#density");
+  if (!density) return;
+  const lines = $('[data-setting="clipboard.display.textMaxLines"]');
+  density.value = ["2","3","4"].includes(lines.value) ? lines.value : "custom";
+  lines.closest("label").hidden = density.value !== "custom";
+  $("#range-hint").hidden = $('[data-setting="clipboard.window.selectRangeOnOpen"]').value !== "favorite";
+}
+syncDisplaySettings();
 function sendSetting(path, value) {
   const patch = {}; let at = patch; const keys = path.split(".");
   keys.slice(0, -1).forEach(k => { at[k] = {}; at = at[k]; });
@@ -506,14 +692,40 @@ function sendSetting(path, value) {
 document.addEventListener("change",e=>{
   const el=e.target;if(el.id==="preview-mode" && panel){loadPreview(el.value);return;}
   if(el.id==="preview-mode"){htmx.ajax("GET","/fragments/preview?mode="+encodeURIComponent(el.value),{target:"#preview",swap:"innerHTML"});return;}
+  if (el.id === "density") {
+    const lines = $('[data-setting="clipboard.display.textMaxLines"]');
+    lines.closest("label").hidden = el.value !== "custom";
+    if (el.value === "custom") {lines.focus();lines.select();return;}
+    lines.value = el.value;
+    sendSetting(lines.dataset.setting,Number(el.value));
+    return;
+  }
   if(!el.dataset.setting || !el.reportValidity())return;
+  if (el.dataset.setting === "shortcuts.winV") {
+    send({action:"saveShortcut",field:el.dataset.setting,value:el.checked?"Win+V":""});
+    el.checked = !el.checked;
+    return;
+  }
   let value=el.type==="checkbox"?el.checked:el.type==="number"?Number(el.value):el.value;
   if(el.dataset.list)value=el.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  if (/^clipboard\.content\.itemAction(s|Order)$/.test(el.dataset.setting)) {
+    value=value.filter(a=>a!=="star");
+    el.value=value.join("\n");
+  }
   sendSetting(el.dataset.setting, value);
 });
 document.addEventListener("submit",async e=>{
   const form=e.target;if(!form.dataset.command)return;e.preventDefault();
   const values=Object.fromEntries(new FormData(form));
+  if (form.dataset.command === "export") {
+    const file = values.path.split(/[\\/]/).at(-1);
+    if (!file.trim() || (file.includes(".") && !/\.vitropastebak$/i.test(file))) {
+      toast(en ? "Choose a .vitropastebak file" : "请选择 .vitropastebak 备份文件");form.elements.path.focus();return;
+    }
+    if (values.password && Array.from(values.password).length < 8) {
+      toast(en ? "Use at least 8 characters for the password" : "备份密码至少需要 8 个字符");form.elements.password.focus();return;
+    }
+  }
   if((form.dataset.command==="import"&&values.mode==="overwrite"||form.dataset.command==="move")&&
       !(await confirmAction(en?"Replace the selected data location with this history?":"确认替换目标数据并切换？")))return;
   send({...values,action:form.dataset.command,id:form.dataset.id,flag:values.flag==="on",confirmed:true});
@@ -573,17 +785,19 @@ function decorate(){
   });
 }
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-let glintFrame = 0, glintTarget, pointerX = 0;
+let glintFrame = 0, glintTarget, pointerX = 0, pointerY = 0;
 function clearGlint() {
   cancelAnimationFrame(glintFrame);
   glintFrame = 0;
-  glintTarget?.style.removeProperty("--mx");
+  glintTarget?.classList.remove("reflecting");
   glintTarget = null;
 }
 scroller?.addEventListener("pointermove", event => {
   if (event.pointerType !== "mouse" || event.buttons || $("#confirm").open) return;
   const card = event.target.closest(".record");
+  if (previewKind === "manual" && card !== activeRow) {clearGlint();return;}
   if (card && card.dataset.id !== selected) {
+    queuedEnter = null; restoring = false;
     const focusedRow = document.activeElement.closest(".record");
     pendingIndex = null;
     pick(card.dataset.id);
@@ -593,12 +807,20 @@ scroller?.addEventListener("pointermove", event => {
   if (!card || reducedMotion.matches) return;
   glintTarget = card;
   pointerX = event.clientX;
+  pointerY = event.clientY;
   if (!glintFrame) glintFrame = requestAnimationFrame(() => {
     glintFrame = 0;
-    card.style.setProperty("--mx", (pointerX - card.getBoundingClientRect().left) + "px");
+    if (!card.isConnected || card !== activeRow) return;
+    const r = card.getBoundingClientRect();
+    const y = Math.min(1,Math.max(0,(pointerY-r.top)/r.height));
+    card.style.setProperty("--mx",Math.max(0,Math.min(r.width,pointerX-r.left))+"px");
+    card.style.setProperty("--glint-width",(72+28*y)+"px");
+    card.style.setProperty("--glint-opacity",String(1-.7*y));
+    card.classList.add("reflecting");
   });
 });
 scroller?.addEventListener("pointerleave", clearGlint);
+document.addEventListener("pointerdown",()=>{clearGlint(); clearTimeout(hoverTimer);},true);
 reducedMotion.addEventListener("change", clearGlint);
 let revealRequest, concealedBody;
 function endReveal(){
@@ -631,6 +853,25 @@ document.addEventListener("keyup",e=>{if(e.target.id==="reveal")endReveal();});
 /* 双端统一的快捷键录制器（macOS 键帽符号 / Windows 键帽文字，使用 e.code 避开 Option 死键与输入法干扰） */
 const isMac = root.dataset.platform === "darwin";
 let activeRecorder = null;
+let shortcutStatus = {};
+function renderShortcutStatus() {
+  for (const rec of document.querySelectorAll(".shortcut-recorder")) {
+    const state = shortcutStatus[rec.dataset.setting];
+    if (!state || rec === activeRecorder) continue;
+    renderShortcut(rec, state.value);
+    rec.closest(".shortcut-field").querySelector(".shortcut-error").textContent = state.error || "";
+    const summary = document.querySelector('[data-shortcut-summary="'+rec.dataset.setting+'"]');
+    if (summary) {
+      summary.dataset.rawValue=state.value;
+      syncShortcutSummaries(null);
+    }
+  }
+  const winV = $('[data-setting="shortcuts.winV"]'), status = shortcutStatus["shortcuts.winV"];
+  if (winV && status) {
+    winV.checked = !!status.value;
+    $("#winv-error").textContent = status.error || "";
+  }
+}
 function parseShortcutParts(raw) {
   const state = {ctrl: false, alt: false, shift: false, superKey: false, key: ""};
   for (const part of String(raw || "").split("+")) {
@@ -770,20 +1011,12 @@ function commitShortcut(rec, value) {
       other => other !== rec && shortcutIdentity(other.dataset.value) === targetId
     );
     if (duplicate) {
-      toast(en ? "This shortcut is already in use" : "该快捷键与另一项重复");
+      rec.closest(".shortcut-field").querySelector(".shortcut-error").textContent = en ? "This shortcut is already in use" : "该快捷键与另一项重复";
       return;
     }
   }
-  const previous = rec.dataset.value || "";
-  stopRecording(false, false);
-  renderShortcut(rec, value);
-  if (value === previous) {
-    send({action: "shortcutRecord", flag: false});
-    return;
-  }
-  send({action: "shortcutRecord", flag: false});
-  if(rec.dataset.setting.startsWith("plugin/"))send({action:"pluginShortcut",id:rec.dataset.setting.slice(7),value});
-  else sendSetting(rec.dataset.setting, value);
+  stopRecording(true, false);
+  send({action:"saveShortcut",field:rec.dataset.setting,value});
 }
 document.addEventListener("click", e => {
   const clear = e.target.closest(".shortcut-clear");

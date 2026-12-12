@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/realli07kkk/vitropaste/internal/atomicfile"
 	"github.com/realli07kkk/vitropaste/internal/core/paths"
 	"github.com/realli07kkk/vitropaste/internal/core/settings"
 	"github.com/realli07kkk/vitropaste/internal/storage"
@@ -45,28 +46,46 @@ func (r ctxReader) Read(p []byte) (int, error) {
 }
 
 func Export(ctx context.Context, l paths.Layout, db *storage.Store, config []byte, dest, password, version string) (string, error) {
-	tmp, err := os.MkdirTemp("", "vitropaste-export-*")
+	path, err := exportPath(dest, password)
 	if err != nil {
 		return "", err
+	}
+	if err = ctx.Err(); err != nil {
+		return "", err
+	}
+	// 先在目标目录打开原子写入的临时文件。无写权限时不创建数据库快照。
+	err = atomicfile.Write(path, func(out io.Writer) error {
+		return exportPayload(ctx, l, db, config, out, password, version)
+	})
+	if err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+func exportPayload(ctx context.Context, l paths.Layout, db *storage.Store, config []byte, out io.Writer, password, version string) error {
+	tmp, err := os.MkdirTemp("", "vitropaste-export-*")
+	if err != nil {
+		return err
 	}
 	defer os.RemoveAll(tmp)
 	dbFile := filepath.Join(tmp, "clipboard.db")
 	if err = db.SnapshotTo(ctx, dbFile); err != nil {
-		return "", err
+		return err
 	}
 	// 统计与导出的主文件取自同一快照。
 	s, err := storage.Open(ctx, dbFile)
 	if err != nil {
-		return "", err
+		return err
 	}
 	counts, err := s.Counts(ctx)
 	icons, thumbs, resourceErr := s.ReferencedLinkFiles(ctx)
 	closeErr := s.Close()
 	if err != nil {
-		return "", err
+		return err
 	}
 	if err := errors.Join(resourceErr, closeErr); err != nil {
-		return "", err
+		return err
 	}
 	platform := runtime.GOOS
 	if platform == "darwin" {
@@ -79,7 +98,7 @@ func Export(ctx context.Context, l paths.Layout, db *storage.Store, config []byt
 	zipPath := filepath.Join(tmp, "payload.zip")
 	f, err := os.Create(zipPath)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer f.Close()
 	z := zip.NewWriter(f)
@@ -100,14 +119,14 @@ func Export(ctx context.Context, l paths.Layout, db *storage.Store, config []byt
 		return err
 	}
 	if err = addFile("db/clipboard.db", dbFile); err != nil {
-		return "", err
+		return err
 	}
 	w, err := z.Create("config/settings.json")
 	if err != nil {
-		return "", err
+		return err
 	}
 	if _, err = w.Write(config); err != nil {
-		return "", err
+		return err
 	}
 	base := l.Resources()
 	err = filepath.WalkDir(base, func(local string, d fs.DirEntry, err error) error {
@@ -135,22 +154,22 @@ func Export(ctx context.Context, l paths.Layout, db *storage.Store, config []byt
 		return addFile("resources/"+rel, local)
 	})
 	if err != nil {
-		return "", err
+		return err
 	}
 	w, err = z.Create("manifest.json")
 	if err != nil {
-		return "", err
+		return err
 	}
 	if err = json.NewEncoder(w).Encode(m); err != nil {
-		return "", err
+		return err
 	}
 	if err = z.Close(); err != nil {
-		return "", err
+		return err
 	}
 	if err = f.Close(); err != nil {
-		return "", err
+		return err
 	}
-	return writeContainer(dest, zipPath, password)
+	return writeContainer(ctx, out, zipPath, password)
 }
 
 // Extract 在新建的私有目录内解包和校验。调用者使用结束后负责清理返回的目录。
@@ -159,7 +178,7 @@ func Extract(ctx context.Context, file, password, tempDir string) (string, error
 	if err != nil {
 		return "", err
 	}
-	if err = readArchive(file, password, func(z *zip.Reader) error { return extractZip(ctx, z, tmp) }); err != nil {
+	if err = readArchive(ctx, file, password, func(z *zip.Reader) error { return extractZip(ctx, z, tmp) }); err != nil {
 		os.RemoveAll(tmp)
 		return "", err
 	}

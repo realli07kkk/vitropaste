@@ -10,7 +10,6 @@ import (
 	"github.com/realli07kkk/vitropaste/internal/desktop"
 	"github.com/realli07kkk/vitropaste/internal/instance"
 	native "github.com/realli07kkk/vitropaste/internal/platform/darwin"
-	"github.com/realli07kkk/vitropaste/internal/plugins"
 	"log/slog"
 	"net/http"
 	"os"
@@ -36,24 +35,23 @@ type window struct {
 	label              shell.WindowLabel
 }
 type app struct {
-	pluginBindings plugins.Bindings
-	outside        outsideClicks
-	pasteGranted   *bool
-	lastIdleCheck  time.Time
-	bindings       [2]string
-	recording      bool
-	delegate       id
-	windows        map[shell.WindowLabel]*window
-	handler        id
-	router         http.Handler
-	dark           *bool
-	session        *desktop.Session
-	board          *native.Board
-	input          *native.Input
-	keys           *native.Hotkeys
-	status         id
-	target         int32
-	last           uint64
+	shortcuts     desktop.ShortcutBindings
+	outside       outsideClicks
+	pasteGranted  *bool
+	lastIdleCheck time.Time
+	recording     bool
+	delegate      id
+	windows       map[shell.WindowLabel]*window
+	handler       id
+	router        http.Handler
+	dark          *bool
+	session       *desktop.Session
+	board         *native.Board
+	input         *native.Input
+	keys          *native.Hotkeys
+	status        id
+	target        int32
+	last          uint64
 }
 
 func Run(start desktop.Startup) error {
@@ -252,10 +250,7 @@ func (w *window) Emit(label shell.WindowLabel, name string, data json.RawMessage
 }
 func (a *app) command(w *window, m shell.Message) {
 	if m.ID != "" && (m.Action == "preview" || m.Action == "window") {
-		a.session.Select(m.ID)
-		if m.Mode != "" {
-			a.session.SelectionTab = m.Mode
-		}
+		a.session.SelectIn(m.ID, m.Mode)
 	}
 	switch m.Action {
 	case "saveImage":
@@ -334,7 +329,7 @@ func (a *app) command(w *window, m shell.Message) {
 		if objc.GetClass("NSGlassEffectView") != 0 {
 			var tint id
 			if !m.Dark {
-				tint = msg(objc.ClassID("NSColor"), "colorWithSRGBRed:green:blue:alpha:", 0.98, 0.99, 1.0, 0.14)
+				tint = msg(objc.ClassID("NSColor"), "colorWithSRGBRed:green:blue:alpha:", 0.98, 0.99, 1.0, 0.12)
 			}
 			msg(w.glass, "setTintColor:", tint)
 		}
@@ -344,6 +339,7 @@ func (a *app) command(w *window, m shell.Message) {
 			a.applyTheme(target)
 		}
 	case "ready":
+		a.shortcuts.Notify(w, w.label)
 		a.permissionStatus(w)
 		if w.label == shell.Update {
 			v, _ := json.Marshal(a.session.UpdateStatus())
@@ -372,6 +368,10 @@ func (a *app) command(w *window, m shell.Message) {
 	case "editEnd":
 		// 离开搜索框后仍需跟踪列表悬停，隐藏面板时由 AppKit 交还键盘焦点。
 		return
+	case "saveShortcut":
+		a.recording = false
+		a.shortcuts.Save(a.session, w.label, m, a.bindKey)
+		a.shortcuts.Notify(w, w.label)
 	case "shortcutRecord":
 		a.setShortcutRecording(m.Flag, w)
 	case "close":
@@ -390,7 +390,7 @@ func (a *app) command(w *window, m shell.Message) {
 			a.syncPause()
 		}
 		if r.Plugins {
-			a.syncPluginKeys(w)
+			a.syncHotkeys(w)
 			a.syncPluginMenu()
 			w.Emit(w.label, "pluginsChanged", json.RawMessage("null"))
 		}
@@ -569,39 +569,20 @@ func (a *app) shortcutWindowVisible() bool {
 	return false
 }
 func (a *app) syncHotkeys(notify *window) {
-	defer a.syncPluginKeys(notify)
-	cfg := a.session.Settings()
-	for i, value := range [2]string{cfg.Shortcuts.OpenClipboard, cfg.Shortcuts.OpenPreference} {
-		if value != a.bindings[i] {
-			if err := a.keys.Bind(uint32(i+1), value); err != nil {
-				target := notify
-				if target == nil {
-					target = a.windows[shell.Clipboard]
-				}
-				a.report(target, err)
-			} else {
-				a.bindings[i] = value
-			}
-		}
+	a.shortcuts.Sync(a.session, a.bindKey)
+	if notify != nil {
+		a.shortcuts.Notify(notify, notify.label)
 	}
 }
 func (a *app) setShortcutRecording(active bool, notify *window) {
+	if active == a.recording {
+		return
+	}
+	a.recording = active
 	if active {
-		if a.recording {
-			return
-		}
-		a.recording = true
-		a.pluginBindings.Reset(nil, a.bindPluginKey)
-		for i := range a.bindings {
-			_ = a.keys.Bind(uint32(i+1), "")
-			a.bindings[i] = ""
-		}
+		a.shortcuts.Pause(a.bindKey)
 		return
 	}
-	if !a.recording {
-		return
-	}
-	a.recording = false
 	a.syncHotkeys(notify)
 }
 func (a *app) refreshPreferences(notify *window) {

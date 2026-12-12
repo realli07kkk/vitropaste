@@ -133,7 +133,7 @@ func (e *Engine) Capture(ctx context.Context, b platform.Board) (result storage.
 			}
 			ok = true
 		}
-		if !ok || e.guard.Consume(entry.Kind, entry.Content) {
+		if !ok || e.guard.ConsumeWrite(seq, entry.Kind, entry.Content) {
 			return nil
 		}
 		entry.Sensitive = entry.Sensitive || p.Concealed
@@ -166,15 +166,9 @@ func (e *Engine) Write(ctx context.Context, b platform.Board, id string, plain b
 			return err
 		}
 		if p.Kind == clipboard.Text {
-			e.guard.Suppress(clipboard.Text, p.Text.Plain)
-			if p.Text.HTML != "" {
-				e.guard.Suppress(clipboard.Text, p.Text.HTML)
-			}
-			if p.Text.RTF != "" {
-				e.guard.Suppress(clipboard.Text, p.Text.RTF)
-			}
+			e.guard.SuppressWrite(b.Sequence(), clipboard.Text, p.Text.Plain, p.Text.HTML, p.Text.RTF)
 		} else {
-			e.guard.Suppress(item.Kind, item.Content)
+			e.guard.SuppressWrite(b.Sequence(), item.Kind, item.Content)
 		}
 		prefs := d.Settings.Snapshot().Clipboard
 		e.copyFeedback(prefs.Feedback)

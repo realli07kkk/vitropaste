@@ -2,13 +2,14 @@
 
 # VitroPaste
 
-VitroPaste 0.1.2 是一款本地剪贴板管理器，支持 macOS 和 Windows。呼出无色玻璃面板可以查找、预览、复制和粘贴历史记录。支持纯文本、HTML、RTF、图片和文件列表，以及中文、全拼和首字母检索。
+VitroPaste 0.1.3 是一款本地剪贴板管理器，支持 macOS 和 Windows。呼出无色玻璃面板可以查找、预览、复制和粘贴历史记录。支持纯文本、HTML、RTF、图片和文件列表，以及中文、全拼和首字母检索。
 
 ## 安装与使用
 
 - **macOS 13 及以上**。将 DMG 中的 VitroPaste 拖到“应用程序”。通用二进制同时包含 Apple Silicon 和 Intel 架构。从「偏好设置 → 粘贴权限」检查授权。尚未获准时会打开系统设置，在「隐私与安全性」的「设备控制和数据访问」或「辅助功能」列表中启用应用。
 - **Windows**。运行匹配处理器架构的安装器。应用安装在当前用户目录，附带同架构的 WebView2Loader.dll，需要已安装 Microsoft Edge WebView2 Runtime。[微软运行时说明](https://developer.microsoft.com/microsoft-edge/webview2/)
 - 默认按 **Alt+C**（Mac 上为 Option+C）呼出面板，**Alt+X** 打开偏好。点击面板外会收起剪贴板和关联浮窗。输入关键词筛选记录，方向键选择，空格预览，回车粘贴。记录菜单提供收藏、置顶、备注、分组和删除。拖动卡片可向外部应用传递文本或文件。
+- 「显示与操作」提供紧凑、标准、宽松和自定义密度。滚动离开所选记录后，第一次按回车只会重新定位。主动预览随方向键切换，鼠标移开不会关闭。收藏切换保留原有类别。
 - 公开链接默认在记录中直接显示网页标题、站点图标和网址，可按网页标题搜索。在「偏好设置 → 历史与预览」可关闭联网加载。仅图片支持悬停预览。敏感记录跳过联网加载。当系统 DNS 对域名仅返回 198.18.0.0/15 代理虚拟地址时，通过 Cloudflare 加密 DNS 复核主机名，只连接校验过的公网 IP。
 - 用户可选择暂停记录、排除来源应用或跳过高置信敏感文本。保留的敏感记录默认在列表和预览中遮盖。普通清理保护收藏和置顶记录。
 
@@ -45,6 +46,10 @@ CGO_ENABLED=0 go test -run '^$' -bench BenchmarkSearch50k ./internal/storage
 ### 首版验收
 
 首次打开应用后完成引导，复制一段文本，再用呼出快捷键搜索并预览。选中记录后复制或粘贴到自己的编辑器，确认一次复用不会产生重复行。也可检查图片预览、多文件拖出、切换采集开关、暂停记录与重启后的历史。Windows 请额外验证非聚焦面板、中文输入法、缩放和远程桌面回退。
+
+已安装 `playwright-cli` 与 Chrome 的开发机可运行 `VITROPASTE_UI_TEST=1 CGO_ENABLED=0 go test -count=1 ./internal/ui -run TestBrowserHistory`。该测试使用临时库和模拟消息桥，设置 `VITROPASTE_UI_ARTIFACTS` 可以保存模拟背景下的布局截图。
+
+Windows 玻璃复测先观察日志中的 `window backdrop`、`window=clipboard` 与 `mode`。完整模式为 `vibrancy`，基础模糊为 `blur`，实色为 `solid`。退出托盘应用后，仅给测试进程设置 `VITROPASTE_EDGE_OPTICS=1` 可对照实验折射，恢复默认时移除变量后重新启动。该实验只作用于完整模式的主面板。
 
 ## 自定义插件
 

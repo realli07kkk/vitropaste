@@ -5,8 +5,10 @@ package windows
 import (
 	"fmt"
 	"log/slog"
+	"os"
 	"runtime"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -88,6 +90,8 @@ type scene struct {
 	material        string
 	policy          string
 	materialChanged func()
+	retry           backdropRetry
+	edges           *glassEdges
 	dark            bool
 	tint            *winrt.ICompositionColorBrush
 	shadowRoot      *winrt.IVisual
@@ -154,7 +158,11 @@ func newScene(c *winrt.ICompositor, hwnd, shadowHwnd win32.HWND, label shell.Win
 	children := root.Get_Children()
 	children.InsertAtBottom(s.glass)
 	// 着色放在背景的子视觉上，跟随同一圆角裁切，WebView 和文字不参与混色。
-	qi[winrt.IContainerVisual](sprite, &winrt.IID_IContainerVisual).Get_Children().InsertAtTop(s.tintVisual)
+	layers := qi[winrt.IContainerVisual](sprite, &winrt.IID_IContainerVisual).Get_Children()
+	if label == shell.Clipboard && os.Getenv("VITROPASTE_EDGE_OPTICS") == "1" {
+		s.initEdges(layers)
+	}
+	layers.InsertAtTop(s.tintVisual)
 	s.web = qi[winrt.IVisual](web, &winrt.IID_IVisual)
 	children.InsertAtTop(s.web)
 	dpi := float32(win32.GetDpiForWindow(hwnd)) / 96
@@ -244,12 +252,6 @@ func syscallCall2(fn, a1, a2 uintptr) uintptr {
 	return hr
 }
 
-const (
-	materialVibrancy = "vibrancy"
-	materialBlur     = "blur"
-	materialSolid    = "solid"
-)
-
 var dwmSetWindowAttribute = windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute")
 
 func (s *scene) paintBackdrop(brush *winrt.ICompositionBrush, light, dark uintptr) {
@@ -271,7 +273,9 @@ func (s *scene) attachLiveBackdrop(dpi float32) string {
 	source := qi[winrt.ICompositionBrush](host, &winrt.IID_ICompositionBrush)
 
 	err := checked(func() {
-		s.paintBackdrop(glassEffect(s.compositor, source, dpi, s.dark, true), lightTintColor, darkTintColor)
+		brush := glassEffect(s.compositor, source, dpi, s.dark, true)
+		s.paintBackdrop(brush, lightTintColor, darkTintColor)
+		s.updateEdges(brush, dpi)
 	})
 	if err == nil {
 		return materialVibrancy
@@ -282,11 +286,18 @@ func (s *scene) attachLiveBackdrop(dpi float32) string {
 }
 
 func (s *scene) applyBrush(dpi float32, force bool) {
+	s.refreshBrush(dpi, force, false)
+}
+func (s *scene) refreshBrush(dpi float32, force, show bool) {
 	if dpi <= 0 {
 		dpi = 1
 	}
 	policy := backdropPolicy()
-	if !force && s.material != "" && dpi == s.blurDPI && policy == s.policy {
+	now := time.Now()
+	reset := force || dpi != s.blurDPI || policy != s.policy
+	if reset {
+		s.retry.reset()
+	} else if !show || !s.retry.allow(now, s.material, policy) {
 		return
 	}
 	mode := materialSolid
@@ -306,13 +317,15 @@ func (s *scene) applyBrush(dpi float32, force bool) {
 			mode = ""
 		}
 	}
+	if mode != materialVibrancy {
+		s.updateEdges(nil, dpi)
+	}
+	s.retry.finish(now, mode, policy)
 	changed := mode != s.material || policy != s.policy
 	s.material, s.policy, s.blurDPI = mode, policy, dpi
-	if changed {
-		slog.Info("window backdrop", "window", s.label, "mode", mode, "policy", policy, "dark", s.dark, "scale", dpi)
-		if s.materialChanged != nil {
-			s.materialChanged()
-		}
+	slog.Info("window backdrop", "window", s.label, "mode", mode, "policy", policy, "dark", s.dark, "scale", dpi, "retry", s.retry.attempts)
+	if changed && s.materialChanged != nil {
+		s.materialChanged()
 	}
 }
 func (s *scene) updateShadowDPI(dpi float32) {
@@ -359,6 +372,11 @@ func (s *scene) place(r shell.Rect, radius, scale float64) {
 	s.setRadius(s.geometry, winrt.Vector2{X: rad, Y: rad})
 	s.setSize(s.glass, size)
 	s.setSize(s.tintVisual, size)
+	if s.edges != nil {
+		for _, v := range s.edges.visuals {
+			s.setSize(v, size)
+		}
+	}
 	s.setOffset(s.glass, offset)
 	s.glass.Put_IsVisible(true)
 	if s.ambientVisual == nil || s.contactVisual == nil {

@@ -60,6 +60,22 @@ func TestRealHistorySurfaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	note := "private memo"
+	if err = lib.With(func(d *library.Data) error { return d.Store.SetNote(ctx, id, &note) }); err != nil {
+		t.Fatal(err)
+	}
+	s.Select(id)
+	menu := get("/fragments/context-menu")
+	if strings.Contains(menu, note) || strings.Contains(menu, `data-action="editNote"`) || strings.Contains(menu, `id="note"`) {
+		t.Error("masked note editor exposed")
+	}
+	if _, err := s.Apply(ctx, shell.ContextMenu, shell.Message{Action: "note", ID: id}); err == nil {
+		t.Error("masked note overwritten")
+	}
+	if !strings.Contains(get("/fragments/list?q=memo"), id) {
+		t.Error("missing note match")
+	}
+	s.Select("")
 	preview := get("/fragments/preview?id=" + id)
 	if !strings.Contains(preview, `data-preview-id="`+id+`"`) || !strings.Contains(preview, "Sensitive content hidden") ||
 		strings.Contains(preview, `data-action="copy"`) || strings.Contains(preview, `data-action="close"`) {
@@ -86,6 +102,12 @@ func TestRealHistorySurfaces(t *testing.T) {
 	}
 	if !strings.Contains(get("/fragments/preview"), secret) {
 		t.Fatal("explicit unmask missing")
+	}
+	if !strings.Contains(get("/fragments/context-menu"), note) {
+		t.Fatal("note lost")
+	}
+	if _, err := s.Apply(ctx, shell.ContextMenu, shell.Message{Action: "note", ID: id}); err != nil {
+		t.Fatal(err)
 	}
 }
 

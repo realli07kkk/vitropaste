@@ -1,17 +1,18 @@
 package pages
 
 import (
-	"github.com/realli07kkk/vitropaste/internal/core/i18n"
-	"github.com/realli07kkk/vitropaste/internal/core/settings"
-	"github.com/realli07kkk/vitropaste/internal/shell"
-"github.com/realli07kkk/vitropaste/internal/plugins"
-	"github.com/realli07kkk/vitropaste/internal/storage"
 	"slices"
 	"strconv"
+
+	"github.com/realli07kkk/vitropaste/internal/core/i18n"
+	"github.com/realli07kkk/vitropaste/internal/core/settings"
+	"github.com/realli07kkk/vitropaste/internal/plugins"
+	"github.com/realli07kkk/vitropaste/internal/shell"
+	"github.com/realli07kkk/vitropaste/internal/storage"
 )
 
 type Screen struct {
-Plugins plugins.Snapshot
+	Plugins                   plugins.Snapshot
 	L                         i18n.Language
 	Label                     shell.WindowLabel
 	Config                    settings.Settings
@@ -27,24 +28,24 @@ type FileChip struct {
 	Directory     bool
 }
 type Card struct {
-	Title, Subtitle, SiteIcon           string
-	DetailMeta, Context                        string
-	Monospace                                  bool
-	Color                                      string
-	Files                                      []FileChip
-	ExtraFiles                                 int
-	Actions                                    []Command
-	SubKind                                                    string
-	ID, Kind, KindLabel, Source, Time, Summary, Meta           string
-	Image, Icon, Note                                          string
-	Pinned, Favorite, Sensitive                                bool
+	Title, Subtitle, SiteIcon                                 string
+	DetailMeta, Context                                       string
+	Monospace                                                 bool
+	Color                                                     string
+	Files                                                     []FileChip
+	ExtraFiles                                                int
+	Actions                                                   []Command
+	SubKind                                                   string
+	ID, Kind, KindLabel, Source, Time, Summary, Meta          string
+	Image, Icon, Note                                         string
+	Pinned, Favorite, Sensitive, DeleteAllowed, DeleteConfirm bool
 }
 type List struct {
 	Screen
 	Cards          []Card
 	Total          int64
 	Offset, Height int
-	EmptyFilter string
+	EmptyFilter    string
 }
 type Detail struct {
 	Masked bool
@@ -72,9 +73,7 @@ func (s Screen) Fields() []Section {
 	number := func(key, label string, v uint32) Field {
 		return Field{Path: key, Label: label, Type: "number", Value: strconv.FormatUint(uint64(v), 10)}
 	}
-	text := func(key, label, v string) Field { return Field{Path: key, Label: label, Type: "text", Value: v} }
 	shortcut := func(key, label, v string) Field { return Field{Path: key, Label: label, Type: "shortcut", Value: v} }
-	_ = text
 	choose := func(key, label, v string, values ...string) Field {
 		f := Field{Path: key, Label: label, Type: "select", Value: v}
 		for i := 0; i < len(values); i += 2 {
@@ -113,7 +112,7 @@ func (s Screen) Fields() []Section {
 			number("clipboard.history.retention.value", t("保留时长", "Retention period"), cb.History.Retention.Value),
 			choose("clipboard.history.retention.unit", t("保留单位", "Retention unit"), cb.History.Retention.Unit, "forever", t("永久", "Forever"), "hours", t("小时", "Hours"), "days", t("天", "Days"), "weeks", t("周", "Weeks"), "months", t("月", "Months")),
 			number("clipboard.history.cleanupIntervalHours", t("清理间隔（小时）", "Cleanup interval (hours)"), cb.History.CleanupIntervalHours),
-			check("clipboard.content.fetchLinkMetadata", t("在链接记录中显示网页标题和站点图标", "Show page titles and site icons in link records"), cb.Content.FetchLinkMetadata),
+			check("clipboard.content.fetchLinkMetadata", t("联网获取公开链接的网页标题和站点图标", "Fetch titles and site icons for public links online"), cb.Content.FetchLinkMetadata),
 			check("clipboard.preview.imageHoverEnabled", t("悬停预览图片", "Hover to preview images"), cb.Preview.ImageHoverEnabled),
 			check("clipboard.preview.spaceEnabled", t("空格预览", "Space to preview"), cb.Preview.SpaceEnabled),
 			check("clipboard.content.deleteConfirm", t("删除前确认", "Confirm deletion"), cb.Content.DeleteConfirm), check("clipboard.content.deletePinnedItems", t("允许手动删除置顶项", "Allow deleting pinned items"), cb.Content.DeletePinnedItems), check("clipboard.content.deleteFavoriteItems", t("允许手动删除收藏项", "Allow deleting favorites"), cb.Content.DeleteFavoriteItems),
@@ -131,7 +130,12 @@ func (s Screen) Fields() []Section {
 	}
 	group := choose("clipboard.window.selectGroupOnOpen", t("打开时的分组", "Group on open"), cb.Window.SelectGroupOnOpen, "preserve", t("记忆", "Remember"), "all", t("全部", "All"))
 	for _, g := range s.Groups {
-		group.Choices = append(group.Choices, Choice{"group:" + g.ID, g.Name})
+		if !g.Hidden {
+			group.Choices = append(group.Choices, Choice{"group:" + g.ID, g.Name})
+		}
+	}
+	if !slices.ContainsFunc(group.Choices, func(o Choice) bool { return o.Value == group.Value }) {
+		group.Value = "all"
 	}
 	controls = append(controls, group)
 	sections = append(sections, Section{t("窗口与导航", "Panel & navigation"), controls})
@@ -163,18 +167,20 @@ func (s Screen) Commands(c Card, tab string) []Command {
 		"copyPlain":  {Action: "copy", Label: t("复制纯文本", "Copy plain text"), Plain: true},
 		"openLink":   {Action: "openLink", Label: t("打开链接", "Open link")}, "sendEmail": {Action: "sendEmail", Label: t("写邮件", "Email")},
 		"reveal": {Action: "reveal", Label: t("显示位置", "Reveal file")}, "note": {Action: "editNote", Label: t("备注", "Note")},
-		"pinItem": {Action: "pin", Label: t("置顶", "Pin"), Value: strconv.FormatBool(!c.Pinned)},
+		"pinItem": {Action: "pin", Label: pinHint(s, c.Pinned), Value: strconv.FormatBool(!c.Pinned)},
 		"delete":  {Action: "delete", Label: t("删除", "Delete"), Confirm: s.Config.Clipboard.Content.DeleteConfirm},
 	}
 	opts := s.Config.Clipboard.Content
-	if c.Pinned && (!opts.DeletePinnedItems) || c.Favorite && (!opts.DeleteFavoriteItems || opts.DeleteFavoriteItemsOnlyInFavoriteGroup && tab != "favorite") {
+	allowed, confirm := opts.DeletePolicy(c.Pinned, c.Favorite, tab)
+	if !allowed {
 		delete(all, "delete")
+	} else {
+		del := all["delete"]
+		del.Confirm = confirm
+		all["delete"] = del
 	}
-	if c.Pinned && opts.DeletePinnedConfirm || c.Favorite && opts.DeleteFavoriteConfirm {
-		if del, ok := all["delete"]; ok {
-			del.Confirm = true
-			all["delete"] = del
-		}
+	if c.Sensitive && s.Config.Clipboard.Sensitive.RedactSecrets {
+		delete(all, "note")
 	}
 	if c.Kind != "files" {
 		delete(all, "pastePath")
@@ -199,6 +205,17 @@ func (s Screen) Commands(c Card, tab string) []Command {
 		}
 	}
 	return list
+}
+
+func configurableActions(items []string) []string {
+	return slices.DeleteFunc(slices.Clone(items), func(a string) bool { return a == "star" })
+}
+
+func pinHint(s Screen, pinned bool) string {
+	if pinned {
+		return s.T("取消置顶", "Unpin")
+	}
+	return s.T("置顶", "Pin")
 }
 
 func favoriteHint(s Screen, active bool) string {

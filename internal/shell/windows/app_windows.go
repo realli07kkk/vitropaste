@@ -10,7 +10,6 @@ import (
 	"github.com/realli07kkk/vitropaste/internal/desktop"
 	"github.com/realli07kkk/vitropaste/internal/instance"
 	native "github.com/realli07kkk/vitropaste/internal/platform/windows"
-	"github.com/realli07kkk/vitropaste/internal/plugins"
 	"log/slog"
 	"math"
 	"net/http"
@@ -31,23 +30,23 @@ import (
 )
 
 type app struct {
-	pluginBindings plugins.Bindings
-	winVHook       win32.HHOOK
-	winVProc       uintptr
-	hooks          panelHooks
-	env            *wv2.ICoreWebView2Environment
-	e3             *wv2.ICoreWebView2Environment3
-	router         http.Handler
-	windows        map[win32.HWND]*window
-	err            error
-	dark           *bool
-	session        *desktop.Session
-	board          *native.Board
-	clipboard      *window
-	target         win32.HWND
-	tray           win32.NOTIFYICONDATAW
-	recording      bool
-	last           uint64
+	shortcuts desktop.ShortcutBindings
+	winVHook  win32.HHOOK
+	winVProc  uintptr
+	hooks     panelHooks
+	env       *wv2.ICoreWebView2Environment
+	e3        *wv2.ICoreWebView2Environment3
+	router    http.Handler
+	windows   map[win32.HWND]*window
+	err       error
+	dark      *bool
+	session   *desktop.Session
+	board     *native.Board
+	clipboard *window
+	target    win32.HWND
+	tray      win32.NOTIFYICONDATAW
+	recording bool
+	last      uint64
 }
 
 var _ shell.Window = (*window)(nil)
@@ -389,7 +388,7 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 			w.endDrag()
 		} else {
 			// 隐藏期间可能换过会话或修改过透明设置。已有实时笔刷可以直接复用。
-			w.applyBrush(float32(w.scale()), w.material == materialSolid && w.policy == "")
+			w.refreshBrush(float32(w.scale()), false, true)
 		}
 		w.syncShadowVisible(wp != 0)
 		if wp == 0 && w.label == shell.Preview && w.view != nil {
@@ -483,7 +482,7 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 			w.appearance()
 		}
 		// 此消息广播给每个顶层窗口，只更新收到消息的场景。
-		w.applyBrush(w.blurDPI, false)
+		w.applyBrush(w.blurDPI, true)
 	case win32.WM_DWMCOMPOSITIONCHANGED:
 		w.applyBrush(w.blurDPI, true)
 	case uninstallMessage:
@@ -569,7 +568,7 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 			// 次级窗口标题栏（避开右侧内置关闭按钮）直接走原生 HTCAPTION，避免选字并保证可靠拖动。
 			return win32.LRESULT(win32.HTCAPTION)
 		}
-	case win32.WM_MOUSEMOVE, win32.WM_LBUTTONDOWN, win32.WM_LBUTTONUP, win32.WM_RBUTTONDOWN, win32.WM_RBUTTONUP, win32.WM_MOUSEWHEEL, win32.WM_MOUSEHWHEEL:
+	case win32.WM_MOUSEMOVE, win32.WM_LBUTTONDOWN, win32.WM_LBUTTONUP, win32.WM_RBUTTONDOWN, win32.WM_RBUTTONUP, win32.WM_MBUTTONDOWN, win32.WM_MBUTTONUP, win32.WM_MOUSEWHEEL, win32.WM_MOUSEHWHEEL:
 		if m == win32.WM_LBUTTONDOWN {
 			w.leftDown = true
 		} else if m == win32.WM_LBUTTONUP {
@@ -600,10 +599,10 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 				ok, _ := win32.TrackMouseEvent(&t)
 				w.trackingMouse = ok != 0
 			}
-			if m == win32.WM_LBUTTONDOWN {
+			if m == win32.WM_LBUTTONDOWN || m == win32.WM_MBUTTONDOWN {
 				win32.SetCapture(h)
 			}
-			if m == win32.WM_LBUTTONUP && win32.GetCapture() == h {
+			if (m == win32.WM_LBUTTONUP || m == win32.WM_MBUTTONUP) && win32.GetCapture() == h {
 				win32.ReleaseCapture()
 			}
 			p := win32.POINT{X: int32(int16(lp)), Y: int32(int16(lp >> 16))}

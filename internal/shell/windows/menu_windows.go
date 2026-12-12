@@ -40,16 +40,7 @@ func (a *app) installSystem() error {
 		return err
 	}
 	win32.SetTimer(h, 1, 500, 0)
-	bindings := map[int32]string{1: cfg.Shortcuts.OpenClipboard, 2: cfg.Shortcuts.OpenPreference}
-	if err := a.bindWinV(cfg.Shortcuts.WinV); err != nil {
-		slog.Warn("Win+V", "error", err)
-	}
-	for id, v := range bindings {
-		if err := native.Bind(h, id, v); err != nil {
-			slog.Warn("shortcut unavailable", "binding", v, "error", err)
-		}
-	}
-	a.syncPluginKeys(nil)
+	a.syncHotkeys(nil)
 	module, _ := win32.GetModuleHandle(nil)
 	icon, _ := win32.LoadIcon(module, win32.MAKEINTRESOURCE(1))
 	if icon == 0 {
@@ -72,9 +63,8 @@ func (a *app) installSystem() error {
 	return nil
 }
 func (a *app) removeSystem() {
-	a.pluginBindings.Reset(nil, a.bindPluginKey)
+	a.shortcuts.Pause(a.bindKey)
 	a.hooks.close()
-	a.bindWinV(false)
 	h := a.clipboard.hwnd
 	win32.RemoveClipboardFormatListener(h)
 	win32.KillTimer(h, 1)
@@ -168,7 +158,7 @@ func (a *app) trayEvent(m uint32) {
 		for i, v := range []string{lang.Text("剪贴板", "Clipboard"), lang.Text("偏好设置", "Preferences"), pause, lang.Text("退出 VitroPaste", "Quit VitroPaste")} {
 			win32.AppendMenuW(menu, win32.MF_STRING, uintptr(i+1), win32.StrToPwstr(v))
 		}
-		for i, act := range a.pluginBindings.Actions {
+		for i, act := range a.shortcuts.Actions {
 			win32.AppendMenuW(menu, win32.MF_STRING, uintptr(plugins.FirstActionID+i), win32.StrToPwstr(act.Title))
 		}
 		var pt win32.POINT
@@ -217,38 +207,22 @@ func (w *window) edit(on bool) {
 }
 
 func (a *app) syncHotkeys(notify *window) {
-	defer a.syncPluginKeys(notify)
-	cfg := a.session.Settings()
-	target := notify
-	if target == nil {
-		target = a.clipboard
-	}
-	for i, v := range []string{cfg.Shortcuts.OpenClipboard, cfg.Shortcuts.OpenPreference} {
-		if err := native.Bind(a.clipboard.hwnd, int32(i+1), v); err != nil {
-			a.report(target, err)
-		}
+	a.shortcuts.Sync(a.session, a.bindKey)
+	if notify != nil {
+		a.shortcuts.Notify(notify, notify.label)
 	}
 }
-
 func (a *app) setShortcutRecording(active bool, notify *window) {
+	if active == a.recording {
+		return
+	}
+	a.recording = active
 	if active {
-		if a.recording {
-			return
-		}
-		a.recording = true
-		a.pluginBindings.Reset(nil, a.bindPluginKey)
-		for i := int32(1); i <= 2; i++ {
-			_ = native.Bind(a.clipboard.hwnd, i, "")
-		}
+		a.shortcuts.Pause(a.bindKey)
 		return
 	}
-	if !a.recording {
-		return
-	}
-	a.recording = false
 	a.syncHotkeys(notify)
 }
-
 func (a *app) refreshPreferences(notify *window) {
 	cfg := a.session.Settings()
 	a.dark = systemDark()
@@ -265,9 +239,6 @@ func (a *app) refreshPreferences(notify *window) {
 	}
 	a.recording = false
 	a.syncHotkeys(notify)
-	if err := a.bindWinV(cfg.Shortcuts.WinV); err != nil {
-		a.report(a.clipboard, err)
-	}
 	a.taskbar(cfg.General.DockIcon)
 	if cfg.General.TrayIcon {
 		win32.Shell_NotifyIconW(win32.NIM_ADD, &a.tray)
@@ -301,20 +272,14 @@ func (a *app) syncPause() {
 	}
 }
 
-func (a *app) bindPluginKey(id int, value string) error {
+func (a *app) bindKey(id int, value string) error {
+	if id == 3 {
+		return a.bindWinV(value != "")
+	}
 	return native.Bind(a.clipboard.hwnd, int32(id), value)
 }
-func (a *app) syncPluginKeys(w *window) {
-	if err := a.pluginBindings.Reset(a.session.Plugins.Snapshot().Actions(), a.bindPluginKey); err != nil {
-		if w != nil {
-			a.report(w, err)
-		} else {
-			slog.Warn("plugin shortcut", "error", err)
-		}
-	}
-}
 func (a *app) runPlugin(id int) {
-	if key := a.pluginBindings.Key(id); key != "" {
+	if key := a.shortcuts.Key(id); key != "" {
 		if err := a.session.Plugins.Start(key); err != nil {
 			a.report(a.clipboard, err)
 		}

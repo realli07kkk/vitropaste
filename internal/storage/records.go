@@ -130,6 +130,11 @@ func (s *Store) SetPinned(ctx context.Context, id string, pinned bool) error {
 func (s *Store) SetNote(ctx context.Context, id string, note *string) error {
 	return s.updateOne(ctx, "UPDATE clipboard_items SET note=? WHERE id=?", note, id)
 }
+
+// EditNote 在写入语句中检查敏感标志，防止菜单打开后记录变成敏感项。
+func (s *Store) EditNote(ctx context.Context, id string, note *string, redact bool) error {
+	return s.updateOne(ctx, "UPDATE clipboard_items SET note=? WHERE id=? AND (NOT ? OR is_sensitive=0)", note, id, redact)
+}
 func (s *Store) SetGroup(ctx context.Context, id string, groupID *string) error {
 	return s.updateOne(ctx, "UPDATE clipboard_items SET group_id=? WHERE id=?", groupID, id)
 }

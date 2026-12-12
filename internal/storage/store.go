@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 
 	"github.com/ncruces/go-sqlite3"
 	"github.com/ncruces/go-sqlite3/driver"
@@ -17,7 +18,8 @@ import (
 )
 
 type Store struct {
-	db *sql.DB
+	db     *sql.DB
+	window atomic.Pointer[windowIndex]
 }
 
 // Open 打开调用方明确指定的数据库路径，并在返回前完成兼容性检查及迁移。
@@ -36,7 +38,9 @@ func openAt(ctx context.Context, path string, keepSnapshot bool) (*Store, error)
 	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
+	store := &Store{}
 	db, err := driver.Open(path, func(conn *sqlite3.Conn) error {
+		store.window.Store(nil) // 连接重建后 total_changes 由零开始。
 		if err := conn.CreateFunction("is_link", 1, sqlite3.DETERMINISTIC|sqlite3.DIRECTONLY, func(ctx sqlite3.Context, args ...sqlite3.Value) {
 			ctx.ResultBool(clipboard.IsLink(args[0].Text()))
 		}); err != nil {
@@ -60,7 +64,8 @@ func openAt(ctx context.Context, path string, keepSnapshot bool) (*Store, error)
 		db.Close()
 		return nil, fmt.Errorf("open history database %q: %w", path, err)
 	}
-	return &Store{db: db}, nil
+	store.db = db
+	return store, nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }

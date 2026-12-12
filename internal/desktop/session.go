@@ -18,7 +18,7 @@ type Startup func() (*Session, http.Handler, error)
 type Session struct {
 	Plugins      *plugins.Manager
 	lastRevision uint64
-	SelectionTab string
+	selectionTab string
 
 	updates     updates
 	selectionMu sync.RWMutex

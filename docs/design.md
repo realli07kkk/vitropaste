@@ -57,11 +57,11 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 ### 2.3 几何与虚拟滚动硬性约束
 
 - **禁止使用 `corner-shape: squircle`**（WebKit 与 Chromium 支持不一致），禁止内层元素圆角大于外层容器圆角。
-- **虚拟滚动行高契约**：`.record` 的总占高（`height + margin-bottom`）必须精确等于 `--row-height`（CSS 为 `calc(var(--row-height, 104px) - 2px)` 与 `margin: 0 0 2px`；`app.js` 初始回退 `rangeHeight = 110`，首次 `layout()` 统一写入服务端下发的 `data-height`），并与 `router.go` 的行高公式同步：
+- **虚拟滚动行高契约**：`.record` 的总占高（`height + margin-bottom`）必须精确等于 `--row-height`（CSS 为 `calc(var(--row-height, 106px) - 2px)` 与 `margin: 0 0 2px`；`app.js` 初始回退 `rangeHeight = 106`，首次 `layout()` 统一写入服务端下发的 `data-height`），并与 `router.go` 的行高公式同步：
   ```go
   max(80, 46+int(TextMaxLines)*20)
   ```
-  - 默认 `TextMaxLines = 3` 对应 `106px`。行内边距 `8px 12px`、主副区 `gap: 5px`、页脚 `.meta` 固定 `22px`，因此 `.record-body` 实际可用高度约为 `rowHeight - 45px`（默认约 `61px`）。
+  - 列表密度复用 `TextMaxLines`。紧凑 2 行、标准 3 行、宽松 4 行，分别对应 `86px`、`106px`、`126px`，也可自定义行数。默认 `TextMaxLines = 3` 对应 `106px`。行内边距 `8px 12px`、主副区 `gap: 5px`、页脚 `.meta` 固定 `22px`，因此 `.record-body` 实际可用高度约为 `rowHeight - 45px`（默认约 `61px`）。
   - 缩略图（`.record-image`）受 `max-height: min(100%, var(--image-height, 64px))` 与 `max-width: 44%` 双重限制，不会撑破行高。
   - 虚拟滚动单批分页默认 `limit = 30`；滚动接近当前窗口顶部（`first < offset + 2`）或底部（`first + visible > offset + count - 3`）时，向后/向前以 `max(0, first - 6)` 重新拉取片段并维持当前选中态。
 - **Windows 独立穿透伴随阴影窗**：无边框 `WS_EX_NOREDIRECTIONBITMAP` 主窗口保持与可见面板一致的尺寸，外投影托管在紧贴主窗口 Z-order 正下方的独立伴随窗口（`WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`，主窗口四周外扩 `28/22/28/38 DIP`，`FitsContent` 浮窗外扩 `20/14/20/26 DIP`），保证大半径连续圆角外投影完整呈现，同时阴影区域 100% 跨进程鼠标穿透给底层应用窗口。
@@ -74,28 +74,31 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 
 ### 3.1 原生层着色与合成
 - **macOS**（`app_darwin.go`）：
-  - 优先使用 `NSGlassEffectView`（`style = 0`）；前端解析实际明暗后通过 `glassTint` 同步着色，浅色 `tintColor` 为纯净亮雾 `sRGB(0.98, 0.99, 1.0, 0.14)`，深色保持 `nil`。
+  - 优先使用 `NSGlassEffectView`（`style = 0`）；前端解析实际明暗后通过 `glassTint` 同步着色，浅色 `tintColor` 为纯净亮雾 `sRGB(0.98, 0.99, 1.0, 0.12)`，深色保持 `nil`。
   - 旧系统回退使用 `NSVisualEffectView`（`material = 13` HUDWindow、`blendingMode = 0` behindWindow、`state = 1` active）。
   - `WKWebView` 关闭背景绘制（`drawsBackground = false`）并使用 `nonPersistentDataStore`；外观随偏好同步为 `NSAppearanceNameAqua`、`NSAppearanceNameDarkAqua` 或系统默认（`nil`）。
 - **Windows**（`glass_effect_windows.go`、`compositor_windows.go`、`webview_windows.go`）：
-  - 使用 `Windows.UI.Composition` 采样窗后内容。`vibrancy` 模式使用 `GaussianBlur(30 × DPI，限幅 24~72px)`、饱和度（浅色 1.85 / 深色 1.75）和预乘 Alpha 的 `ColorMatrix`（浅色红通道 `0.56×背景 + 0.44`、深色红通道 `0.46×背景 + 0.04`）。浅色 10% / 深色 12% 的着色由独立子视觉绘制，与背景共用圆角裁切。透明 WebView2 在两者之上绘制文字和控件。
+  - 使用 `Windows.UI.Composition` 采样窗后内容。`vibrancy` 模式使用 `GaussianBlur(26 × DPI，限幅 24~72px)`、饱和度（浅色 1.85 / 深色 1.75）和预乘 Alpha 的 `ColorMatrix`（浅色红通道 `0.56×背景 + 0.44`、深色红通道 `0.46×背景 + 0.04`）。浅色 10% / 深色 12% 的着色由独立子视觉绘制，与背景共用圆角裁切。透明 WebView2 在两者之上绘制文字和控件。
   - 完整效果创建或绑定失败时，`blur` 模式单独模糊宿主背景，并使用浅色 50% / 深色 62% 的着色维持可读性。RDP、系统关闭透明、宿主采样不可用或基础模糊也失败时，`solid` 模式使用不透明冷银灰（`0xf2eae6ff`）或炭灰（`0x2b2421ff`）。窗口显示时复查会话策略，系统设置、合成器、DPI 或主题变化时更新材质。日志 `window backdrop` 记录窗口标签与选用模式。
+  - 系统允许采样但意外降级时，重显窗口才尝试恢复。每次至少间隔 30 秒，同一环境最多重试 3 次。环境变化或恢复完整材质后重置次数。日志包含笔刷绑定模式、策略、主题、缩放和重试次数，画面效果仍需真机验证。
+  - 实验开关 `VITROPASTE_EDGE_OPTICS=1` 仅对主面板的 `vibrancy` 生效，默认关闭。在着色层下用两个中空九宫格复用同一背景笔刷，外侧 3 DIP 的目标缩放为 1.08，向内到 8 DIP 为 1.02，中心及 WebView 保持不变。边缘创建或绑定异常时独立停用。启用前需在 100%、125%、150%、200% 缩放验证接缝、可读性与跨屏拖动，拖动帧耗时 P95 增幅目标不超过 10%。
   - 外阴影托管在独立全穿透伴随阴影窗内，使用共享圆角几何驱动的 `ICompositionVisualSurface` 圆角 Mask 与双层 `DropShadow`：主窗口环境影 `BlurRadius = 26 × DPI` / 垂直偏移 `+8 × DPI`、接触影 `BlurRadius = 6 × DPI` / 偏移 `+1.5 × DPI`（`FitsContent` 浮窗分别为 `18/+5` 与 `4/+1`），阴影透明度随深浅色同步切换；Mask 不可用时自动降级为内缩阴影。
 
 ### 3.2 CSS 平台 Token 与对比度分层
 - **面板底雾（`--panel`）**：
-  - **macOS（默认 `:root` / `:root[data-theme="dark"]`）**：依托系统自适应 vibrancy，浅色叠加左上镜面高光（`44%` 白径向）与 `36% → 28%` 极轻纯白雾；深色叠加 `7%` 微亮径向与 `32% → 40%` 暗雾。
-  - **Windows（`:root[data-platform="windows"]`）**：原生层确认已绑定实时笔刷后，浅色面板使用左上 `32%` 高光与 `16% → 10%` 白雾，使窗后色块仍能透出。实色回退层使用 `46%` 高光与 `24% → 16%` 白雾。深色使用 `26% → 34%` 暗雾，实时玻璃的高光为 `4%`，实色回退为 `10%`。
+  - **macOS（默认 `:root` / `:root[data-theme="dark"]`）**：依托系统自适应 vibrancy，浅色叠加左上镜面高光（`30%` 白径向）与 `32% → 26%` 极轻纯白雾；深色叠加 `7%` 微亮径向与 `32% → 40%` 暗雾。
+  - **Windows（`:root[data-platform="windows"]`）**：原生层确认已绑定实时笔刷后，浅色面板使用左上 `28%` 高光与 `16% → 10%` 白雾，使窗后色块仍能透出。实色回退层使用 `46%` 高光与 `24% → 16%` 白雾。深色使用 `26% → 34%` 暗雾，实时玻璃的高光为 `4%`，实色回退为 `10%`。
 - **选中行玻璃层（`--row-selected`）**：
-  - 浅色 macOS 为 `39% → 19%` 亮玻璃渐变。Windows 实时玻璃使用 `48% → 26%`，冷银实色底上的选中行使用 `92% → 78%`。
-  - 深色 macOS 为 `15.5% → 9.5%` 亮雾，Windows 实时玻璃为 `6% → 4%`，实色回退为 `17% → 10%`。
+  - 浅色 macOS 为 `39% → 19%` 亮玻璃渐变。Windows 实时玻璃使用 `40% → 20%`，冷银实色底上的选中行使用 `92% → 78%`。
+  - 深色 macOS 为 `15.5% → 9.5%` 亮雾，Windows 实时玻璃为 `8% → 5%`，普通悬停为 `2.5%`，实色回退为 `17% → 10%`。
 - **文本与信息层级阶梯**：
-  - 浅色（macOS）：`--ink` `88%` > `--source-ink` `72%` > `--timestamp` `60%` > `--muted` `50%` > `--muted-soft` `38%`（均为黑色不透明度）；Windows 端为补偿透明合成下的灰度抗锯齿分别上调至 `90% / 78% / 66% / 58% / 50%`，并将正文与次级文本字重统一为 `400`、标题强调为 `600`，避免 `Segoe UI Variable` 可变字重与微软雅黑粗细割裂。
+  - 浅色（macOS）：`--ink` `88%` > `--source-ink` `72%` > `--timestamp` `62%` > `--muted` `50%` > `--muted-soft` `38%`（均为黑色不透明度）；Windows 端为补偿透明合成下的灰度抗锯齿分别上调至 `90% / 78% / 66% / 58% / 50%`，并将正文与次级文本字重统一为 `400`、标题强调为 `600`，避免 `Segoe UI Variable` 可变字重与微软雅黑粗细割裂。
   - 深色（macOS）：`--ink` `92%` > `--source-ink` `80%` > `--timestamp` `68%` > `--muted` `54%` > `--muted-soft` `38%`（均为白色不透明度）；Windows 端分别微调至 `93% / 82% / 70% / 58% / 46%`。
+  - 类型文字使用独立的 `--type-ink`，搜索占位符和统计信息使用 `--hint-ink`。macOS 浅色分别为 56% 和 54%，深色为 62% 和 60%。Windows 浅色分别为 62% 和 60%，深色为 66% 和 64%。分隔点保留弱对比。
 - **次级浮层与独立窗口底面**：
   - `--island` 用于浮层、菜单、弹窗与折叠组（浅色 `90% → 84%` 亮磨砂，深色 `74% → 64%` 暗磨砂）；
   - `--chrome-top` / `--chrome-bottom` 仅用于独立次级窗口（`.dialog-page`）的 `header` / `footer`（分别配合 `blur(22px)` / `blur(20px)`），主面板 `.toolbar` 保持完全透明底面。
-- **镜面边缘**：窗口外框以极轻 `1px` `--outer-edge` 与 `main::after`（`z-index: 4`）的 `1px` 镂空渐变 `--shell-rim` 勾勒；卡片/选中行通过 `::before` 镂空 `--rim` 勾勒。渐变方向可单独调校。
+- **镜面边缘**：窗口外框以极轻 `1px` `--outer-edge` 与 `main::after`（`z-index: 4`）的 `1px` 镂空渐变 `--shell-rim` 勾勒；卡片/选中行通过 `::before` 镂空 `--rim` 勾勒。macOS 浅色选中行顶部内高光 60%，Windows 实时浅色为 65%，镜面边缘从 84% 过渡到中段 26%，实色回退保留 96% 的顶部高光。
 
 ### 3.3 语义色
 - 主强调色 `--accent`：浅色 `#007AFF` / 深色 `#0A84FF`（焦点环、选中态微光、置顶态、菜单高亮、分组激活、暂停态）。
@@ -107,10 +110,11 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 ## 4. 顶栏、次级窗口头尾与图标契约
 
 ### 4.1 主面板顶栏（`.toolbar`）
-- **搜索框优先**：顶栏以 `.search-field`（高 `34px`，内置 `.search-icon` 与按需显示的极简 `.search-clear` 清除按钮，隐藏浏览器原生 `::-webkit-search-cancel-button` 保持双端一致）为绝对视觉主角；常态为极轻内凹透明底（`--search-bg`），聚焦时浮起为清透亮面（`--search-focus`）并叠加柔和 `--search-ring`。顶栏底部分割线通过 `.toolbar::after` 绘制左右内缩 `14px` 的 `1px` `--divider`。
+- **搜索框优先**：顶栏以 `.search-field`（高 `34px`，内置 `.search-icon` 与按需显示的极简 `.search-clear` 清除按钮，隐藏浏览器原生 `::-webkit-search-cancel-button` 保持双端一致）为绝对视觉主角；常态为极轻内凹透明底（`--search-bg`），聚焦时浮起为清透亮面（`--search-focus`）并叠加柔和 `--search-ring`。浅色聚焦时 macOS 白底 56%，Windows 实时玻璃 70%，实色 88%。搜索图标和两侧留白均可点击聚焦，不触发拖动。顶栏底部分割线通过 `.toolbar::after` 绘制左右内缩 `14px` 的 `1px` `--divider`。
 - **拖拽入口**：左侧仅放置 `28×28` 极简层叠矢量标 `.brand-mark`（非 `<button>`），不在主面板顶栏放厚重文字 Logo；`.brand-mark` 及 `.toolbar` 任意非交互空白区域左键按下均触发 `dragPanel` 拖动窗口。
 - **筛选区与控制区**：
   - 筛选区包含「只看收藏」切换按钮（`.favorite-toggle`，激活时 `--star` 实心填充）与「自定义分组」选择器（`.filter-icon`，透明 `<select>` 覆盖在文件夹图标上；选中具体分组时显示 `--accent` 高亮、`--control-active` 底色及底部 `3.5px` 指示圆点）。
+  - 仅在分类生效时显示可独立清除的类别胶囊。收藏临时覆盖类别，退出后恢复之前的类别。分组可独立叠加，隐藏或已删除的默认分组回退至全部。分组与筛选更改立即刷新一次，搜索输入才使用防抖，组合输入期间不执行查询。
   - 选中自定义分组后，紧随其后显示可清除短名称胶囊 `.group-clear`（`{分组名} ×`，`max-width: min(19vw, 115px)` 单行省略，点击清除分组并重聚焦搜索框）。
   - 筛选区与控制区（暂停/恢复采集、偏好设置）之间以 `1px × 14px` `.toolbar-divider` 分隔。
   - 搜索、分组、收藏或分类筛选无结果时，空状态按当前条件显示专属文案并提供「清除筛选」按钮；完全无历史记录时仅展示引导文案，不显示清除按钮。
@@ -129,7 +133,7 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 | 行内操作按钮（`.record-actions svg`） | `0 0 24 24` | `14px` | 线框 `1.5px`；更多按钮 `.dots-icon` 为三圆点实心；已收藏/已置顶按钮实心填充 |
 | 语义卡片矢量标（`.semantic-icon`） | `0 0 24 24` | `22px`（宽容器 `28px`） | 线框 `1.5px`（链接 / 邮箱 / 路径）；链接有缓存站点图标时替换为 `<img>` |
 | 小号状态与清除标（`.meta-lock` / `.search-clear` / `.shortcut-clear`） | `0 0 24 24` | `11.5px` / `13px` | 线框补偿 `1.7px` |
-| 非激活静态标识（`.status-dot`） | `0 0 24 24` | `12px` | 实心填充（`fill: currentColor; stroke: none`） |
+| 非激活静态标识（`.status-dot`） | `0 0 24 24` | `12px` | 实心填充，置顶针脚单独保留描边 |
 | 文件胶囊兜底图标（`.file-chip svg`） | `0 0 20 20` | `14px` | 实心填充（`fill: var(--muted)`），优先展示系统提取的 `/file-icon` 位图 |
 
 ---
@@ -139,22 +143,22 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 ### 5.1 内容优先与空间平衡
 - 每条 `.record` 声明 `container-type: inline-size`，采用 **`justify-content: center`** 垂直居中排布，`.record-body` 在上、`.meta` 在下，避免单行短文本下方出现大面积空白。
 - 正文字号 `13.5px`、行高 `1.44`、字重 `430`、字距 `-0.01em`、最大可读宽度 `82ch`（`white-space: pre-wrap; overflow-wrap: anywhere`）；代码、结构化文本、路径副标与色值使用系统等宽字体 `12.5px`。
-- 页脚 `.meta` 固定 `22px` 高、字号 `11.5px`：来源图标（`14×14`）、来源名 `.meta-source` 字重 `500`（`--source-ink`）、类型标签 `.meta-kind` 字重 `400`（`--muted-soft`）、时间戳 `.meta-time` 使用独立 `--timestamp` 提高对比度，数字统一开启 `font-variant-numeric: tabular-nums`。
+- 页脚 `.meta` 固定 `22px` 高、字号 `11.5px`：来源图标（`14×14`）、来源名 `.meta-source` 字重 `500`（`--source-ink`）、类型标签 `.meta-kind` 字重 `400`（`--type-ink`）、时间戳 `.meta-time` 使用独立 `--timestamp` 提高对比度，数字统一开启 `font-variant-numeric: tabular-nums`。
 
 ### 5.2 内容形态与容器响应式契约（`@container (min-width: 560px)`）
 主列表根据记录类型与语义派生 6 种卡片主体，窄容器（`< 560px`）纵向紧凑排布，宽容器（`≥ 560px`）切为水平主副分栏并解锁 `.wide-detail` 与 `.detail-meta`：
 
 1. **普通文本与结构化文本**：多行截断展示（`-webkit-line-clamp: var(--lines, 3)`）。对 10/13 位 Unix 时间戳（旁显本地格式化时间）、JSON 对象（旁显键数）与数组、JWT（旁显 `JWT`）、标准 5 字段 Cron（旁显简明调度释义）及常见代码/命令前缀自动启用 `.monospace`；旁显语境 `.record-context` 仅在宽容器右侧展示（`max-width: 28%`）。
-2. **图片记录（`.image-row`）**：左侧缩略图（`/image/{id}?thumbnail=1`），右侧 `.image-info` 展示规格标题（如 `1920 × 1080 · PNG · 248 KiB`）、宽容器下展示方向副标（横向/纵向/正方形）及备注胶囊。
+2. **图片记录（`.image-row`）**：左侧缩略图（`/image/{id}?thumbnail=1`），右侧 `.image-info` 展示规格标题（如 `1920 × 1080 · PNG · 248 KiB`）、宽容器下展示方向副标（横向/纵向/正方形）及备注胶囊。空间不足时优先保留规格和备注，80px 行高采用横排，低于 86px 或有备注且低于 126px 时隐藏方向，未遮盖的图片可在预览中阅读完整备注。
 3. **颜色记录（`.color-row`）**：棋盘格透明底纹 `.color-swatch`（窄 `32×26px` / 宽 `44×32px`）通过 CSSOM `--swatch` 填充校验后色值，旁显原色值 `<code>`；宽容器右侧通过浏览器 Canvas 实时换算显示等价格式 `.color-equivalents`（Hex / RGB / HSL 互转，多色渐变不生成单值等价）。
 4. **文件列表（`.file-chips`）**：按 `Display.FileMaxCount`（默认 3）展示 `.file-chip` 胶囊，超出部分以 `+N` 胶囊折叠；宽容器右侧 `.record-context` 显示总项数与公共目录（家目录缩写为 `~`）。
-5. **语义结构化记录（`.semantic-row`：链接 / 邮箱 / 本地路径）**：
+5. **语义结构化记录（`.semantic-row`：链接 / 邮箱 / 本地路径）**。宽布局的元信息栏随标题缩进 39px。
    - **链接（`url`）**：默认展示缓存网页标题与站点图标（`/link-icon/{id}`），未命中缓存或关闭联网加载时回退为精简域名/路径标题与矢量链接标；副标题展示自动剔除 `utm_*`、`fbclid`、`gclid` 追踪参数后的网址。
    - **邮箱（`email`）**：矢量信封标 + 邮箱地址。
    - **本地路径（`path`）**：矢量文件夹标 + 文件名主标 + 精简等宽目录副标，宽容器右侧 `.record-context` 补充大写扩展名。
 6. **备注胶囊与敏感遮盖**：
    - 备注（`.note-pill`）在窄容器下置于正文下方，文本记录自动压缩行数 `max(1, var(--lines) - 1)`，语义记录自动隐藏副标题；宽容器下移至右侧（`max-width: 28%`）并恢复完整行数与语义副标题。
-   - 开启「遮盖敏感内容」（`redactSecrets`）时，敏感记录在列表、搜索、卡片派生、图片路由与链接缓存中全面遮盖（仅显示「敏感内容已遮盖」，不派生任何标题、色块、文件胶囊、备注或锁图标）；关闭 `redactSecrets` 时正常显示内容，并在 `.meta-main` 中常驻展示 `.meta-lock` 锁图标提醒。
+   - 开启「遮盖敏感内容」（`redactSecrets`）时，敏感记录在列表、卡片派生、图片路由与链接缓存中全面遮盖，搜索仅允许备注命中，遮盖期间禁止编辑备注且不生成来源图标 URL（仅显示「敏感内容已遮盖」，不派生任何标题、色块、文件胶囊、备注或锁图标）；关闭 `redactSecrets` 时正常显示内容，并在 `.meta-main` 中常驻展示 `.meta-lock` 锁图标提醒。
 
 ### 5.3 元信息降噪规则
 - 列表、预览和类别筛选统一使用「文本」「图片」「链接」。整段纯文本为单个网址时归入链接；Markdown、富文本、邮箱、颜色、文件路径和文件列表都归入文本。列表始终显示类型标签，文件操作与富文本粘贴仍使用原始剪贴板表示。
@@ -163,14 +167,15 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 
 ### 5.4 分割线、选中态、按需操作区与键鼠交互
 - **分割线**：常态 `.record::after` 绘制左右内缩 `12px` 的 `1px` `--row-divider`；末尾项、悬停/选中项以及紧邻悬停/选中项上方的一项自动隐藏分割线，保证高光玻璃层边界干净。
-- **选中态与指针边光**：`.record.selected` 浮起通透玻璃高光；指针光（`80px × 12px` `--glint`）仅在鼠标悬停于选中行且未按住按键、未打开确认框时沿上边缘经 `requestAnimationFrame` 跟随，离开或面板隐藏后立即清除，`prefers-reduced-motion: reduce` 下保持静态边光。
+- **选中态与指针边光**。独立 `.record-fill` 通过透明度过渡，进入 120ms，退出 90ms。镜面边缘 130ms，阴影 150ms。指针光仅沿选中行上缘显示，随横向指针移动，纵向位置从上至下对应 72 至 100px 的径向范围和 100% 至 30% 的峰值比例。离开时用 100ms 淡出。按键拖动、确认框、隐藏、切换选择和减少动态效果时停止跟随。
 - **悬停与键盘选中**：
   - 鼠标移到记录上即选中并更新粘贴目标，且不抢走搜索框输入焦点（若原焦点在另一条记录上则移回 `#scroll`）。
   - `↑` / `↓` 切换选中并支持跨虚拟滚动页加载（切换后聚焦目标行；若搜索框持有焦点则向 `#selection-status` 播报新记录摘要）。
-  - `Enter` 粘贴当前选中项（若搜索防抖或列表请求尚未返回，自动入队 `queuedEnter`，结果就绪后立即粘贴）。
-  - `Space` 切换预览（受 `preview.spaceEnabled` 控制，输入态与按钮聚焦态不拦截）；`Delete` / `Backspace` 弹出删除确认框；`Esc` 优先关闭预览浮层，否则隐藏面板；`⌘F` / `Ctrl+F` 或非编辑态 `/` 聚焦搜索框。
-  - 键盘焦点环向内错开镜面边（`.record:focus-visible` `outline-offset: -3px`，`.record-actions button:focus-visible` `outline-offset: -2px`），仅选中行的操作按钮设置 `tabIndex = 0` 进入 Tab 顺序。
-- **操作按钮按需显现**：`.record-actions` 常态 `opacity: 0; pointer-events: none; transform: translateX(3px)`，仅在 `.record.selected`、`:hover` 或 `:focus-within` 时平滑淡入归位，且不触发行内布局抖动。按钮由前置「收藏」+ 可配置动作集（按 `itemActions` 与 `itemActionOrder` 过滤排序并按类型动态裁剪）+ 后置「更多菜单」组成。
+  - 回到顶部时选中结果首条，记忆模式保留位置和选择。离屏操作第一次按键只重新定位，按键重复不触发操作。目标已不存在时定位到相邻项且不沿用旧操作。搜索排队的回车只允许对应的最新请求执行，隐藏、请求失败或条件变化时取消。
+  - `Enter` 和双击预览需要指向同一条有效记录。
+  - `Space` 切换预览（受 `preview.spaceEnabled` 控制，输入态与按钮聚焦态不拦截）；`Delete` / `Backspace` 与行内、菜单共同遵循删除权限和确认偏好；`Esc` 优先关闭预览浮层，否则隐藏面板；`⌘F` / `Ctrl+F` 或非编辑态 `/` 聚焦搜索框。
+  - 键盘焦点环向内错开镜面边（`.record:focus-visible` `outline-offset: -3px`，`.record-actions button:focus-visible` `outline-offset: -2px`），非选中行的 `.record-actions` 设置 `inert`，不进入 Tab 顺序和辅助功能树。
+- **操作按钮按需显现**：`.record-actions` 常态 `opacity: 0; pointer-events: none; transform: translateX(3px)`，仅在 `.record.selected` 或 `:focus-within` 时淡入归位（进入 120ms，退出 90ms），且不触发行内布局抖动。按钮由前置「收藏」（兼容旧 `star`，不开放排序）+ 可配置动作集（按 `itemActions` 与 `itemActionOrder` 过滤排序并按类型动态裁剪）+ 后置「更多菜单」组成。
 - **静态状态标识**：非激活行右侧通过 `.status-marks` 展示极简已置顶/已收藏实心小图标，激活时与 `.record-actions` 交叉淡入淡出。
 - **点击、右键与原生拖放**：单击/双击行为遵循 `autoPaste`，中键遵循 `middleClick`，右键打开原生 `ContextMenu`（可展开 `ContextSubmenu` 改分组及内联编辑备注），拖动 `.record` 拦截 HTML5 拖拽并触发原生系统拖放（向外部应用传递文本、文件列表或图片文件）。
 
@@ -179,11 +184,12 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 ## 6. 滚动、浮层、窗口交互与约束边界
 
 ### 6.1 边缘渐隐与滚动条
-- `#scroll` 通过滚动事件与 `ResizeObserver` 动态维护 `data-above` / `data-below`，仅在对应方向仍有未展示内容时分别启用顶部 `18px` / 底部 `24px` 边缘渐隐。
+- `#scroll` 通过滚动事件与 `ResizeObserver` 动态维护 `data-above` / `data-below`，仅在对应方向仍有未展示内容时分别启用顶部最多 `18px` / 底部最多 `24px` 边缘渐隐。选中行靠近边缘时按剩余距离扣除 6px 安全留白后收缩渐隐，键盘滚动同时留出 6px 空间。
 - `#scroll`、`#preview` 与 `.dialog-page section` 使用双端一致的 `8px` 透明轨道 + `4px` 视觉宽度的圆角悬浮滑块（常态透明、容器悬停显现）。
 
 ### 6.2 预览浮层与联网链接元数据
 - **主面板内联居中预览（`#preview`）**：居中悬浮于主面板内（`width: min(540px, calc(100% - 32px))`，`max-height: calc(100% - 48px)`，`border-radius: 14px`，`backdrop-filter: blur(30px) saturate(160%)`）；不放置底部复制/关闭按钮，双击非控件区域直接粘贴当前预览记录。
+- **主动预览**。空格和菜单开启后，移过列表不会关闭或切换预览。方向键及明确点选其他记录同步更新预览并终止旧请求。滚出可见区域、关闭窗口或按 Esc 后收起。格式化段落和纯文本使用相同正文色。
 - **图片预览**：仅图片记录支持鼠标悬停延迟预览（受 `preview.imageHoverEnabled` 与 `300 / 500 / 1000 ms` 延迟配置控制，悬停操作按钮区不触发；指针移出记录后延迟 `240ms` 收起，移入 `#preview` 保持、移出即关；滚动或面板隐藏时立即关闭）。图片预览自动按图像尺寸收缩容器（`padding: 6px`、隐藏类型 `<small>`，`.preview-image` 上限 `min(640px, calc(100vw - 48px)) × calc(100vh - 60px)`）。
 - **文本与敏感记录预览**：通过 `Space` 或右键菜单打开；支持底部的 `#preview-mode` 切换「格式化」（HTML 经 `bluemonday` 白名单清洗、RTF 解析基础字符与段落样式、纯文本转义 `<pre>`）、「原文」（受 `showOriginalPreview` 控制）与「Markdown」（`goldmark` 渲染后经 `bluemonday` 清洗）。遮盖中的敏感记录提供「按住显示原文（`#reveal`）」交互，按住左键或 `Space`/`Enter` 时仅对当前选中项发起 `?reveal=1&id=...` 瞬时显示，松开、失焦、切项或隐藏窗口立即还原并中止请求。
 - **链接元数据边界**：公开非敏感链接默认在卡片中后台抓取并缓存网页标题与站点图标（内容哈希 PNG，经 `/link-icon/{id}` 同源输出），用户可在「历史与预览」关闭联网加载；关闭后立即取消抓取队列且相关路由返回 `404`。
@@ -199,6 +205,8 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 - 录制态高亮 `--accent` 焦点环并通知原生壳（`shortcutRecord`）临时挂起全局热键，防止已注册快捷键截断录制；按住修饰键时实时展示当前修饰键帽 + `…`。
 - 按键捕获使用 `KeyboardEvent.code`（规避 macOS Option 死键与输入法干扰），仅允许 `A–Z`、`0–9`、`Space`、`F1–F12`（除 `F1–F12` 外必须带至少一个修饰键）；支持 `Esc` 取消、`Backspace`/`Delete` 或清除按钮清空、同页快捷键去重校验，并在窗口失焦、隐藏或切换语言时自动退出录制并恢复热键绑定。
 
+原生注册和配置持久化均成功后才确认新键帽。任一步失败均尝试恢复旧绑定，并在控件旁持续显示错误。内置和插件快捷键使用同一冲突校验，Windows 的 Win+V 也随录制挂起、恢复。
+
 「插件」沿用偏好设置的折叠组与快捷键录制器。目录选择使用系统文件夹面板；仅为启用且适配当前平台的命令展示执行按钮和快捷键录制器。重新扫描后局部刷新插件列表，保留当前设置页和折叠组的打开状态。
 
 ### 6.5 窗口定位、非激活焦点与生命周期
@@ -206,6 +214,7 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 - **焦点与外部点击收起**：
   - macOS：`clipboard` 与 `context-menu` 使用非激活 `VitroPasteKeyPanel`（`makeKeyWindow` 支持悬停跟踪与搜索键入而不抢占前台应用激活态）；面板可见期间注册本地 + 全局 `NSEvent` monitor，点击剪贴板家族窗体之外即收起面板及子浮窗。
   - Windows：`clipboard` 为 `WS_EX_NOACTIVATE` 非激活浮窗，常态通过 `WH_KEYBOARD_LL` 转发导航键、通过 `WH_MOUSE_LL` 监测外部点击收起，并通过 `EVENT_SYSTEM_FOREGROUND` 持续追踪最近外部应用窗口（过滤任务栏与系统壳窗口）以保证托盘呼出及右键菜单粘贴准确命中目标应用；次级窗口标题栏（避开右侧关闭按钮）与主面板左侧拖拽标/上缘留白直走原生 `HTCAPTION` 拖动，工具栏其余空白区由非模态鼠标捕获接管；打开可聚焦次级窗口时自动收起置顶主面板避免遮挡；点击或聚焦输入控件时通过 `editBegin` / `editEnd` 切换编辑态。
+- Windows 在开始写回前锁定有效的外部窗口，原生粘贴失败时重新显示面板并明确内容是否已经复制。中键按下、释放和按键状态一并转发。
 - **轻量模式**：开启 `lightweightMode` 时，除主面板外的窗口隐藏满 `idleDestroySeconds`（最小 `5s`，默认 `60s`）后自动释放（macOS 销毁窗体，Windows 释放 WebView2 控制器）。
 
 ### 6.6 安全与无障碍边界

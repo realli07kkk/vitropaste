@@ -52,7 +52,7 @@ func blurSigma(dpi float32) float32 {
 	if dpi <= 0 {
 		dpi = 1
 	}
-	return min(max(30*dpi, 24), 72)
+	return min(max(26*dpi, 24), 72)
 }
 
 // backdropPolicy 返回当前会话禁止背景采样的原因，空字符串表示允许尝试。

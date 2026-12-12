@@ -68,7 +68,7 @@ templ starIcon() {
 }
 
 templ pinIcon() {
-	<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 1 1 0 0 0 0-2H8a1 1 0 0 0 0 2 1 1 0 0 1 1 1z"></path></svg>
+	<svg viewBox="0 0 24 24" aria-hidden="true"><path class="pin-stem" d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 1 1 0 0 0 0-2H8a1 1 0 0 0 0 2 1 1 0 0 1 1 1z"></path></svg>
 }
 
 templ clipboardPage(s Screen) {
@@ -89,6 +89,7 @@ templ clipboardPage(s Screen) {
 					</button>
 				</div>
 				<input type="hidden" name="tab" value="all"/>
+				<button type="button" class="group-clear category-clear" data-action="clearCategory" hidden></button>
 				<button type="button" class="tool-icon favorite-toggle" data-action="toggleFavorites" aria-pressed="false" aria-label={ s.T("只看收藏", "Favorites only") } title={ s.T("只看收藏", "Favorites only") }>
 					@starIcon()
 				</button>
@@ -136,23 +137,27 @@ templ Rows(l List) {
 		if l.Total==0 {
 			<div class="empty">
 				if l.EmptyFilter != "" {
-                    <h1>{ l.EmptyFilter }</h1>
-                    <button type="button" data-action="clearFilters">{ l.T("清除筛选","Clear filters") }</button>
-                } else {
-                    <h1>{ l.T("没有记录","No records") }</h1>
-                    <p>{ l.T("复制内容后会出现在这里。","Copy something to add it here.") }</p>
-                }
+					<h1>{ l.EmptyFilter }</h1>
+					<button type="button" data-action="clearFilters">{ l.T("清除筛选","Clear filters") }</button>
+				} else {
+					<h1>{ l.T("没有记录","No records") }</h1>
+					<p>{ l.T("复制内容后会出现在这里。","Copy something to add it here.") }</p>
+				}
 			</div>
 		}
 		for _,c:=range l.Cards {
-			<article class="card record" tabindex="-1" data-has-note={ strconv.FormatBool(c.Note!="") } data-id={ c.ID } data-kind={ c.Kind } data-pinned={ strconv.FormatBool(c.Pinned) } data-favorite={ strconv.FormatBool(c.Favorite) } draggable="true">
+			<article class="card record" tabindex="-1" data-has-note={ strconv.FormatBool(c.Note != "") } data-id={ c.ID } data-kind={ c.Kind } data-delete={ strconv.FormatBool(c.DeleteAllowed) } data-confirm-delete={ confirmText(l.Screen, c.DeleteConfirm) } data-pinned={ strconv.FormatBool(c.Pinned) } data-favorite={ strconv.FormatBool(c.Favorite) } draggable="true">
+				<span class="record-fill" aria-hidden="true"></span>
+				<span class="record-glint" aria-hidden="true"></span>
 				<div class="record-body">
 					if c.Image != "" {
 						<div class="image-row">
 							<img class="record-image" src={ c.Image } alt={ l.T("图片缩略图", "Image thumbnail") }/>
 							<div class="image-info">
 								<strong>{ c.Title }</strong>
-								<span class="wide-detail">{ c.Subtitle }</span>
+								if l.Height >= 86 && (c.Note=="" || l.Height>=126) {
+									<span class="wide-detail">{ c.Subtitle }</span>
+								}
 								if c.Note != "" {
 									<small class="note-pill">{ c.Note }</small>
 								}
@@ -206,7 +211,7 @@ templ Rows(l List) {
 							</div>
 						</div>
 					} else {
-						<p class={ templ.KV("monospace",c.Monospace) }>{ c.Summary }</p>
+						<p class={ templ.KV("monospace", c.Monospace) }>{ c.Summary }</p>
 					}
 					if c.Context != "" {
 						<span class="wide-detail record-context">{ c.Context }</span>
@@ -232,7 +237,7 @@ templ Rows(l List) {
 							<span class="meta-time">{ c.Time }</span>
 						}
 						if c.Sensitive && !l.Config.Clipboard.Sensitive.RedactSecrets {
-							<span class="meta-lock" aria-label={ l.T("敏感记录","Sensitive record") } title={ l.T("敏感记录","Sensitive record") }>
+							<span class="meta-lock" aria-label={ l.T("敏感记录", "Sensitive record") } title={ l.T("敏感记录", "Sensitive record") }>
 								<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2.5"></rect><path d="M8.5 11V7.5a3.5 3.5 0 0 1 7 0V11"></path></svg>
 							</span>
 						}
@@ -243,17 +248,17 @@ templ Rows(l List) {
 					<div class="meta-trail">
 						<span class="status-marks">
 							if c.Pinned {
-								<span class="status-dot status-pin" aria-label={ l.T("置顶","Pinned") } title={ l.T("置顶","Pinned") }>
+								<span class="status-dot status-pin" aria-label={ l.T("置顶", "Pinned") } title={ l.T("置顶", "Pinned") }>
 									@pinIcon()
 								</span>
 							}
 							if c.Favorite {
-								<span class="status-dot status-fav" aria-label={ l.T("已收藏","Favorited") } title={ l.T("已收藏","Favorited") }>
+								<span class="status-dot status-fav" aria-label={ l.T("已收藏", "Favorited") } title={ l.T("已收藏", "Favorited") }>
 									@starIcon()
 								</span>
 							}
 						</span>
-						<div class="record-actions">
+						<div class="record-actions" inert>
 							<button type="button" class="favorite-toggle" data-action="favorite" data-value={ strconv.FormatBool(!c.Favorite) } aria-label={ l.T("收藏", "Favorite") } aria-pressed={ strconv.FormatBool(c.Favorite) } title={ favoriteHint(l.Screen, c.Favorite) }>
 								@starIcon()
 							</button>
@@ -297,25 +302,28 @@ templ PreviewContent(d Detail) {
 			{ d.Card.Meta }
 		</small>
 		if d.Card.Color!="" {
- <span class="color-swatch" data-color={ d.Card.Color }></span>
- }
- if d.Card.Image!="" {
+			<span class="color-swatch" data-color={ d.Card.Color }></span>
+		}
+		if d.Card.Image!="" {
 			<img class="preview-image" src={ d.Card.Image } alt={ d.T("图片预览", "Image preview") }/>
 		} else {
 			<div class="rich">
 				@templ.Raw(d.Body)
 			</div>
 		}
+		if !d.Masked && d.Card.Image != "" && d.Card.Note != "" {
+			<p class="preview-note">{ d.Card.Note }</p>
+		}
 		if d.Masked {
- <button id="reveal" data-id={ d.Card.ID }>{ d.T("按住显示原文","Hold to reveal") }</button>
- } else if d.Card.Kind=="text" {
+			<button id="reveal" data-id={ d.Card.ID }>{ d.T("按住显示原文","Hold to reveal") }</button>
+		} else if d.Card.Kind=="text" {
 			<select id="preview-mode" aria-label={ d.T("预览方式", "Preview mode") }>
 				for _,o:=range []Choice{{"formatted",d.T("格式化","Formatted")},{"source",d.T("原文","Source")},{"markdown","Markdown"}} {
 					if o.Value!="source" || d.Config.Clipboard.Content.ShowOriginalPreview {
- <option value={ o.Value } selected?={ d.Mode==o.Value }>
-						{ o.Label }
-					</option>
- }
+						<option value={ o.Value } selected?={ d.Mode==o.Value }>
+							{ o.Label }
+						</option>
+					}
 				}
 			</select>
 		}
@@ -345,14 +353,16 @@ templ menu(d Detail, sub bool) {
 			<button data-action="copy">
 				{ d.T("复制","Copy") }
 			</button>
-			<button data-action="copy" data-plain="true">
-				{ d.T("复制为纯文本或路径","Copy as text or path") }
-			</button>
+			if d.Card.Kind == "text" {
+				<button data-action="copy" data-plain="true">{ d.T("复制为纯文本","Copy as plain text") }</button>
+			} else if d.Card.Kind == "files" {
+				<button data-action="copy" data-plain="true">{ d.T("复制路径","Copy paths") }</button>
+			}
 			<button data-action="favorite" data-value={ strconv.FormatBool(!d.Card.Favorite) }>
-				{ d.T("切换收藏","Toggle favorite") }
+				{ favoriteHint(d.Screen,d.Card.Favorite) }
 			</button>
 			<button data-action="pin" data-value={ strconv.FormatBool(!d.Card.Pinned) }>
-				{ d.T("切换置顶","Toggle pin") }
+				{ pinHint(d.Screen,d.Card.Pinned) }
 			</button>
 			<button data-action="window" data-window={ string(shell.ContextSubmenu) }>{ d.T("移至分组","Move to group") } ›</button>
 			if d.Card.Kind=="image" {
@@ -367,18 +377,16 @@ templ menu(d Detail, sub bool) {
 			if d.Card.Kind=="files"||d.Card.Kind=="image"||d.Card.SubKind=="path" {
 				<button data-action="reveal">{ d.T("显示所在位置","Reveal file") }</button>
 			}
-			<button data-action="editNote">
-				{ d.T("编辑备注","Edit note") }
-			</button>
-			<textarea id="note" hidden>
-				{ d.Card.Note }
-			</textarea>
-			<button data-action="note" hidden>
-				{ d.T("保存备注","Save note") }
-			</button>
-			<button data-action="delete" data-confirm={ d.T("删除这条记录？", "Delete this record?") }>
-				{ d.T("删除","Delete") }
-			</button>
+			if d.Masked {
+				<button disabled>{ d.T("解除敏感遮盖后可编辑备注","Unmask to edit notes") }</button>
+			} else {
+				<button data-action="editNote">{ d.T("编辑备注","Edit note") }</button>
+				<textarea id="note" hidden>{ d.Card.Note }</textarea>
+				<button data-action="note" hidden>{ d.T("保存备注","Save note") }</button>
+			}
+			if d.Card.DeleteAllowed {
+				<button data-action="delete" data-confirm={ confirmText(d.Screen, d.Card.DeleteConfirm) }>{ d.T("删除","Delete") }</button>
+			}
 		}
 	</nav>
 }
@@ -389,7 +397,7 @@ templ Menu(d Detail, sub bool) {
 
 templ field(s Screen, f Field) {
 	if f.Type == "shortcut" {
-		<div class="field">
+		<div class="field shortcut-field">
 			<span>
 				{ f.Label }
 			</span>
@@ -401,6 +409,7 @@ templ field(s Screen, f Field) {
 					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5"></path></svg>
 				</button>
 			</div>
+			<small class="shortcut-error" role="status"></small>
 		</div>
 	} else {
 		<label class="field">
@@ -430,7 +439,8 @@ templ field(s Screen, f Field) {
 }
 
 templ PluginSettings(s Screen) {
-	<label>{ s.T("本地插件目录", "Local plugin directory") }
+	<label>
+		{ s.T("本地插件目录", "Local plugin directory") }
 		<input id="pluginFolder" value={ s.Plugins.Directory } readonly/>
 	</label>
 	<button type="button" data-action="choose" data-mode="folder" data-field="pluginFolder">{ s.T("选择目录","Choose folder") }</button>
@@ -451,13 +461,13 @@ templ PluginSettings(s Screen) {
 			} else if s.Plugins.Enabled[p.ID] {
 				<button data-action="pluginDisable">{ s.T("停用","Disable") }</button>
 				for _,c:=range p.Commands {
-					<div data-id={ p.ID+"/"+c.ID }>
+					<div data-id={ p.ID + "/" + c.ID }>
 						<button data-action="pluginRun">{ c.Title }</button>
-						@field(s,Field{Path:"plugin/"+p.ID+"/"+c.ID,Type:"shortcut",Label:c.Title+" · "+s.T("快捷键","Shortcut"),Value:s.Plugins.Shortcuts[p.ID+"/"+c.ID]})
+						@field(s, Field{Path: "plugin/" + p.ID + "/" + c.ID, Type: "shortcut", Label: c.Title + " · " + s.T("快捷键", "Shortcut"), Value: s.Plugins.Shortcuts[p.ID+"/"+c.ID]})
 					</div>
 				}
 			} else {
-				<button data-action="pluginEnable" data-confirm={ s.T("启用后，此插件将以当前账户权限运行。信任此插件及其更新？","This plugin will run with your account privileges. Trust this plugin and its updates?") }>{ s.T("启用","Enable") }</button>
+				<button data-action="pluginEnable" data-confirm={ s.T("启用后，此插件将以当前账户权限运行。信任此插件及其更新？", "This plugin will run with your account privileges. Trust this plugin and its updates?") }>{ s.T("启用","Enable") }</button>
 			}
 		</div>
 	}
@@ -477,7 +487,21 @@ templ preferences(s Screen) {
 						{ group.Title }
 					</summary>
 					for _,f:=range group.Fields {
+						if f.Path == "clipboard.display.textMaxLines" {
+							<label class="field">
+								<span>{ s.T("列表密度","List density") }</span>
+								<select id="density">
+									<option value="2">{ s.T("紧凑 · 2 行","Compact · 2 lines") }</option>
+									<option value="3">{ s.T("标准 · 3 行","Standard · 3 lines") }</option>
+									<option value="4">{ s.T("宽松 · 4 行","Spacious · 4 lines") }</option>
+									<option value="custom">{ s.T("自定义","Custom") }</option>
+								</select>
+							</label>
+						}
 						@field(s, f)
+						if f.Path=="clipboard.window.selectCategoryOnOpen" {
+							<small id="range-hint" hidden>{ s.T("收藏范围优先，退出收藏后应用此类别。","Favorites take priority. This category applies when you leave Favorites.") }</small>
+						}
 					}
 				</details>
 			}
@@ -486,6 +510,7 @@ templ preferences(s Screen) {
 					<summary>Windows</summary>
 					@field(s, Field{Path: "general.runAsAdmin", Label: s.T("以管理员身份启动", "Launch as administrator"), Type: "checkbox", Value: strconv.FormatBool(s.Config.General.RunAsAdmin)})
 					@field(s, Field{Path: "shortcuts.winV", Label: "Win + V", Type: "checkbox", Value: strconv.FormatBool(s.Config.Shortcuts.WinV)})
+					<small class="shortcut-error" id="winv-error" role="status"></small>
 				</details>
 			}
 			<details>
@@ -527,8 +552,8 @@ templ preferences(s Screen) {
 			<details>
 				<summary>{ s.T("采集优先级与快捷操作","Capture priority & quick actions") }</summary>
 				<label>{ s.T("采集顺序（每行一种，靠前优先）","Capture priority (one format per line)") }<textarea data-setting="clipboard.capture.order" data-list="true">{ strings.Join(s.Config.Clipboard.Capture.Order,"\n") }</textarea></label>
-				<label>{ s.T("其他常驻按钮（每行一个动作）","Other visible actions (one per line)") }<textarea data-setting="clipboard.content.itemActions" data-list="true">{ strings.Join(s.Config.Clipboard.Content.ItemActions,"\n") }</textarea></label>
-				<label>{ s.T("动作顺序","Action order") }<textarea data-setting="clipboard.content.itemActionOrder" data-list="true">{ strings.Join(s.Config.Clipboard.Content.ItemActionOrder,"\n") }</textarea></label>
+				<label>{ s.T("其他操作（每行一个，收藏固定在首位）","Other actions (one per line, favorite always first)") }<textarea data-setting="clipboard.content.itemActions" data-list="true">{ strings.Join(configurableActions(s.Config.Clipboard.Content.ItemActions),"\n") }</textarea></label>
+				<label>{ s.T("动作顺序","Action order") }<textarea data-setting="clipboard.content.itemActionOrder" data-list="true">{ strings.Join(configurableActions(s.Config.Clipboard.Content.ItemActionOrder),"\n") }</textarea></label>
 			</details>
 			<details id="backup-tools" open?={ s.BackupPath!="" }>
 				<summary>
