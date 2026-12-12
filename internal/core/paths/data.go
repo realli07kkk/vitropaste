@@ -20,7 +20,11 @@ var Environment = "dev"
 
 const identityFile = ".vitropaste-storage.json"
 
-type Layout struct{ Anchor, Root, Environment string }
+type Layout struct {
+	Anchor, Root, Environment string
+	// 自定义磁盘暂不可用时保留原位置，避免将回退目录写成新的永久设置。
+	OfflineRoot string
+}
 
 func (l Layout) Database() string  { return filepath.Join(l.Root, "db", "clipboard.db") }
 func (l Layout) Resources() string { return filepath.Join(l.Root, "resources") }
@@ -70,6 +74,9 @@ func Resolve(base, environment string) (Layout, error) {
 				l.Root = root
 				return l, nil
 			}
+			l.OfflineRoot = root
+			slog.Warn("custom storage temporarily unavailable", "root", root)
+			return l, nil
 		}
 		slog.Warn("invalid storage location, using default", "anchor", anchor)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -114,6 +121,6 @@ func (l Layout) Activate(root string) (Layout, error) {
 	if err := l.save(root); err != nil {
 		return l, err
 	}
-	l.Root = root
+	l.Root, l.OfflineRoot = root, ""
 	return l, nil
 }

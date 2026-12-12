@@ -80,11 +80,15 @@ func exportPayload(ctx context.Context, l paths.Layout, db *storage.Store, confi
 	}
 	counts, err := s.Counts(ctx)
 	icons, thumbs, resourceErr := s.ReferencedLinkFiles(ctx)
+	refs, imageErr := s.ImageResources(ctx)
 	closeErr := s.Close()
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(resourceErr, closeErr); err != nil {
+	if err := errors.Join(resourceErr, imageErr, closeErr); err != nil {
+		return err
+	}
+	if err = refs.CheckOriginals(l.Resources()); err != nil {
 		return err
 	}
 	platform := runtime.GOOS
@@ -147,14 +151,26 @@ func exportPayload(ctx context.Context, l paths.Layout, db *storage.Store, confi
 			return err
 		}
 		rel = filepath.ToSlash(rel)
+		if !refs.Includes(rel) {
+			return nil
+		}
 		dir, file, _ := strings.Cut(rel, "/")
 		if (dir == "link-icons" && !icons[file]) || (dir == "link-thumbs" && !thumbs[file]) {
 			return nil
 		}
-		return addFile("resources/"+rel, local)
+		if err := addFile("resources/"+rel, local); err != nil {
+			return err
+		}
+		delete(refs, rel)
+		return nil
 	})
 	if err != nil {
 		return err
+	}
+	for rel := range refs {
+		if strings.HasPrefix(rel, "clipboard-images/origin/") {
+			return errors.New("备份期间图片已被删除，请重试")
+		}
 	}
 	w, err = z.Create("manifest.json")
 	if err != nil {
@@ -245,5 +261,36 @@ func extractZip(ctx context.Context, z *zip.Reader, tmp string) error {
 	if _, err = settings.Document(raw, ""); err != nil {
 		return err
 	}
-	return storage.PrepareStaged(ctx, filepath.Join(tmp, "db", "clipboard.db"))
+	layout := paths.Layout{Root: tmp}
+	if err = storage.PrepareStaged(ctx, layout.Database()); err != nil {
+		return err
+	}
+	s, err := storage.Open(ctx, layout.Database())
+	if err != nil {
+		return err
+	}
+	refs, err := s.ImageResources(ctx)
+	if err = errors.Join(err, s.Close()); err != nil {
+		return err
+	}
+	if err = refs.CheckOriginals(layout.Resources()); err != nil {
+		return err
+	}
+	// 兼容旧包中多带的无引用截图，解包目录是本次新建的私有暂存目录。
+	return filepath.WalkDir(filepath.Join(layout.Resources(), "clipboard-images"), func(path string, d fs.DirEntry, err error) error {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(layout.Resources(), path)
+		if err != nil {
+			return err
+		}
+		if !refs.Includes(rel) {
+			return os.Remove(path)
+		}
+		return nil
+	})
 }

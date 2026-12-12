@@ -95,8 +95,9 @@ func (s *Session) Apply(ctx context.Context, label shell.WindowLabel, m shell.Me
 			s.cancelVision("", -1)
 			_, err := s.Library.Import(ctx, m.Path, m.Password, m.Mode == "merge")
 			if err == nil {
-				s.PendingBackup = ""
 				s.Select("")
+				s.cleanupNeeded.Store(true)
+				s.cacheDirty.Store(true)
 			}
 			result.Changed = true
 			result.Settings = true
@@ -151,12 +152,18 @@ func (s *Session) Apply(ctx context.Context, label shell.WindowLabel, m shell.Me
 			return result, err
 		}
 		result.Changed = true
+		s.cleanupNeeded.Store(true)
+		s.cacheDirty.Store(true)
 		result.Notice = fmt.Sprintf("Imported %d · Skipped %d", r.Imported, r.Skipped)
 		return result, nil
 	case "pause":
 		s.Pause(!s.Paused())
 		result.Changed = true
 		return result, nil
+	}
+	if m.Action == "delete" || m.Action == "clear" {
+		s.mu.Lock()
+		defer s.mu.Unlock()
 	}
 	err := s.Library.With(func(d *library.Data) error {
 		st := d.Store
@@ -210,9 +217,18 @@ func (s *Session) Apply(ctx context.Context, label shell.WindowLabel, m shell.Me
 				return errors.New("delete requires confirmation")
 			}
 			s.cancelVision(i.ID, -1)
+			var keys []string
+			if i.Kind == clipboard.Files || i.Kind == clipboard.Image {
+				s.vision.files.Lock()
+				defer s.vision.files.Unlock()
+				keys, err = st.TrackedImages(ctx, i.ID)
+				if err != nil {
+					return err
+				}
+			}
 			r, err := st.DeleteItem(ctx, i.ID)
 			if err == nil && (i.Kind == clipboard.Files || i.Kind == clipboard.Image) {
-				err = errors.Join(removeImages(d, r), s.cleanVision(ctx, d))
+				err = errors.Join(removeImages(d, r), discardThumbnails(ctx, d, keys))
 			}
 			return err
 		default:
@@ -220,6 +236,9 @@ func (s *Session) Apply(ctx context.Context, label shell.WindowLabel, m shell.Me
 		}
 	})
 	result.Changed = err == nil
+	if err == nil && (m.Action == "favorite" || m.Action == "pin") && s.Settings().Clipboard.History.MaxCount > 0 {
+		s.cleanupNeeded.Store(true)
+	}
 	return result, err
 }
 func optional(s string) *string {
@@ -244,4 +263,13 @@ func removeImages(d *library.Data, r storage.CleanupResult) error {
 		}
 	}
 	return nil
+}
+
+// 仅处理入库失败的单个候选，仍有旧记录引用的原图必须保留。
+func discardUnreferenced(d *library.Data, name string) error {
+	live, err := d.Store.ImageReferenced(context.Background(), name)
+	if live || err != nil {
+		return err
+	}
+	return removeImages(d, storage.CleanupResult{ImageFiles: []string{name}})
 }

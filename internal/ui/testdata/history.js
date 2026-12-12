@@ -18,6 +18,7 @@ async page => {
   const first=await picked();
   const aiButton = row(0).locator(".record-actions .vision-button");
   check(await aiButton.getAttribute("data-action")==="visionManage","existing description");
+  await page.waitForFunction(()=>!document.querySelector(".htmx-settling"));
   await aiButton.click();
   await page.locator("#preview .vision-text").waitFor();
   await page.screenshot({path:"vision.png"});
@@ -25,6 +26,10 @@ async page => {
   await page.locator(".vision-editor textarea").fill("新的描述");
   await page.locator('[data-action=visionEdit]').click();
   check(await page.evaluate(()=>sent.some(m=>m.action==="visionEdit"&&m.index===0&&m.value==="新的描述")),"edit image description");
+  await page.evaluate(()=>{
+    const edit=sent.findLast(m=>m.action==="visionEdit");
+    window.dispatchEvent(new CustomEvent("vitropaste",{detail:{name:"visionEditResult",payload:{RequestID:edit.requestID}}}));
+  });
   await page.locator("#preview [data-action=visionRemove]").click();
   check(await page.evaluate(()=>sent.some(m=>m.action==="visionRemove"&&m.index===0)),"remove description");
   await page.keyboard.press("Escape");
@@ -157,6 +162,9 @@ async page => {
   check((await events()).at(-1)===fileID,"pasted a different file");
   await page.keyboard.press("ArrowDown");
   await page.locator("#preview pre").filter({hasText:"已移走.JPG"}).waitFor();
+  await page.locator("#preview .preview-image").waitFor({state:"detached"});
+  check((await page.locator("#preview .vision-text").textContent())==="离线描述","lost offline description");
+  check(await page.locator("#preview [data-action=visionRemove]").isVisible(),"cannot remove offline description");
   await page.keyboard.press("ArrowDown");
   await page.locator("#preview pre").filter({hasText:"说明.txt"}).waitFor();
   await waitForImage("#preview .preview-image");
@@ -173,6 +181,14 @@ async page => {
   await page.locator("#vision-form [name=password]").fill("test-test-test");
   await page.locator("#vision-form [data-action=visionTest]").click();
   check(await page.evaluate(()=>sent.some(m=>m.action==="visionTest" && m.patch.api==="responses"&&m.password==="test-test-test" && m.patch.enabled)),"vision connection test");
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent("vitropaste",{detail:{name:"notice",payload:"插件消息"}})));
+  check(await page.locator("[data-action=visionTest]").isDisabled(),"plugin interrupted test");
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent("vitropaste",{detail:{name:"visionChanged",payload:{Notice:"ok",RequestID:sent.findLast(x=>x.action==="visionTest").requestID}}})));
+  check(!(await page.locator("[data-action=visionTest]").isDisabled()),"connection test did not finish");
+  await page.locator("#vision-form [data-action=visionTest]").click();
+  await page.locator("#vision-form [name=model]").fill("different");
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent("vitropaste",{detail:{name:"visionChanged",payload:{Notice:"obsolete",RequestID:sent.findLast(x=>x.action==="visionTest").requestID}}})));
+  check(!(await page.locator("#vision-status").textContent()).includes("obsolete"),"old test result applied to a new configuration");
   await page.locator("#vision-form [type=submit]").click();
   check(await page.evaluate(()=>sent.some(m=>m.action==="visionSave" && m.patch.api==="responses"&&m.patch.paste==="sequence")),"vision config");
   await page.screenshot({path:"vision-settings.png"});
@@ -189,6 +205,10 @@ async page => {
   check(!(await cap.textContent()).includes("Q"),"premature hotkey confirmation");
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent("vitropaste",{detail:{name:"shortcutStatus",payload:{"shortcuts.openClipboard":{value:"Alt+C",error:"occupied"}}}})));
   check(await page.locator(".shortcut-error").first().textContent()==="occupied","registration status");
+  for (const busy of [true,false]) {
+    await page.evaluate(payload=>window.dispatchEvent(new CustomEvent("vitropaste",{detail:{name:"transferBusy",payload}})),busy);
+    check(await page.locator("#exportPath").isDisabled()===busy && await page.locator("#importPath").isDisabled()===busy,"transfer controls");
+  }
   check(!errors.length,"browser exceptions");
   return "history checks passed";
 }

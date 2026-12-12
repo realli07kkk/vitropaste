@@ -100,6 +100,16 @@ func TestPrivatePasteboard(t *testing.T) {
 				}
 			}
 		}
+		for _, v := range []platform.Payload{payload, {Kind: clipboard.Files, Files: []clipboard.File{{Path: file}}}, {Kind: clipboard.Image, PNG: png}} {
+			v.Concealed = true
+			if err := board.Write(v); err != nil {
+				t.Fatal(err)
+			}
+			got, err := board.Read(cfg)
+			if err != nil || !got.Concealed || got.Kind != v.Kind {
+				t.Fatal("隐藏标记或表示丢失", got, err)
+			}
+		}
 		input, err := NewInput()
 		if err != nil {
 			t.Fatal(err)

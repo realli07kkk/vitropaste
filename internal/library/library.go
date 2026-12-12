@@ -2,6 +2,7 @@
 package library
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -102,15 +103,15 @@ func (b *Library) Close() error {
 	return err
 }
 func (b *Library) Export(ctx context.Context, dest, password, version string) (string, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	b.mu.RLock()
+	defer b.mu.RUnlock()
 	d := b.current
 	if d == nil {
 		return "", errors.New("library closed")
 	}
 	return backup.Export(ctx, d.Layout, d.Store, d.Settings.JSON(), dest, password, version)
 }
-func clone(ctx context.Context, d *Data, target string, parts []string) error {
+func clone(ctx context.Context, d *Data, target string, parts []string, merge bool) error {
 	for _, p := range parts {
 		dst := filepath.Join(target, p)
 		if p == "db" {
@@ -120,25 +121,50 @@ func clone(ctx context.Context, d *Data, target string, parts []string) error {
 			if err := d.Store.SnapshotTo(ctx, filepath.Join(dst, "clipboard.db")); err != nil {
 				return err
 			}
-		} else if err := copyTree(filepath.Join(d.Layout.Root, p), dst, false); err != nil {
+		} else if err := copySelected(filepath.Join(d.Layout.Root, p), dst, copyOptions{link: merge && p == "resources"}); err != nil {
 			return err
 		}
 	}
 	return atomicfile.Write(filepath.Join(target, "config", "settings.json"), func(w io.Writer) error { _, err := w.Write(d.Settings.JSON()); return err })
 }
 func (b *Library) Import(ctx context.Context, file, password string, merge bool) (storage.MergeResult, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	d := b.current
-	if d == nil {
-		return storage.MergeResult{}, errors.New("library closed")
+	// 解密、解压和校验暂存库不需要独占当前历史库。
+	var root string
+	var generation uint64
+	var revision [2]int64
+	var config []byte
+	if err := b.With(func(d *Data) error {
+		root, generation = d.Layout.Root, d.Generation
+		if !merge {
+			config = d.Settings.JSON()
+			var err error
+			revision, err = d.Store.Revision(ctx)
+			return err
+		}
+		return nil
+	}); err != nil {
+		return storage.MergeResult{}, err
 	}
-	root := d.Layout.Root
 	incoming, err := backup.Extract(ctx, file, password, root)
 	if err != nil {
 		return storage.MergeResult{}, err
 	}
 	defer os.RemoveAll(incoming)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	d := b.current
+	if d == nil || d.Generation != generation {
+		return storage.MergeResult{}, errors.New("数据目录已切换，请重新导入")
+	}
+	if !merge {
+		latest, err := d.Store.Revision(ctx)
+		if err != nil {
+			return storage.MergeResult{}, err
+		}
+		if revision != latest || !bytes.Equal(config, d.Settings.JSON()) {
+			return storage.MergeResult{}, errors.New("导入期间历史或设置已更新，已取消覆盖。请确认后重试，或选择合并")
+		}
+	}
 	return b.installImport(ctx, d, incoming, merge, false)
 }
 func (b *Library) installImport(ctx context.Context, d *Data, incoming string, merge, legacy bool) (storage.MergeResult, error) {
@@ -152,7 +178,7 @@ func (b *Library) installImport(ctx context.Context, d *Data, incoming string, m
 	parts := dataParts[:3]
 	var result storage.MergeResult
 	if merge {
-		if err = clone(ctx, d, next, parts); err != nil {
+		if err = clone(ctx, d, next, parts, true); err != nil {
 			return result, err
 		}
 		s, err := storage.Open(ctx, filepath.Join(next, "db", "clipboard.db"))
@@ -160,14 +186,15 @@ func (b *Library) installImport(ctx context.Context, d *Data, incoming string, m
 			return result, err
 		}
 		result, err = s.MergeStaged(ctx, filepath.Join(incoming, "db", "clipboard.db"))
-		closeErr := s.Close()
+		refs, refErr := s.ImageResources(ctx)
+		closeErr := errors.Join(refErr, s.Close())
 		if err != nil {
 			return storage.MergeResult{}, err
 		}
 		if closeErr != nil {
 			return storage.MergeResult{}, closeErr
 		}
-		if err = copyTree(filepath.Join(incoming, "resources"), filepath.Join(next, "resources"), true); err != nil {
+		if err = copySelected(filepath.Join(incoming, "resources"), filepath.Join(next, "resources"), copyOptions{merge: true, link: true, images: refs}); err != nil {
 			return storage.MergeResult{}, err
 		}
 		if legacy {
@@ -183,7 +210,11 @@ func (b *Library) installImport(ctx context.Context, d *Data, incoming string, m
 				return storage.MergeResult{}, err
 			}
 		}
+		if err = storage.PrepareStaged(ctx, filepath.Join(next, "db", "clipboard.db")); err != nil {
+			return result, err
+		}
 	} else {
+		// 覆盖包在 Extract 中已经完整校验，锁内只切换目录。
 		if err = os.Rename(incoming, next); err != nil {
 			return result, err
 		}
@@ -210,6 +241,13 @@ func (b *Library) Move(ctx context.Context, target string) error {
 	old := d.Layout
 	target = filepath.Clean(target)
 	if target == old.Root {
+		if old.OfflineRoot != "" && target == old.Anchor {
+			l, err := old.Activate(target)
+			if err == nil {
+				d.Layout = l
+			}
+			return err
+		}
 		return nil
 	}
 	if !filepath.IsAbs(target) {
@@ -238,16 +276,27 @@ func (b *Library) Move(ctx context.Context, target string) error {
 	if err = recoverSwap(target); err != nil {
 		return err
 	}
+	// 环境标识只说明归属，不能授权以当前库覆盖已有数据库。
+	for _, part := range dataParts {
+		if _, err = os.Lstat(filepath.Join(target, part)); err == nil {
+			return fmt.Errorf("目标已有历史库，已取消迁移。请先备份并合并，或重新连接原目录：%s", target)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
 	work, err := os.MkdirTemp(target, ".vitropaste-swap-*")
 	if err != nil {
 		return err
 	}
 	defer discardStage(target, work)
-	if err = clone(ctx, d, filepath.Join(work, "next"), dataParts); err != nil {
+	if err = clone(ctx, d, filepath.Join(work, "next"), dataParts, false); err != nil {
+		return err
+	}
+	if err := storage.PrepareStaged(ctx, filepath.Join(work, "next", "db", "clipboard.db")); err != nil {
 		return err
 	}
 	l := old
-	l.Root = target
+	l.Root, l.OfflineRoot = target, ""
 	if err = b.swap(ctx, l, work, dataParts); err != nil {
 		return err
 	}
@@ -259,9 +308,6 @@ func (b *Library) Move(ctx context.Context, target string) error {
 	return nil
 }
 func (b *Library) swap(ctx context.Context, l paths.Layout, work string, parts []string) error {
-	if err := storage.PrepareStaged(ctx, filepath.Join(work, "next", "db", "clipboard.db")); err != nil {
-		return err
-	}
 	old := b.current
 	moving := old.Layout.Root != l.Root
 	b.stopBackfill()
@@ -344,7 +390,18 @@ func (b *Library) ImportLegacy(ctx context.Context, file, mode string) (storage.
 		return storage.MergeResult{}, err
 	}
 	if src != "" {
-		if err = copyTree(src, filepath.Join(stage, "resources"), false); err != nil {
+		staged, err := storage.Open(ctx, filepath.Join(stage, "db", "clipboard.db"))
+		if err != nil {
+			return storage.MergeResult{}, err
+		}
+		refs, err := staged.ImageResources(ctx)
+		if err = errors.Join(err, staged.Close()); err != nil {
+			return storage.MergeResult{}, err
+		}
+		if err = refs.CheckOriginals(src); err != nil {
+			return storage.MergeResult{}, err
+		}
+		if err = copySelected(src, filepath.Join(stage, "resources"), copyOptions{images: refs}); err != nil {
 			return storage.MergeResult{}, err
 		}
 	}

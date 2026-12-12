@@ -23,7 +23,7 @@ type historyFiles struct {
 }
 
 func itemFiles(item storage.Item) historyFiles {
-	files := historyFiles{id: item.ID, platform: item.Platform, paths: strings.Split(item.Content, "\n")}
+	files := historyFiles{id: item.ID, platform: item.Platform, paths: clipboard.FilePaths(item.Content)}
 	if item.FileTypes != nil {
 		files.types = strings.Split(*item.FileTypes, ",")
 	}

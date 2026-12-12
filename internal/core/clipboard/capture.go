@@ -3,6 +3,7 @@ package clipboard
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 
@@ -106,15 +107,30 @@ type File struct {
 	Directory bool
 }
 
+// 常规文件继续沿用旧版换行分隔，文件名本身含换行时才使用带版本的数组。
+const fileListPrefix = "vitropaste-files-v1:"
+
+func FilePaths(content string) []string {
+	if encoded, ok := strings.CutPrefix(content, fileListPrefix); ok {
+		var paths []string
+		if json.Unmarshal([]byte(encoded), &paths) == nil && len(paths) > 0 {
+			return paths
+		}
+	}
+	return strings.Split(content, "\n")
+}
+
 func PrepareFiles(files []File) (Entry, bool) {
 	if len(files) == 0 {
 		return Entry{}, false
 	}
 	var paths, names, kinds []string
+	encode := false
 	for _, f := range files {
 		if strings.TrimSpace(f.Path) == "" {
 			return Entry{}, false
 		}
+		encode = encode || strings.ContainsAny(f.Path, "\r\n") || strings.HasPrefix(f.Path, fileListPrefix)
 		paths = append(paths, f.Path)
 		names = append(names, filepath.Base(f.Path))
 		kind := "f"
@@ -124,5 +140,10 @@ func PrepareFiles(files []File) (Entry, bool) {
 		kinds = append(kinds, kind)
 	}
 	text, types := strings.Join(names, "\n"), strings.Join(kinds, ",")
-	return Entry{Kind: Files, Content: strings.Join(paths, "\n"), SearchText: &text, FileTypes: &types}, true
+	content := strings.Join(paths, "\n")
+	if encode {
+		data, _ := json.Marshal(paths)
+		content = fileListPrefix + string(data)
+	}
+	return Entry{Kind: Files, Content: content, SearchText: &text, FileTypes: &types}, true
 }

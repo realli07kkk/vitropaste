@@ -103,3 +103,18 @@ func TestCodeAndRichSemantics(t *testing.T) {
 		}
 	}
 }
+
+func TestWritebackSequenceSurvivesModalWindow(t *testing.T) {
+	var g WritebackGuard
+	g.SuppressWrite(10, Text, "same")
+	g.pending[0].expires = time.Now().Add(-time.Minute)
+	if !g.ConsumeWrite(10, Text, "same") {
+		t.Fatal("延迟回调重复入库")
+	}
+	for i := range 1000 {
+		g.SuppressWrite(uint64(i+1), Text, "same")
+	}
+	if len(g.pending) > 4 || g.ConsumeWrite(1001, Text, "same") {
+		t.Fatal("未按序列淘汰")
+	}
+}

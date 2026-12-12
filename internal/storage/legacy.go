@@ -18,7 +18,7 @@ import (
 	"github.com/realli07kkk/vitropaste/internal/core/settings"
 )
 
-func openLegacy(path string) (*sql.DB, error) {
+func openReadOnly(path string) (*sql.DB, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -89,7 +89,7 @@ func FindLegacy(ctx context.Context, env string) (string, error) {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		db, err := openLegacy(p)
+		db, err := openReadOnly(p)
 		if err != nil {
 			continue
 		}
@@ -112,7 +112,7 @@ func StageLegacy(ctx context.Context, file, root, mode string, cfg settings.Sett
 	if mode != "all" && mode != "normal" && mode != "favorite" {
 		return "", errors.New("invalid import selection")
 	}
-	source, err := openLegacy(file)
+	source, err := openReadOnly(file)
 	if err != nil {
 		return "", err
 	}

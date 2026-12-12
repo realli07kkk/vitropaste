@@ -3,17 +3,24 @@ package desktop
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
-	"github.com/realli07kkk/vitropaste/internal/core/clipboard"
-	"github.com/realli07kkk/vitropaste/internal/core/paths"
-	"github.com/realli07kkk/vitropaste/internal/core/settings"
-	"github.com/realli07kkk/vitropaste/internal/library"
-	"github.com/realli07kkk/vitropaste/internal/platform"
-	"github.com/realli07kkk/vitropaste/internal/storage"
 	"image"
 	"image/png"
 	"os"
+	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/realli07kkk/vitropaste/internal/core/clipboard"
+	"github.com/realli07kkk/vitropaste/internal/core/paths"
+	"github.com/realli07kkk/vitropaste/internal/core/settings"
+	"github.com/realli07kkk/vitropaste/internal/instance"
+	"github.com/realli07kkk/vitropaste/internal/library"
+	"github.com/realli07kkk/vitropaste/internal/platform"
+	"github.com/realli07kkk/vitropaste/internal/shell"
+	"github.com/realli07kkk/vitropaste/internal/storage"
 )
 
 type fakeBoard struct {
@@ -165,4 +172,267 @@ func TestCapturePipeline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func testSession(t *testing.T) (*Session, *fakeBoard, paths.Layout) {
+	t.Helper()
+	l, err := paths.Resolve(t.TempDir(), "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := library.Open(t.Context(), l, "zh-CN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { lib.Close() })
+	s := NewSession(lib, nil, instance.Request{})
+	s.playCopySound = func() {}
+	return s, &fakeBoard{seq: 42, origin: storage.Origin{Platform: "macos"}}, l
+}
+
+func TestOwnImageDeletedBeforeNotification(t *testing.T) {
+	s, b, l := testSession(t)
+	ctx := t.Context()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	b.p = platform.Payload{Kind: clipboard.Image, PNG: buf.Bytes()}
+	r, err := s.Capture(ctx, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Write(ctx, b, r.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Apply(ctx, shell.Clipboard, shell.Message{Action: "delete", ID: r.ID, Confirmed: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Capture(ctx, b); err != nil || got.ID != "" {
+		t.Fatal(got, err)
+	}
+	path, _ := clipboard.ImagePath(l.Resources(), clipboard.PNGName(buf.Bytes()), false)
+	if _, err = os.Stat(path); !os.IsNotExist(err) {
+		t.Error("迟到的通知重新创建原图", err)
+	}
+	b.seq++
+	if got, err := s.Capture(ctx, b); err != nil || got.ID == "" {
+		t.Fatal("吞掉了外部复制", got, err)
+	}
+}
+
+func TestReusePolicyAndFileNames(t *testing.T) {
+	s, b, _ := testSession(t)
+	ctx := t.Context()
+	if _, err := s.Apply(ctx, shell.Preference, shell.Message{Action: "settings", Patch: []byte(`{"clipboard":{"content":{"updateOnReuse":false}}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "one\nname.txt")
+	b.p = platform.Payload{Kind: clipboard.Files, Files: []clipboard.File{{Path: path}}, Concealed: true}
+	r, err := s.Capture(ctx, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Write(ctx, b, r.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if !b.p.Concealed || len(b.p.Files) != 1 || b.p.Files[0].Path != path {
+		t.Errorf("写回失真 %+v", b.p)
+	}
+	if err = s.Write(ctx, b, r.ID, true); err != nil || b.p.Text.Plain != path || !b.p.Concealed {
+		t.Error(b.p, err)
+	}
+	if err = s.Library.With(func(d *library.Data) error {
+		i, err := d.Store.Item(ctx, r.ID)
+		if i.UseCount != 3 || i.CreatedAt != i.UpdatedAt {
+			t.Error(i.UseCount, i.CreatedAt, i.UpdatedAt)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClipboardMonitor(t *testing.T) {
+	s, b, _ := testSession(t)
+	plays := 0
+	s.playCopySound = func() { plays++ }
+	b.p = platform.Payload{Kind: clipboard.Text, Text: clipboard.TextPayload{Plain: "before"}}
+	s.StartClipboard(b)
+	now := time.Now()
+	b.fail = 4
+	for n := range 4 {
+		changed, delay, err := s.PollClipboard(b, now)
+		if changed || delay <= 0 || err != nil || b.reads != n+1 {
+			t.Fatal(changed, delay, err, b.reads)
+		}
+		now = now.Add(delay)
+	}
+	if ok, _, err := s.PollClipboard(b, now); !ok || err != nil || plays != 0 {
+		t.Fatal(ok, err, plays)
+	}
+	if ok, _, _ := s.PollClipboard(b, now); ok || b.reads != 5 {
+		t.Fatal("重复收录")
+	}
+	b.seq++
+	b.fail = 1
+	s.PollClipboard(b, now)
+	b.seq++
+	b.p.Text.Plain = "new"
+	if ok, _, err := s.PollClipboard(b, now); !ok || err != nil || plays != 1 {
+		t.Fatal(ok, err, plays)
+	}
+	b.seq++
+	b.fail = 100
+	for i := 0; i <= len(readDelays); i++ {
+		_, d, err := s.PollClipboard(b, now)
+		if (err != nil) != (i == len(readDelays)) {
+			t.Fatal(i, d, err)
+		}
+		now = now.Add(d)
+	}
+	reads := b.reads
+	s.PollClipboard(b, now.Add(time.Hour))
+	if b.reads != reads {
+		t.Fatal("无限重试")
+	}
+}
+
+func TestAutomaticHistoryLimitNotifies(t *testing.T) {
+	s, b, _ := testSession(t)
+	s.lastCleanup = time.Now()
+	if _, err := s.Apply(t.Context(), shell.Preference, shell.Message{Action: "settings", Patch: []byte(`{"clipboard":{"history":{"maxCount":1}}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	s.lastPolicy = s.Settings().Clipboard.History
+	s.lastCacheSweep = time.Now()
+	for _, text := range []string{"A", "B", "C"} {
+		b.seq++
+		b.p = platform.Payload{Kind: clipboard.Text, Text: clipboard.TextPayload{Plain: text}}
+		if _, err := s.Capture(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Tick(func(instance.Request) {})
+	waitVision(t, s.SearchUpdated)
+	if err := s.Library.With(func(d *library.Data) error {
+		p, err := d.Store.Window(t.Context(), storage.ListQuery{Limit: 3})
+		if err != nil || p.Total != 1 || *p.Items[0].Summary != "C" {
+			t.Fatal(p, err)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestThumbnailLifecycle(t *testing.T) {
+	s, b, l := testSession(t)
+	ctx := t.Context()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, 930, 620))); err != nil {
+		t.Fatal(err)
+	}
+	b.p = platform.Payload{Kind: clipboard.Image, PNG: buf.Bytes()}
+	result, err := s.Capture(ctx, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thumb, err := clipboard.ImagePath(l.Resources(), clipboard.PNGName(buf.Bytes()), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err = s.EnsureThumbnail(stopped, result.ID); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	errs := make(chan error, 8)
+	for range cap(errs) {
+		go func() { _, err := s.EnsureThumbnail(ctx, result.ID); errs <- err }()
+	}
+	for range cap(errs) {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(thumb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width != 300 || cfg.Height != 200 {
+		t.Fatal(cfg, err)
+	}
+	b.seq++
+	b.p.Concealed = true
+	if r, err := s.Capture(ctx, b); err != nil || r.ID != result.ID {
+		t.Fatal(r, err)
+	}
+	if _, err = s.EnsureThumbnail(ctx, result.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("敏感记录仍能取缩略图", err)
+	}
+	if _, err = s.Apply(ctx, shell.Clipboard, shell.Message{Action: "delete", ID: result.ID, Confirmed: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.EnsureThumbnail(ctx, result.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(thumb); !os.IsNotExist(err) {
+		t.Fatal("缩略图未删除", err)
+	}
+}
+
+type transferWindow struct {
+	shell.Window
+	events []string
+}
+
+func (w *transferWindow) Emit(_ shell.WindowLabel, name string, payload json.RawMessage) error {
+	w.events = append(w.events, name+string(payload))
+	return nil
+}
+func TestTransferDispatch(t *testing.T) {
+	s, b, _ := testSession(t)
+	defer s.StopTransfer()
+	w := new(transferWindow)
+	m := shell.Message{Action: "export", Path: filepath.Join(t.TempDir(), "copy"), Password: "password"}
+	complete := false
+	s.Dispatch(w, shell.Preference, m, func(result Outcome, err error) {
+		if err != nil || result.Notice == "" {
+			t.Fatal(result, err)
+		}
+		complete = true
+	})
+	if complete || !s.TransferActive(shell.Preference) {
+		t.Fatal("窗口同步执行了备份")
+	}
+	rejected := false
+	s.Dispatch(w, shell.Preference, m, func(_ Outcome, err error) { rejected = err != nil })
+	if !rejected {
+		t.Fatal("未阻止重复导出")
+	}
+	b.p = platform.Payload{Kind: clipboard.Text, Text: clipboard.TextPayload{Plain: "during backup"}}
+	if r, err := s.Capture(t.Context(), b); err != nil || r.ID == "" {
+		t.Fatal(r, err)
+	}
+	waitVision(t, func() bool { s.pollTransfer(); return complete })
+	if len(w.events) != 2 || w.events[0] != "transferBusytrue" || w.events[1] != "transferBusyfalse" || s.TransferActive(shell.Preference) {
+		t.Fatal(w.events)
+	}
+}
+
+func TestAutomaticRetention(t *testing.T) {
+	s, _, _ := testSession(t)
+	if _, err := s.Apply(t.Context(), shell.Preference, shell.Message{Action: "settings", Patch: []byte(`{"clipboard":{"history":{"retention":{"unit":"hours","value":2},"cleanupIntervalHours":0}}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	s.lastPolicy = s.Settings().Clipboard.History
+	s.lastCleanup = time.Now().Add(-2 * time.Hour)
+	s.lastCacheSweep = time.Now()
+	s.Tick(func(instance.Request) {})
+	if time.Since(s.lastCleanup) > time.Minute {
+		t.Fatal("设置保留时长后未按小时检查")
+	}
+	waitVision(t, func() bool { return !s.maintenance.Load() })
 }

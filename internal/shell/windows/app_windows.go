@@ -48,19 +48,20 @@ type app struct {
 	target    win32.HWND
 	tray      win32.NOTIFYICONDATAW
 	recording bool
-	last      uint64
 }
 
 var _ shell.Window = (*window)(nil)
 
 type window struct {
-	life                    *com.Scope
-	hiddenAt                time.Time
-	initializing, requested bool
-	app                     *app
-	hwnd                    win32.HWND
-	shadowHwnd              win32.HWND
-	label                   shell.WindowLabel
+	imageCtx                       context.Context
+	cancelImages                   context.CancelFunc
+	life                           *com.Scope
+	hiddenAt                       time.Time
+	initializing, requested, ready bool
+	app                            *app
+	hwnd                           win32.HWND
+	shadowHwnd                     win32.HWND
+	label                          shell.WindowLabel
 	*scene
 	comp          *wv2.ICoreWebView2CompositionController
 	controller    *wv2.ICoreWebView2Controller
@@ -379,6 +380,26 @@ func (w *window) Emit(label shell.WindowLabel, name string, data json.RawMessage
 	}
 	return nil
 }
+
+const (
+	retryTimer   = 2
+	captionTimer = 3
+)
+
+func (a *app) captureClipboard() {
+	h := a.clipboard.hwnd
+	win32.KillTimer(h, retryTimer)
+	changed, delay, err := a.session.PollClipboard(a.board, time.Now())
+	if err != nil {
+		slog.Warn("clipboard read", "error", err)
+	}
+	if changed {
+		a.changed()
+	}
+	if delay > 0 {
+		win32.SetTimer(h, retryTimer, uint32(delay.Milliseconds()+1), 0)
+	}
+}
 func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) win32.LRESULT {
 	w := a.windows[h]
 	if w == nil {
@@ -387,6 +408,10 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 	switch m {
 	case win32.WM_SHOWWINDOW:
 		if wp == 0 {
+			if w.cancelImages != nil {
+				w.cancelImages()
+				w.cancelImages = nil
+			}
 			w.endDrag()
 		} else {
 			// 隐藏期间可能换过会话或修改过透明设置。已有实时笔刷可以直接复用。
@@ -434,17 +459,18 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 		if a.board == nil {
 			return 0
 		}
-		if seq := a.board.Sequence(); seq != a.last {
-			a.last = seq
-			r, err := a.session.Capture(context.Background(), a.board)
-			if err != nil {
-				slog.Warn("clipboard read", "error", err)
-			} else if r.ID != "" {
-				a.changed()
-			}
-		}
+		a.captureClipboard()
 		return 0
 	case win32.WM_TIMER:
+		if wp == retryTimer {
+			a.captureClipboard()
+			return 0
+		}
+		if wp == captionTimer {
+			win32.KillTimer(h, captionTimer)
+			a.session.FinishCaption()
+			return 0
+		}
 		if a.session != nil && a.session.SearchUpdated() {
 			a.changed()
 		}

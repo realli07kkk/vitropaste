@@ -112,7 +112,7 @@ func (b *Board) Write(p platform.Payload) error {
 			if url == 0 {
 				return errors.New("invalid file URL")
 			}
-			if n == 0 && p.Text.HTML != "" {
+			if n == 0 && (p.Text.HTML != "" || p.Concealed) {
 				item := send(class("NSPasteboardItem"), "new")
 				defer send(item, "release")
 				if !objc.Send[bool](item, objc.Sel("setString:forType:"), send(url, "absoluteString"), objc.NSString("public.file-url")) || !setCaption(item, p.Text) {
@@ -142,6 +142,12 @@ func (b *Board) Write(p platform.Payload) error {
 			return errors.New("invalid pasteboard payload")
 		}
 		send(items, "addObject:", item)
+	}
+	if p.Concealed && send(items, "count") != 0 {
+		first := send(items, "objectAtIndex:", 0)
+		if !objc.Send[bool](first, objc.Sel("setData:forType:"), send(class("NSData"), "data"), objc.NSString("org.nspasteboard.ConcealedType")) {
+			return errors.New("cannot preserve concealed pasteboard type")
+		}
 	}
 	if send(items, "count") == 0 {
 		return errors.New("nothing to copy")

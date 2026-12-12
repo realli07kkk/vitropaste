@@ -81,7 +81,7 @@ func (r *Router) render(w http.ResponseWriter, q *http.Request, label shell.Wind
 		if err != nil {
 			return err
 		}
-		s := pages.Screen{L: i18n.Language(cfg.Appearance.Language), Label: label, Config: cfg, Groups: groups, Root: d.Layout.Root, BackupPath: r.session.PendingBackup, Version: desktop.Version, Paused: r.session.Paused()}
+		s := pages.Screen{L: i18n.Language(cfg.Appearance.Language), Label: label, Config: cfg, Groups: groups, Root: d.Layout.Root, OfflineRoot: d.Layout.OfflineRoot, BackupPath: r.session.PendingBackup, Version: desktop.Version, Paused: r.session.Paused()}
 		if label == shell.Clipboard || label == shell.Preference || label == shell.Preview {
 			cfg := vision.Load(d.Layout.Anchor)
 			s.VisionReady, s.HasKey = cfg.Ready(), cfg.Key != ""
@@ -194,7 +194,7 @@ func (r *Router) list(w http.ResponseWriter, q *http.Request) {
 			if !i.Sensitive && (i.Kind == "image" || i.Kind == "files") {
 				r.imageAI(&c, d.Generation, s.VisionReady, descriptions[i.ID])
 				if i.Kind == "files" && c.ExtraFiles > 0 && !c.AI.Available && s.VisionReady {
-					files := historyFiles{platform: i.Platform, paths: strings.Split(i.DisplayContent, "\n"), types: strings.Split(i.FileTypes, ",")}
+					files := historyFiles{platform: i.Platform, paths: clipboard.FilePaths(i.DisplayContent), types: strings.Split(i.FileTypes, ",")}
 					for j := len(c.Files); j < len(files.paths); j++ {
 						if files.entry(j).Image != "" {
 							c.AI.Available, c.AI.Multiple = true, true
@@ -302,6 +302,15 @@ func (r *Router) detail(w http.ResponseWriter, q *http.Request, label shell.Wind
 	})
 }
 func (r *Router) image(w http.ResponseWriter, q *http.Request) {
+	var gen uint64
+	if q.URL.Query().Get("thumbnail") == "1" {
+		var err error
+		gen, err = r.session.EnsureThumbnail(q.Context(), q.PathValue("id"))
+		if err != nil {
+			http.NotFound(w, q)
+			return
+		}
+	}
 	r.servePNG(w, q, func(ctx context.Context, d *library.Data) (string, error) {
 		i, err := d.Store.Item(ctx, q.PathValue("id"))
 		if err != nil {
@@ -313,14 +322,17 @@ func (r *Router) image(w http.ResponseWriter, q *http.Request) {
 		if i.Kind != clipboard.Image {
 			return "", sql.ErrNoRows
 		}
-		if q.URL.Query().Get("thumbnail") == "1" {
-			return clipboard.Thumbnail(d.Layout.Resources(), i.Content)
+		if gen != 0 {
+			if d.Generation != gen {
+				return "", sql.ErrNoRows
+			}
+			return clipboard.ImagePath(d.Layout.Resources(), i.Content, true)
 		}
 		return clipboard.ImagePath(d.Layout.Resources(), i.Content, false)
 	})
 }
 func fileChips(ctx context.Context, d *library.Data, item storage.ListItem, limit int) ([]pages.FileChip, int) {
-	files := historyFiles{id: item.ID, platform: item.Platform, paths: strings.Split(item.DisplayContent, "\n"), types: strings.Split(item.FileTypes, ",")}
+	files := historyFiles{id: item.ID, platform: item.Platform, paths: clipboard.FilePaths(item.DisplayContent), types: strings.Split(item.FileTypes, ",")}
 	chips := make([]pages.FileChip, min(limit, len(files.paths)))
 	for i := range chips {
 		chip := files.entry(i)

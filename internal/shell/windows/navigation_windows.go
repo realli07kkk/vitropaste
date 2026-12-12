@@ -14,7 +14,7 @@ import (
 const navMessage = win32.WM_APP + 18
 const outsideMessage = win32.WM_APP + 19
 
-var navKeys = map[uint32]string{0x26: "ArrowUp", 0x28: "ArrowDown", 0x0d: "Enter", 0x1b: "Escape", 0x20: " ", 0x2e: "Delete", 0x08: "Backspace"}
+var navKeys = map[uint32]string{0x46: "focusSearch", 0xbf: "focusSearch", 0x26: "ArrowUp", 0x28: "ArrowDown", 0x0d: "Enter", 0x1b: "Escape", 0x20: " ", 0x2e: "Delete", 0x08: "Backspace"}
 
 type panelHooks struct {
 	keyProc, mouseProc uintptr
@@ -33,8 +33,14 @@ func (a *app) initHooks() {
 			if _, ok := navKeys[k.VkCode]; ok && k.Flags&win32.LLKHF_INJECTED == 0 {
 				switch uint32(m) {
 				case win32.WM_KEYDOWN:
-					// 只处理可见非激活面板里的导航键；修饰组合、IME 和实际编辑交给前台应用。
-					if win32.GetAsyncKeyState(0x11) >= 0 && win32.GetAsyncKeyState(0x12) >= 0 && win32.GetAsyncKeyState(0x5b) >= 0 && win32.GetAsyncKeyState(0x5c) >= 0 {
+					// 搜索框尚未激活时只转发 Ctrl+F 和无修饰的 /，其余组合留给前台应用。
+					ctrl := win32.GetAsyncKeyState(0x11) < 0
+					shift := win32.GetAsyncKeyState(0x10) < 0
+					search := k.VkCode == 0x46 || k.VkCode == 0xbf
+					if search && (shift || ctrl != (k.VkCode == 0x46)) {
+						break
+					}
+					if (!ctrl || search) && win32.GetAsyncKeyState(0x12) >= 0 && win32.GetAsyncKeyState(0x5b) >= 0 && win32.GetAsyncKeyState(0x5c) >= 0 {
 						if !h.consumed[k.VkCode] || k.VkCode == 0x26 || k.VkCode == 0x28 {
 							win32.PostMessage(a.clipboard.hwnd, navMessage, uintptr(k.VkCode), 0)
 						}

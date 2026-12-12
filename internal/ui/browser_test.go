@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -44,7 +45,11 @@ func TestBrowserHistory(t *testing.T) {
 	if err := cfg.Save(layout.Anchor); err != nil {
 		t.Fatal(err)
 	}
+	var selected string
 	if err = lib.With(func(d *library.Data) error {
+		if err := d.Settings.Update([]byte(`{"clipboard":{"content":{"fetchLinkMetadata":false}}}`)); err != nil {
+			return err
+		}
 		group, err := d.Store.CreateGroup(ctx, "稍后阅读", "folder")
 		if err != nil {
 			return err
@@ -73,8 +78,17 @@ func TestBrowserHistory(t *testing.T) {
 			{file},
 		} {
 			entry, _ := clipboard.PrepareFiles(files)
-			if _, err = d.Store.Record(ctx, entry, origin); err != nil {
+			record, err := d.Store.Record(ctx, entry, origin)
+			if err != nil {
 				return err
+			}
+			if strings.HasSuffix(files[0].Path, ".JPG") {
+				if err = d.Store.TrackImage(ctx, record.ID, 0, "offline"); err != nil {
+					return err
+				}
+				if err = d.Store.SaveDescription(ctx, record.ID, storage.ImageDescription{Hash: "offline", Text: "离线描述"}); err != nil {
+					return err
+				}
 			}
 		}
 		for i := 1020; i >= 0; i-- {
@@ -88,10 +102,15 @@ func TestBrowserHistory(t *testing.T) {
 				plain = `{"theme":"system","language":"zh-CN"}`
 			case 3:
 				plain = "#008CFF"
+			case 4:
+				plain = "synthetic visibility test"
 			}
 			r, err := d.Store.RecordText(ctx, clipboard.TextPayload{Plain: plain}, clipboard.DefaultTextPolicy(), origin, nil)
 			if err != nil {
 				return err
+			}
+			if i == 4 {
+				selected = r.ID
 			}
 			if i == 1 {
 				if err = d.Store.SetGroup(ctx, r.ID, &group.ID); err != nil {
@@ -119,7 +138,35 @@ func TestBrowserHistory(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(ui.NewRouter(desktop.NewSession(lib, nil, instance.Request{})))
+	session := desktop.NewSession(lib, nil, instance.Request{})
+	session.Select(selected)
+	mux := http.NewServeMux()
+	mux.Handle("/", ui.NewRouter(session))
+	mux.HandleFunc("POST /fixture/mask", func(w http.ResponseWriter, r *http.Request) {
+		if err := lib.With(func(d *library.Data) error {
+			id := r.URL.Query().Get("id")
+			if id == "" {
+				id = selected
+			}
+			v, err := d.Store.Item(ctx, id)
+			if err != nil {
+				return err
+			}
+			v.Sensitive = true
+			_, err = d.Store.Record(ctx, v.Entry, storage.Origin{Platform: v.Platform})
+			return err
+		}); err != nil {
+			http.Error(w, err.Error(), 500)
+		}
+	})
+	mux.HandleFunc("POST /fixture/narrow", func(w http.ResponseWriter, r *http.Request) {
+		if err := lib.With(func(d *library.Data) error {
+			return d.Settings.Update([]byte(`{"appearance":{"language":"en-US"},"clipboard":{"window":{"selectCategoryOnOpen":"link"},"content":{"itemActions":["paste","pastePlain","pastePath","copy","copyPlain","openLink","sendEmail","reveal","note","pinItem","delete"]}}}`))
+		}); err != nil {
+			http.Error(w, err.Error(), 500)
+		}
+	})
+	server := httptest.NewServer(mux)
 	defer server.Close()
 	script, err := filepath.Abs("testdata/history.js")
 	if err != nil {
@@ -142,6 +189,13 @@ func TestBrowserHistory(t *testing.T) {
 	out := run("run-code", "--filename="+script)
 	if !strings.Contains(out, `### Result`+"\n"+`"history checks passed"`) {
 		t.Fatal(out)
+	}
+	extra, err := filepath.Abs("testdata/interaction.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := run("run-code", "--filename="+extra); !strings.Contains(result, `"interaction checks passed"`) {
+		t.Fatal(result)
 	}
 	if dest := os.Getenv("VITROPASTE_UI_ARTIFACTS"); dest != "" {
 		if err := os.MkdirAll(dest, 0700); err != nil {

@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
-	"strings"
 	"unsafe"
 
 	"github.com/go-macos/objc"
@@ -58,7 +57,7 @@ func (a *app) serve(task id, pending map[id]context.CancelFunc) {
 	req := msg(task, "request")
 	method := objc.GoString(msg(req, "HTTPMethod"))
 	raw := objc.GoString(msg(msg(req, "URL"), "absoluteString"))
-	if !strings.HasPrefix(raw, shell.MacOrigin+shell.FileImagePath) {
+	if !shell.BackgroundImage(shell.MacOrigin, raw) {
 		respond(task, shell.Resource(a.router, shell.MacOrigin, method, raw))
 		return
 	}

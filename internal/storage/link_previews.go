@@ -52,10 +52,17 @@ func (s *Store) SaveLinkPreview(ctx context.Context, id, address string, p LinkP
 		status = "failed"
 	}
 	hash := linkHash(address)
+	// 短暂断网仅推迟下一次请求，保留上一次成功的标题和图标。
+	if failed {
+		if _, err = tx.ExecContext(ctx, `UPDATE link_previews SET expires_at=? WHERE url_hash=? AND status='ready'`, p.ExpiresAt, hash); err != nil {
+			return err
+		}
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO link_previews(url_hash,url,title,site_name,description,icon_file,image_file,status,fetched_at,expires_at)
 		VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(url_hash) DO UPDATE SET
 		title=excluded.title,site_name=excluded.site_name,description=excluded.description,icon_file=excluded.icon_file,image_file=excluded.image_file,
-		status=excluded.status,fetched_at=excluded.fetched_at,expires_at=excluded.expires_at`, hash, address, p.Title, p.SiteName, p.Description, p.IconFile, p.ImageFile, status, now.Unix(), p.ExpiresAt)
+		status=excluded.status,fetched_at=excluded.fetched_at,expires_at=excluded.expires_at
+ WHERE excluded.status='ready' OR link_previews.status<>'ready'`, hash, address, p.Title, p.SiteName, p.Description, p.IconFile, p.ImageFile, status, now.Unix(), p.ExpiresAt)
 	if err != nil {
 		return err
 	}

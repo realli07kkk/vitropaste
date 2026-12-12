@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 
@@ -60,10 +61,14 @@ func (e *Engine) publishPluginImage(board platform.Board, r plugins.Result) (sav
 			return err
 		}
 		rec, err := d.Store.Record(context.Background(), entry, origin)
-		saved = err == nil
-		if saved {
-			e.prepareImages(d.Generation, rec.ID, entry)
+		if err != nil {
+			return errors.Join(err, discardUnreferenced(d, entry.Content))
 		}
+		saved = true
+		if cfg.Clipboard.History.MaxCount > 0 {
+			e.cleanupNeeded.Store(true)
+		}
+		e.prepareImages(d, rec.ID, entry)
 		return err
 	})
 	return

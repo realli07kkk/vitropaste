@@ -27,6 +27,11 @@ type RecordResult struct {
 
 func timestamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.999999999-07:00") }
 
+// 沿用已发布的指纹，命中候选后再区分富文本表示及其原始纯文本。
+// 普通文本的链接、颜色等语义分类不参与判重。合并和采集共用这两列。
+const textFormat = "CASE WHEN kind='text' AND sub_kind IN ('html','rtf') THEN sub_kind ELSE '' END"
+const richPlain = "CASE WHEN kind='text' AND sub_kind IN ('html','rtf') THEN COALESCE(search_text,content) ELSE '' END"
+
 // Record 在同一写事务内选择或插入生效行，兼容历史库中非唯一的指纹索引。
 func (s *Store) Record(ctx context.Context, entry clipboard.Entry, origin Origin) (RecordResult, error) {
 	if (entry.Kind != clipboard.Text && entry.Kind != clipboard.Files && entry.Kind != clipboard.Image) || strings.TrimSpace(entry.Content) == "" {
@@ -55,9 +60,16 @@ func (s *Store) Record(ctx context.Context, entry clipboard.Entry, origin Origin
 		appID = &app.ID
 	}
 	var result RecordResult
+	var format, plain string
+	if entry.Kind == clipboard.Text && (entry.SubKind == "html" || entry.SubKind == "rtf") {
+		format, plain = entry.SubKind, entry.Content
+		if entry.SearchText != nil {
+			plain = *entry.SearchText
+		}
+	}
 	err = tx.QueryRowContext(ctx, `UPDATE clipboard_items SET use_count=use_count+1,updated_at=?,is_sensitive=MAX(is_sensitive,?)
-		WHERE id=(SELECT id FROM clipboard_items WHERE content_hash=? ORDER BY created_at DESC,rowid DESC LIMIT 1)
-		RETURNING id`, now, entry.Sensitive, hash).Scan(&result.ID)
+		WHERE id=(SELECT id FROM clipboard_items WHERE content_hash=? AND kind=? AND `+textFormat+`=? AND `+richPlain+`=? ORDER BY created_at DESC,rowid DESC LIMIT 1)
+		RETURNING id`, now, entry.Sensitive, hash, entry.Kind, format, plain).Scan(&result.ID)
 	switch {
 	case err == nil:
 		result.Deduplicated = true
@@ -120,6 +132,9 @@ func (s *Store) updateOne(ctx context.Context, query string, args ...any) error 
 
 func (s *Store) MarkUsed(ctx context.Context, id string) error {
 	return s.updateOne(ctx, "UPDATE clipboard_items SET use_count=use_count+1,updated_at=? WHERE id=?", timestamp(time.Now()), id)
+}
+func (s *Store) CountUse(ctx context.Context, id string) error {
+	return s.updateOne(ctx, "UPDATE clipboard_items SET use_count=use_count+1 WHERE id=?", id)
 }
 func (s *Store) SetFavorite(ctx context.Context, id string, favorite bool) error {
 	return s.updateOne(ctx, "UPDATE clipboard_items SET is_favorite=? WHERE id=?", favorite, id)

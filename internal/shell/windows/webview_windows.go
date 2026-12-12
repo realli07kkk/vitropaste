@@ -15,6 +15,7 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego"
+	"github.com/realli07kkk/vitropaste/internal/desktop"
 	"github.com/realli07kkk/vitropaste/internal/shell"
 	"github.com/zzl/go-com/com"
 	"github.com/zzl/go-webview2/wv2"
@@ -28,6 +29,7 @@ func (w *window) initialize(env *wv2.ICoreWebView2Environment, e3 *wv2.ICoreWebV
 		return
 	}
 	w.initializing = true
+	w.ready = false
 	w.life = &com.Scope{}
 	context := com.GetContext()
 	oldScope := context.GetCurrentScope()
@@ -104,7 +106,7 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 			check("get request", int32(args.GetRequest(&req)))
 			defer req.Release()
 			method, uri := comString(req.GetMethod), comString(req.GetUri)
-			if !strings.HasPrefix(uri, shell.WindowsOrigin+shell.FileImagePath) {
+			if !shell.BackgroundImage(shell.WindowsOrigin, uri) {
 				respond(env, args, shell.Resource(w.app.router, shell.WindowsOrigin, method, uri))
 				return
 			}
@@ -113,13 +115,17 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 			check("GetDeferral", int32(args.GetDeferral(&deferral)))
 			args.AddRef()
 			view := w.view
+			if w.cancelImages == nil {
+				w.imageCtx, w.cancelImages = context.WithCancel(context.Background())
+			}
+			ctx := w.imageCtx
 			go func() {
-				rec := shell.Resource(w.app.router, shell.WindowsOrigin, method, uri)
+				rec := shell.ResourceContext(ctx, w.app.router, shell.WindowsOrigin, method, uri)
 				w.app.fileResponses <- func() {
 					defer args.Release()
 					defer deferral.Release()
 					defer deferral.Complete()
-					if w.view == view {
+					if ctx.Err() == nil && w.view == view {
 						// 页面已切换或请求已取消时，放弃这张预览。
 						_ = checked(func() { respond(env, args, rec) })
 					}
@@ -193,6 +199,7 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 						err = native.Paste(target)
 						if err == nil && next != nil {
 							w.app.session.ScheduleCaption(next, w.app.board, func() bool { return native.Target() == target }, func() error { return native.PasteFocused(target) })
+							win32.SetTimer(w.app.clipboard.hwnd, captionTimer, uint32(desktop.CaptionDelay.Milliseconds()), 0)
 						}
 						if err != nil {
 							lang := i18n.Language(w.app.session.Settings().Appearance.Language)
@@ -234,6 +241,12 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 					target.appearance()
 				}
 			case "ready":
+				w.ready = true
+				if win32.IsWindowVisible(w.hwnd) != 0 {
+					w.Emit(w.label, "visible", json.RawMessage("true"))
+				} else {
+					w.Emit(w.label, "hidden", nil)
+				}
 				w.app.shortcuts.Notify(w, w.label)
 				w.publishBackdrop()
 				if w.label == shell.Update {
@@ -272,45 +285,49 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 			case "close":
 				win32.PostMessage(w.hwnd, win32.WM_CLOSE, 0, 0)
 			default:
-				r, err := w.app.session.Apply(context.Background(), w.label, m)
-				if err != nil {
-					w.app.report(w, err)
-					return
-				}
-				if m.Action == "pause" {
-					w.app.syncPause()
-				}
-				if r.Plugins {
-					w.app.syncHotkeys(w)
-					w.Emit(w.label, "pluginsChanged", json.RawMessage("null"))
-				}
-				if r.Settings {
-					w.app.refreshPreferences(w)
-				}
-				if r.Changed {
-					switch m.Action {
-					case "createGroup", "updateGroup", "deleteGroup", "import", "move", "resetLocation":
-						if clipboard := w.app.clipboard; clipboard != nil {
-							clipboard.Emit(shell.Clipboard, "groupsChanged", nil)
-						}
+				w.app.session.Dispatch(w, w.label, m, func(r desktop.Outcome, err error) {
+					if desktop.VisionReply(w, w.label, m, err) {
+						return
 					}
-					w.app.changed()
-					w.Emit(w.label, "changed", json.RawMessage("null"))
-				}
-				if r.Choice != "" {
-					v, _ := json.Marshal(map[string]string{"field": "legacyPath", "path": r.Choice})
-					w.Emit(w.label, "chosen", v)
-				}
-				if r.Notice != "" {
-					v, _ := json.Marshal(r.Notice)
-					w.Emit(w.label, "notice", v)
-				}
-				if r.Close {
-					win32.ShowWindow(w.hwnd, win32.SW_HIDE)
-				}
-				if r.Show != "" {
-					w.app.show(w.app.byLabel(r.Show))
-				}
+					if err != nil {
+						w.app.report(w, err)
+						return
+					}
+					if m.Action == "pause" {
+						w.app.syncPause()
+					}
+					if r.Plugins {
+						w.app.syncHotkeys(w)
+						w.Emit(w.label, "pluginsChanged", json.RawMessage("null"))
+					}
+					if r.Settings {
+						w.app.refreshPreferences(w)
+					}
+					if r.Changed {
+						switch m.Action {
+						case "createGroup", "updateGroup", "deleteGroup", "import", "move", "resetLocation":
+							if clipboard := w.app.clipboard; clipboard != nil {
+								clipboard.Emit(shell.Clipboard, "groupsChanged", nil)
+							}
+						}
+						w.app.changed()
+						w.Emit(w.label, "changed", json.RawMessage("null"))
+					}
+					if r.Choice != "" {
+						v, _ := json.Marshal(map[string]string{"field": "legacyPath", "path": r.Choice})
+						w.Emit(w.label, "chosen", v)
+					}
+					if r.Notice != "" {
+						v, _ := json.Marshal(r.Notice)
+						w.Emit(w.label, "notice", v)
+					}
+					if r.Close {
+						win32.ShowWindow(w.hwnd, win32.SW_HIDE)
+					}
+					if r.Show != "" {
+						w.app.show(w.app.byLabel(r.Show))
+					}
+				})
 			}
 		})
 	}, true)

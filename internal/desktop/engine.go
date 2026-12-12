@@ -22,16 +22,17 @@ import (
 )
 
 type Engine struct {
-	Library         *library.Library
-	mu              sync.Mutex
-	guard           clipboard.WritebackGuard
-	initialSequence *uint64
-	playCopySound   func()
-	pluginSequence  uint64
-	pluginImage     string
-	links           linkQueue
-	vision          visionState
-	paused          atomic.Bool
+	Library                            *library.Library
+	mu                                 sync.Mutex
+	guard                              clipboard.WritebackGuard
+	initialSequence                    *uint64
+	playCopySound                      func()
+	pluginSequence                     uint64
+	pluginImage                        string
+	links                              linkQueue
+	vision                             visionState
+	paused                             atomic.Bool
+	cleanupNeeded, removed, cacheDirty atomic.Bool
 }
 
 func (e *Engine) Paused() bool { return e.paused.Load() }
@@ -69,49 +70,57 @@ func excludedSource(cfg settings.Settings, origin storage.Origin) bool {
 		return id == origin.App.ID
 	})
 }
-func (e *Engine) Capture(ctx context.Context, b platform.Board) (result storage.RecordResult, err error) {
+
+type readFailure struct{ error }
+
+// 非窗口调用保留同步重试。原生窗口每次只读一次，重试交给消息循环。
+func (e *Engine) Capture(ctx context.Context, b platform.Board) (storage.RecordResult, error) {
+	seq := b.Sequence()
+	if e.Paused() {
+		return storage.RecordResult{}, nil
+	}
+	origin := b.Foreground()
+	for attempt := 0; ; attempt++ {
+		r, err := e.captureOnce(ctx, b, seq, origin)
+		if _, busy := err.(readFailure); !busy || attempt == len(readDelays) {
+			return r, err
+		}
+		select {
+		case <-ctx.Done():
+			return storage.RecordResult{}, ctx.Err()
+		case <-time.After(readDelays[attempt]):
+		}
+	}
+}
+
+func (e *Engine) captureOnce(ctx context.Context, b platform.Board, seq uint64, origin storage.Origin) (result storage.RecordResult, err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.Paused() {
 		return result, nil
 	}
-	seq := b.Sequence()
 	initial := e.initialSequence != nil && *e.initialSequence == seq
-	e.initialSequence = nil
 	ownImage := e.pluginImage
 	if seq != e.pluginSequence {
 		ownImage = ""
 	}
-	e.pluginImage = ""
-	origin := b.Foreground()
 	err = e.Library.With(func(d *library.Data) error {
 		cfg := d.Settings.Snapshot()
 		if excludedSource(cfg, origin) {
 			return nil
 		}
-		var p platform.Payload
-		for attempt := 0; ; attempt++ {
-			if b.Sequence() != seq {
-				return nil
-			}
-			var readErr error
-			p, readErr = b.Read(cfg.Clipboard.Capture)
-			if readErr == nil {
-				break
-			}
-			delays := [...]time.Duration{15, 35, 75}
-			if attempt == len(delays) {
-				return readErr
-			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(delays[attempt] * time.Millisecond):
-			}
+		if b.Sequence() != seq {
+			return nil
+		}
+		p, readErr := b.Read(cfg.Clipboard.Capture)
+		if readErr != nil {
+			return readFailure{readErr}
 		}
 		if b.Sequence() != seq {
 			return nil
 		}
+		e.initialSequence = nil
+		e.pluginImage = ""
 		if p.Concealed && !cfg.Clipboard.Sensitive.CollectSecrets {
 			return nil
 		}
@@ -123,10 +132,11 @@ func (e *Engine) Capture(ctx context.Context, b platform.Board) (result storage.
 		case clipboard.Files:
 			entry, ok = clipboard.PrepareFiles(p.Files)
 		case clipboard.Image:
-			if ownImage != "" && ownImage == clipboard.PNGName(p.PNG) {
+			if max := uint64(cfg.Clipboard.Capture.MaxImageMB) << 20; max > 0 && uint64(len(p.PNG)) > max {
 				return nil
 			}
-			if max := uint64(cfg.Clipboard.Capture.MaxImageMB) << 20; max > 0 && uint64(len(p.PNG)) > max {
+			name := clipboard.PNGName(p.PNG)
+			if ownImage == name || e.guard.ConsumeWrite(seq, clipboard.Image, name) {
 				return nil
 			}
 			entry, err = clipboard.StorePNG(d.Layout.Resources(), p.PNG)
@@ -135,14 +145,20 @@ func (e *Engine) Capture(ctx context.Context, b platform.Board) (result storage.
 			}
 			ok = true
 		}
-		if !ok || e.guard.ConsumeWrite(seq, entry.Kind, entry.Content) {
+		if !ok || entry.Kind != clipboard.Image && e.guard.ConsumeWrite(seq, entry.Kind, entry.Content) {
 			return nil
 		}
 		entry.Sensitive = entry.Sensitive || p.Concealed
 		cacheIcons(ctx, d, b, p, origin)
 		result, err = d.Store.Record(ctx, entry, origin)
+		if err != nil && entry.Kind == clipboard.Image {
+			err = errors.Join(err, discardUnreferenced(d, entry.Content))
+		}
+		if err == nil && result.ID != "" && cfg.Clipboard.History.MaxCount > 0 {
+			e.cleanupNeeded.Store(true)
+		}
 		if err == nil && result.ID != "" && !entry.Sensitive {
-			e.prepareImages(d.Generation, result.ID, entry)
+			e.prepareImages(d, result.ID, entry)
 		}
 		if err == nil && result.ID != "" && !initial {
 			e.copyFeedback(cfg.Clipboard.Feedback)
@@ -169,9 +185,16 @@ func (e *Engine) WriteAction(ctx context.Context, b platform.Board, m shell.Mess
 		if err != nil {
 			return err
 		}
-		p, err := payloadFor(d, item, m.Plain)
-		if err != nil {
-			return err
+		var p platform.Payload
+		if m.Action == "copy" && m.Mode == "description" {
+			if item.Sensitive || (item.Kind != clipboard.Files && item.Kind != clipboard.Image) {
+				return errSource
+			}
+		} else {
+			p, err = payloadFor(d, item, m.Plain)
+			if err != nil {
+				return err
+			}
 		}
 		if !item.Sensitive && (item.Kind == clipboard.Image || item.Kind == clipboard.Files) {
 			next, err = e.decoratePaste(ctx, d, item, m, &p)
@@ -204,7 +227,7 @@ func (e *Engine) WriteAction(ctx context.Context, b platform.Board, m shell.Mess
 		if c.UpdateOnReuse {
 			return d.Store.MarkUsed(ctx, id)
 		}
-		return nil
+		return d.Store.CountUse(ctx, id)
 	})
 	if err != nil {
 		return nil, err
@@ -213,6 +236,24 @@ func (e *Engine) WriteAction(ctx context.Context, b platform.Board, m shell.Mess
 }
 
 func (e *Engine) Cleanup(ctx context.Context) error {
+	return e.maintain(ctx, true, true)
+}
+
+func (e *Engine) maintain(ctx context.Context, history, caches bool) error {
+	var err error
+	if history {
+		err = e.trimHistory(ctx)
+	}
+	if caches {
+		e.cacheDirty.Store(false)
+		err = errors.Join(err, e.Library.With(func(d *library.Data) error {
+			return errors.Join(e.cleanLinkFiles(ctx, d), e.cleanVision(ctx, d))
+		}))
+	}
+	return err
+}
+
+func (e *Engine) trimHistory(ctx context.Context) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.Library.With(func(d *library.Data) error {
@@ -235,7 +276,11 @@ func (e *Engine) Cleanup(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		return errors.Join(removeImages(d, r), e.cleanLinkFiles(ctx, d), e.cleanVision(ctx, d))
+		if r.Removed > 0 {
+			e.removed.Store(true)
+			e.cacheDirty.Store(true)
+		}
+		return removeImages(d, r)
 	})
 }
 
@@ -260,7 +305,7 @@ func (e *Engine) DragPayload(ctx context.Context, id string) (p platform.Payload
 	return p, err
 }
 func payloadFor(d *library.Data, item storage.Item, plain bool) (platform.Payload, error) {
-	p := platform.Payload{Kind: item.Kind}
+	p := platform.Payload{Kind: item.Kind, Concealed: item.Sensitive}
 	switch item.Kind {
 	case clipboard.Text:
 		p.Text.Plain = item.Content
@@ -278,9 +323,9 @@ func payloadFor(d *library.Data, item storage.Item, plain bool) (platform.Payloa
 	case clipboard.Files:
 		if plain {
 			p.Kind = clipboard.Text
-			p.Text.Plain = item.Content
+			p.Text.Plain = strings.Join(clipboard.FilePaths(item.Content), "\n")
 		} else {
-			for _, path := range strings.Split(item.Content, "\n") {
+			for _, path := range clipboard.FilePaths(item.Content) {
 				if path != "" {
 					p.Files = append(p.Files, clipboard.File{Path: path})
 				}

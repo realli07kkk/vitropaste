@@ -6,16 +6,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/realli07kkk/vitropaste/internal/core/i18n"
-	"github.com/realli07kkk/vitropaste/internal/desktop"
-	"github.com/realli07kkk/vitropaste/internal/instance"
-	native "github.com/realli07kkk/vitropaste/internal/platform/darwin"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"time"
 
 	"github.com/go-macos/objc"
+	"github.com/realli07kkk/vitropaste/internal/core/i18n"
+	"github.com/realli07kkk/vitropaste/internal/desktop"
+	"github.com/realli07kkk/vitropaste/internal/instance"
+	native "github.com/realli07kkk/vitropaste/internal/platform/darwin"
 	"github.com/realli07kkk/vitropaste/internal/shell"
 )
 
@@ -30,6 +31,7 @@ func alloc(class string) id                     { return msg(objc.ClassID(class)
 var _ shell.Window = (*window)(nil)
 
 type window struct {
+	ready              bool
 	hiddenAt           time.Time
 	panel, view, glass id
 	label              shell.WindowLabel
@@ -51,7 +53,6 @@ type app struct {
 	keys          *native.Hotkeys
 	status        id
 	target        int32
-	last          uint64
 }
 
 func Run(start desktop.Startup) error {
@@ -297,9 +298,15 @@ func (a *app) command(w *window, m shell.Message) {
 				if err == nil && next != nil {
 					win := a.input.FrontWindow(target)
 					a.session.ScheduleCaption(next, a.board, func() bool { return win != 0 && a.input.FrontWindow(target) == win }, func() error { return a.input.PasteFocused(target) })
+					time.AfterFunc(desktop.CaptionDelay, func() { objc.DispatchMain(a.session.FinishCaption) })
 				}
 				if !objc.Send[bool](panel.panel, sel("isVisible")) {
 					a.hide(panel)
+				}
+				if err != nil {
+					a.show(shell.Clipboard)
+					a.report(panel, fmt.Errorf("已复制，未能粘贴到目标应用 · %w", err))
+					return
 				}
 			} else if cfg.CopyThenHideWindow {
 				a.hide(a.windows[shell.Clipboard])
@@ -345,6 +352,12 @@ func (a *app) command(w *window, m shell.Message) {
 			a.applyTheme(target)
 		}
 	case "ready":
+		w.ready = true
+		if objc.Send[bool](w.panel, sel("isVisible")) {
+			w.Emit(w.label, "visible", json.RawMessage("true"))
+		} else {
+			w.Emit(w.label, "hidden", nil)
+		}
 		a.shortcuts.Notify(w, w.label)
 		a.permissionStatus(w)
 		if w.label == shell.Update {
@@ -387,47 +400,50 @@ func (a *app) command(w *window, m shell.Message) {
 			msg(w.panel, "performWindowDragWithEvent:", ev)
 		}
 	default:
-		r, err := a.session.Apply(context.Background(), w.label, m)
-		if err != nil {
-			a.report(w, err)
-			return
-		}
-		if m.Action == "pause" {
-			a.syncPause()
-		}
-		if r.Plugins {
-			a.syncHotkeys(w)
-			a.syncPluginMenu()
-			w.Emit(w.label, "pluginsChanged", json.RawMessage("null"))
-		}
-		if r.Settings {
-			a.refreshPreferences(w)
-		}
-		if r.Changed {
-			switch m.Action {
-			case "createGroup", "updateGroup", "deleteGroup", "import", "move", "resetLocation":
-				if clipboard := a.windows[shell.Clipboard]; clipboard != nil {
-					clipboard.Emit(shell.Clipboard, "groupsChanged", nil)
-				}
+		a.session.Dispatch(w, w.label, m, func(r desktop.Outcome, err error) {
+			if desktop.VisionReply(w, w.label, m, err) {
+				return
 			}
-			a.changed()
-			w.Emit(w.label, "changed", json.RawMessage("null"))
-		}
-		if r.Choice != "" {
-			v, _ := json.Marshal(map[string]string{"field": "legacyPath", "path": r.Choice})
-			w.Emit(w.label, "chosen", v)
-		}
-		if r.Notice != "" {
-			notice, _ := json.Marshal(r.Notice)
-			w.Emit(w.label, "notice", notice)
-		}
-		if r.Close {
-			a.hide(w)
-		}
-		if r.Show != "" {
-			a.show(r.Show)
-		}
-
+			if err != nil {
+				a.report(w, err)
+				return
+			}
+			if m.Action == "pause" {
+				a.syncPause()
+			}
+			if r.Plugins {
+				a.syncHotkeys(w)
+				a.syncPluginMenu()
+				w.Emit(w.label, "pluginsChanged", json.RawMessage("null"))
+			}
+			if r.Settings {
+				a.refreshPreferences(w)
+			}
+			if r.Changed {
+				switch m.Action {
+				case "createGroup", "updateGroup", "deleteGroup", "import", "move", "resetLocation":
+					if clipboard := a.windows[shell.Clipboard]; clipboard != nil {
+						clipboard.Emit(shell.Clipboard, "groupsChanged", nil)
+					}
+				}
+				a.changed()
+				w.Emit(w.label, "changed", json.RawMessage("null"))
+			}
+			if r.Choice != "" {
+				v, _ := json.Marshal(map[string]string{"field": "legacyPath", "path": r.Choice})
+				w.Emit(w.label, "chosen", v)
+			}
+			if r.Notice != "" {
+				notice, _ := json.Marshal(r.Notice)
+				w.Emit(w.label, "notice", notice)
+			}
+			if r.Close {
+				a.hide(w)
+			}
+			if r.Show != "" {
+				a.show(r.Show)
+			}
+		})
 	}
 }
 func (a *app) applyTheme(w *window) {
@@ -488,7 +504,9 @@ func (a *app) show(label shell.WindowLabel) {
 			}
 		}
 		a.permissionStatus(w)
-		w.Emit(label, "visible", json.RawMessage("true"))
+		if w.ready {
+			w.Emit(label, "visible", json.RawMessage("true"))
+		}
 		if label == shell.Preference && a.session.PendingBackup != "" {
 			data, _ := json.Marshal(map[string]string{"field": "importPath", "path": a.session.PendingBackup})
 			w.Emit(label, "chosen", data)
@@ -552,14 +570,10 @@ func (a *app) tick() {
 			w.Emit(w.label, "release", data)
 		}
 	}
-	if seq := a.board.Sequence(); seq != a.last {
-		a.last = seq
-		result, err := a.session.Capture(context.Background(), a.board)
-		if err != nil {
-			slog.Warn("clipboard read", "error", err)
-		} else if result.ID != "" {
-			a.changed()
-		}
+	if changed, _, err := a.session.PollClipboard(a.board, time.Now()); err != nil {
+		slog.Warn("clipboard read", "error", err)
+	} else if changed {
+		a.changed()
 	}
 }
 

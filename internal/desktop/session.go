@@ -2,20 +2,25 @@ package desktop
 
 import (
 	"context"
-	"github.com/realli07kkk/vitropaste/internal/plugins"
 	"log/slog"
 	"net/http"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/realli07kkk/vitropaste/internal/core/settings"
 	"github.com/realli07kkk/vitropaste/internal/instance"
 	"github.com/realli07kkk/vitropaste/internal/library"
+	"github.com/realli07kkk/vitropaste/internal/plugins"
 )
 
 type Startup func() (*Session, http.Handler, error)
 
 type Session struct {
+	transfer       *transferJob
+	monitor        clipboardMonitor
+	thumbnails     sync.Map
 	pendingCaption *Caption
 	Plugins        *plugins.Manager
 	lastRevision   uint64
@@ -25,10 +30,12 @@ type Session struct {
 	selectionMu sync.RWMutex
 	selection   string
 	*Engine
-	Primary                *instance.Primary
-	Launch                 instance.Request
-	PendingBackup          string
-	nextCheck, lastCleanup time.Time
+	Primary                                *instance.Primary
+	Launch                                 instance.Request
+	PendingBackup                          string
+	nextCheck, lastCleanup, lastCacheSweep time.Time
+	maintenance                            atomic.Bool
+	lastPolicy                             settings.History
 }
 
 func NewSession(lib *library.Library, p *instance.Primary, launch instance.Request) *Session {
@@ -39,6 +46,7 @@ func NewSession(lib *library.Library, p *instance.Primary, launch instance.Reque
 func (s *Session) Tick(show func(instance.Request)) {
 	now := time.Now()
 	s.finishCaption(now)
+	s.pollTransfer()
 	if now.Before(s.nextCheck) {
 		return
 	}
@@ -55,19 +63,42 @@ func (s *Session) Tick(show func(instance.Request)) {
 			slog.Error("read launch request", "error", err)
 		}
 	}
-	hours := s.Settings().Clipboard.History.CleanupIntervalHours
-	if s.lastCleanup.IsZero() || hours > 0 && now.Sub(s.lastCleanup).Hours() >= float64(hours) {
+	if s.maintenance.Load() {
+		return
+	}
+	h := s.Settings().Clipboard.History
+	// 间隔为零时按上限及时裁剪，设置保留时长后至少每小时检查一次。
+	hours := h.CleanupIntervalHours
+	if hours == 0 && h.Retention.Unit != "forever" && h.Retention.Value != 0 {
+		hours = 1
+	}
+	due := s.lastCleanup.IsZero() || s.lastPolicy != h || hours > 0 && now.Sub(s.lastCleanup).Hours() >= float64(hours)
+	trim := s.cleanupNeeded.Swap(false) || due
+	sweep := now.Sub(s.lastCacheSweep) >= time.Hour || s.cacheDirty.Load() && now.Sub(s.lastCacheSweep) >= time.Minute
+	if !trim && !sweep {
+		return
+	}
+	if due {
 		s.lastCleanup = now
-		if err := s.Cleanup(context.Background()); err != nil {
+		s.lastPolicy = h
+	}
+	if sweep {
+		s.lastCacheSweep = now
+	}
+	s.maintenance.Store(true)
+	go func() {
+		defer s.maintenance.Store(false)
+		if err := s.maintain(context.Background(), trim, sweep); err != nil {
 			slog.Error("history cleanup", "error", err)
 		}
-	}
+	}()
 }
 
 func (s *Session) SearchUpdated() bool {
 	now := s.Library.SearchRevision()
 	previewChanged := s.links.changed.Swap(false)
-	if s.lastRevision == now && !previewChanged {
+	removed := s.removed.Swap(false)
+	if s.lastRevision == now && !previewChanged && !removed {
 		return false
 	}
 	s.lastRevision = now

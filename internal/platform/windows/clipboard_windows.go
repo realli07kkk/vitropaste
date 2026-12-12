@@ -229,6 +229,10 @@ type format struct {
 func (b *Board) wireFormats(p platform.Payload) ([]format, error) {
 	var formats []format
 	add := func(id uint32, data []byte) { formats = append(formats, format{id: id, data: data}) }
+	if p.Concealed {
+		add(b.excluded, []byte{1, 0, 0, 0})
+		add(b.history, []byte{0, 0, 0, 0})
+	}
 	if p.Kind != clipboard.Text && p.Text.HTML != "" {
 		add(b.html, htmlBytes(p.Text.HTML))
 	}

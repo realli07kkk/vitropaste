@@ -54,7 +54,7 @@ func (s *Session) ExternalTarget(ctx context.Context, id, action string) (target
 				target, err = clipboard.ImagePath(d.Layout.Resources(), item.Content, false)
 				return err
 			case item.Kind == clipboard.Files:
-				target, _, _ = strings.Cut(item.Content, "\n")
+				target = clipboard.FilePaths(item.Content)[0]
 			case kind == "path":
 				target = plain
 			}

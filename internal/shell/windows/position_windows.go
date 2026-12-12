@@ -58,7 +58,7 @@ func (a *app) releaseIdle() {
 		return
 	}
 	for _, w := range a.windows {
-		if w.label == shell.Clipboard || w.view == nil || win32.IsWindowVisible(w.hwnd) != 0 {
+		if a.session.TransferActive(w.label) || w.label == shell.Clipboard || w.view == nil || win32.IsWindowVisible(w.hwnd) != 0 {
 			w.hiddenAt = time.Time{}
 			continue
 		}
@@ -68,6 +68,10 @@ func (a *app) releaseIdle() {
 		}
 		if time.Since(w.hiddenAt) < time.Duration(max(5, cfg.IdleDestroySeconds))*time.Second {
 			continue
+		}
+		if w.cancelImages != nil {
+			w.cancelImages()
+			w.cancelImages = nil
 		}
 		w.controller.Close()
 		w.life.Clear()

@@ -35,11 +35,11 @@ func (a *app) installSystem() error {
 		d := cfg.Appearance.Theme == "dark"
 		a.dark = &d
 	}
-	a.last = a.board.Sequence()
 	if ok, err := win32.AddClipboardFormatListener(h); ok == 0 {
 		return err
 	}
 	win32.SetTimer(h, 1, 500, 0)
+	win32.PostMessage(h, win32.WM_CLIPBOARDUPDATE, 0, 0)
 	a.syncHotkeys(nil)
 	module, _ := win32.GetModuleHandle(nil)
 	icon, _ := win32.LoadIcon(module, win32.MAKEINTRESOURCE(1))
@@ -68,6 +68,8 @@ func (a *app) removeSystem() {
 	h := a.clipboard.hwnd
 	win32.RemoveClipboardFormatListener(h)
 	win32.KillTimer(h, 1)
+	win32.KillTimer(h, retryTimer)
+	win32.KillTimer(h, captionTimer)
 	for i := int32(1); i <= 3; i++ {
 		win32.UnregisterHotKey(h, i)
 	}
@@ -112,7 +114,9 @@ func (a *app) show(w *window) {
 	}
 	w.syncShadow()
 	if w.view != nil {
-		w.Emit(w.label, "visible", json.RawMessage("true"))
+		if w.ready {
+			w.Emit(w.label, "visible", json.RawMessage("true"))
+		}
 		if w.label == shell.Preference && a.session.PendingBackup != "" {
 			v, _ := json.Marshal(map[string]string{"field": "importPath", "path": a.session.PendingBackup})
 			w.Emit(w.label, "chosen", v)

@@ -77,15 +77,27 @@ func Thumbnail(resources, name string) (string, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
-	src, _ := ImagePath(resources, name, false)
-	f, err := os.Open(src)
+	data, err := RenderThumbnail(resources, name)
 	if err != nil {
 		return "", err
+	}
+	return dst, atomicfile.Write(dst, func(w io.Writer) error { _, err := w.Write(data); return err })
+}
+
+// RenderThumbnail 仅解码和缩放，磁盘发布前由调用方重新核对历史记录。
+func RenderThumbnail(resources, name string) ([]byte, error) {
+	src, err := ImagePath(resources, name, false)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(src)
+	if err != nil {
+		return nil, err
 	}
 	defer f.Close()
 	im, err := png.Decode(f)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	b := im.Bounds()
 	long := max(b.Dx(), b.Dy())
@@ -95,6 +107,7 @@ func Thumbnail(resources, name string) (string, error) {
 		draw.CatmullRom.Scale(small, small.Bounds(), im, b, draw.Src, nil)
 		out = small
 	}
-	err = atomicfile.Write(dst, func(w io.Writer) error { return png.Encode(w, out) })
-	return dst, err
+	var buf bytes.Buffer
+	err = png.Encode(&buf, out)
+	return buf.Bytes(), err
 }

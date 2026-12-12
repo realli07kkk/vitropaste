@@ -12,8 +12,21 @@ import (
 	"github.com/ncruces/go-sqlite3/driver"
 )
 
+// Revision 只在同一代库内比较，用于防止后台准备覆盖包时漏掉并发写入。
+func (s *Store) Revision(ctx context.Context) ([2]int64, error) {
+	var revision [2]int64
+	err := s.db.QueryRowContext(ctx, revisionSQL).Scan(&revision[0], &revision[1])
+	return revision, err
+}
+
 func (s *Store) SnapshotTo(ctx context.Context, path string) error {
-	_, err := s.db.ExecContext(ctx, "VACUUM INTO ?", path)
+	// 快照独占读连接，避免备份长期占用历史库唯一的写连接。
+	reader, err := openReadOnly(s.path)
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+	_, err = reader.ExecContext(ctx, "VACUUM INTO ?", path)
 	return err
 }
 
@@ -157,10 +170,12 @@ func (s *Store) MergeStaged(ctx context.Context, path string) (MergeResult, erro
 	cols := transferTables[3].columns + ",search_pinyin,search_pinyin_initials,search_pinyin_version"
 	// 同一备份内也可能包含重复指纹。优先保留最早、且 id 未被现用库占用的记录。
 	query := `INSERT INTO main.clipboard_items (` + cols + `) SELECT ` + cols + ` FROM (
-		SELECT i.*,row_number() OVER(PARTITION BY kind,content_hash ORDER BY created_at,rowid) AS pick
-		FROM incoming.clipboard_items i WHERE NOT EXISTS(SELECT 1 FROM main.clipboard_items c WHERE c.id=i.id)
-		AND NOT EXISTS(SELECT 1 FROM main.clipboard_items c WHERE c.kind=i.kind AND c.content_hash=i.content_hash)
-	) WHERE pick=1`
+ SELECT i.*,row_number() OVER(PARTITION BY kind,content_hash,fmt,rich_text ORDER BY created_at,source_row) AS pick
+ FROM (SELECT *,rowid AS source_row,` + textFormat + ` AS fmt,` + richPlain + ` AS rich_text FROM incoming.clipboard_items) i
+ WHERE NOT EXISTS (SELECT 1 FROM main.clipboard_items c WHERE c.id=i.id)
+ AND NOT EXISTS (SELECT 1 FROM main.clipboard_items c WHERE c.kind=i.kind AND c.content_hash=i.content_hash
+ AND ` + textFormat + `=i.fmt AND ` + richPlain + `=i.rich_text)
+ ) WHERE pick=1`
 	rows, err := tx.QueryContext(ctx, query+" RETURNING id")
 	if err != nil {
 		return MergeResult{}, err

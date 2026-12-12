@@ -18,6 +18,7 @@ import (
 )
 
 type Store struct {
+	path   string
 	db     *sql.DB
 	window atomic.Pointer[windowIndex]
 }
@@ -38,7 +39,7 @@ func openAt(ctx context.Context, path string, keepSnapshot bool) (*Store, error)
 	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
-	store := &Store{}
+	store := &Store{path: path}
 	db, err := driver.Open(path, func(conn *sqlite3.Conn) error {
 		store.window.Store(nil) // 连接重建后 total_changes 由零开始。
 		if err := conn.CreateFunction("is_link", 1, sqlite3.DETERMINISTIC|sqlite3.DIRECTONLY, func(ctx sqlite3.Context, args ...sqlite3.Value) {

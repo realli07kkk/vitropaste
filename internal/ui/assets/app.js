@@ -10,7 +10,11 @@ let previewID = "", previewKind = "", previewRequest, dismissTimer;
 let activeRow = null, selectedIndex = 0, category = "all", hiddenQuery = "";
 let restoring = false, panelHidden = false, composing = false;
 let searchDirty = false, historyRequest = null, queuedEnter = null, scrollFrame = 0;
-let preserveSelection = false, restoreRecordFocus = false;
+let preserveSelection = false, restoreRecordFocus = false, followSelection = false;
+let renderedQuery = "", pendingNotice = "", checkHistory = false, expectedSelection = "";
+const requestQueries = new WeakMap();
+let requestSequence = 0;
+const requestID = () => String(++requestSequence) + "-" + Date.now();
 let selected = "", currentTab = "all", rangeHeight = 106, pendingIndex = null, hoverTimer, debounce, noticeTimer;
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");
 let followSystem = root.dataset.theme === "auto";
@@ -54,6 +58,16 @@ function updateTooltips() {
   if (clearSearch) clearSearch.hidden = !filters.q.value;
   group.title = [group.getAttribute("aria-label"), group.selectedOptions[0]?.textContent.trim()].filter(Boolean).join(" · ");
 }
+function applyOpenFilters() {
+  if (panel.dataset.category !== "preserve") category = panel.dataset.category;
+  const favorite = panel.dataset.range === "favorite" || (panel.dataset.range === "preserve" && currentTab === "favorite");
+  filters.tab.value = favorite ? "favorite" : category;
+  if (panel.dataset.group !== "preserve") filters.group.value = panel.dataset.group.replace(/^group:/,"").replace(/^all$/,"");
+  if (filters.group.selectedIndex < 0) filters.group.value = "";
+  currentTab = filters.tab.value;
+}
+// 首次列表请求不依赖原生 visible 消息与页面加载的先后顺序。
+if (panel) applyOpenFilters();
 updateTooltips();
 function closePreview(cancelHover = true) {
   if (cancelHover) clearTimeout(hoverTimer);
@@ -75,7 +89,7 @@ async function loadPreview(mode = "", imageIndex) {
   try {
     const query = new URLSearchParams({id:previewID, mode});
     const doc = await readDocument("/fragments/preview?" + query, controller.signal);
-    if (controller.signal.aborted) return;
+    if (controller.signal.aborted || preview.querySelector(".vision-editor:not([hidden])")) return;
     if (doc.querySelector("[data-preview-id]")?.dataset.previewId !== previewID) { closePreview(); return; }
     endReveal();
     preview.replaceChildren(...doc.body.childNodes);
@@ -90,7 +104,7 @@ async function loadPreview(mode = "", imageIndex) {
   }
 }
 function openPreview(id, kind = "manual", imageIndex) {
-  if (!panel || panelHidden || !id || searchDirty) return;
+  if (!panel || !id || !currentResults()) return;
   const row = rowByID(id);
   if (!row || !visibleRow(row)) return;
   closePreview();
@@ -110,14 +124,39 @@ function keepPreview() {
 function receive({name,payload}) {
   if (name === "liveBackdrop") root.dataset.liveBackdrop = String(payload === true);
   if (name === "appearance") theme(payload);
-  if (name === "notice") {
-    toast(String(payload));
-    if ($("#vision-status")?.dataset.testing) resetVisionTest(payload);
+  if (name === "notice") toast(String(payload));
+  if (name === "transferBusy") {
+    const commands = ["export","import","move","legacy"];
+    for (const form of document.querySelectorAll("form[data-command]")) {
+      if (!commands.includes(form.dataset.command)) continue;
+      form.setAttribute("aria-busy",String(payload));
+      for (const control of form.elements) control.disabled = payload;
+    }
+    for (const b of document.querySelectorAll("[data-action=resetLocation],[data-action=clear],[data-action=finish]")) b.disabled = payload;
+    if (payload) toast(en ? "Working on your data…" : "正在处理数据…");
+    else toast(en ? "Data operation finished" : "数据操作已结束");
+  }
+  if (name === "visionEditResult" && panel) {
+    const editor = [...preview.querySelectorAll(".vision-editor")].find(el => el.dataset.request === payload.RequestID && payload.RequestID);
+    if (!editor) return;
+    delete editor.dataset.request;
+    const input = editor.querySelector("textarea");
+    input.readOnly = false;
+    editor.querySelectorAll("button").forEach(b => b.disabled = false);
+    if (payload.Notice) {
+      editor.querySelector("output").textContent = payload.Notice;
+      input.focus();
+    } else {
+      const detail = editor.closest(".vision-detail");
+      detail.querySelector(".vision-text").textContent = input.value.trim();
+      setEditor(detail,false);
+    }
   }
   if (name === "visionChanged") {
-    if (page === "preference") resetVisionTest(payload.Notice);
+    if (page === "preference" && payload.RequestID && $("#vision-status")?.dataset.testing === payload.RequestID) resetVisionTest(payload.Notice);
     if (panel) {
-      if (payload.Notice) toast(payload.Notice);
+      if (payload.Notice && panelHidden) pendingNotice = payload.Notice;
+      else if (payload.Notice) toast(payload.Notice);
       if (payload.ID) receive({name:"historyChanged"});
     }
   }
@@ -160,12 +199,13 @@ function receive({name,payload}) {
     panelHidden = true;
     clearTimeout(noticeTimer);
     $("#notice").replaceChildren();
+    $("#selection-status").textContent = "";
     hiddenQuery = queryKey();
     clearTimeout(debounce);
     cancelAnimationFrame(scrollFrame);
     scrollFrame = 0;
     pendingIndex = null;
-    restoring = preserveSelection = composing = false;
+    checkHistory = restoring = preserveSelection = composing = false;
     clearGlint();
     closePreview();
     if ($("#confirm").open) $("#confirm").close("cancel");
@@ -206,6 +246,7 @@ function receive({name,payload}) {
   if (name === "groupsChanged" && filters) {
     const saved=filters.group.value;
     readDocument("/").then(doc=>{
+      panel.dataset.offline = doc.querySelector("#panel").dataset.offline;
       filters.group.replaceChildren(...doc.querySelector("[name=group]").children);
       if ([...filters.group.options].some(o=>o.value===saved)) filters.group.value=saved;
       updateTooltips();
@@ -215,25 +256,28 @@ function receive({name,payload}) {
   if (name === "changed" && $("#menu")) send({action:"close"});
   if (name === "visible" && panel) {
     panelHidden = false;
-    if (panel.dataset.category !== "preserve") category = panel.dataset.category;
-    const favorite = panel.dataset.range === "favorite" || (panel.dataset.range === "preserve" && currentTab === "favorite");
-    filters.tab.value = favorite ? "favorite" : category;
-    if (panel.dataset.group !== "preserve") filters.group.value = panel.dataset.group.replace(/^group:/,"").replace(/^all$/,"");
-    if (filters.group.selectedIndex < 0) filters.group.value = "";
-    currentTab = filters.tab.value;
+    applyOpenFilters();
+    if (pendingNotice) { toast(pendingNotice); pendingNotice = ""; }
+    else if (panel.dataset.offline) toast(en ? "Storage offline. Temporary history is in the default folder. See Backups & storage." : "原目录暂不可用，新增记录保存在默认目录。详情见偏好设置中的备份与数据位置。");
     if (panel.dataset.top === "true" || searchDirty || hiddenQuery !== queryKey()) resetList();
     else if (selected && !visibleRow(activeRow)) {
       restoring = true;
       filters.offset.value = String(Math.max(0,selectedIndex-6));
     }
     updateTooltips();
-    if (panel.dataset.focus === "true") filters.q.focus();
+    if (panel.dataset.focus === "true") focusSearch();
+    else if (document.activeElement !== scroller) scroller.focus({preventScroll:true});
   }
   if (name === "hidden" && filters && panel.dataset.clear==="true") { filters.q.value=""; updateTooltips(); }
   if (name === "historyChanged" && panel) {
     clearTimeout(hoverTimer);
     if (panelHidden || searchDirty) return;
-    queuedEnter = null;
+    endReveal();
+    if (queuedEnter && queuedEnter === historyRequest) {
+      // 等当前查询完成后复查同一条件和选中 ID，避免刷新吞键或改贴别的记录。
+      checkHistory = true;
+      return;
+    }
     if (selected && !activeRow) preserveSelection = true;
     if (previewID && preview.querySelector(".vision-detail") && !preview.querySelector(".vision-editor:not([hidden])")) loadPreview();
   }
@@ -307,6 +351,13 @@ async function updateLanguage(language) {
 function queryKey() {
   return JSON.stringify([filters.q.value, filters.tab.value, filters.group.value]);
 }
+function currentResults() {
+  return !panelHidden && !searchDirty && renderedQuery === queryKey();
+}
+function focusSearch() {
+  if (document.activeElement === filters.q) send({action:"editBegin"});
+  else filters.q.focus({preventScroll:true});
+}
 function rowByID(id) {
   return id ? scroller.querySelector('.record[data-id="' + CSS.escape(id) + '"]') : null;
 }
@@ -350,6 +401,10 @@ function pick(id) {
   updateScrollMask();
 }
 function resetList() {
+  $("#selection-status").textContent = "";
+  checkHistory = false;
+  expectedSelection = "";
+  renderedQuery = "";
   clearTimeout(debounce);
   pendingIndex = null;
   closePreview();
@@ -379,7 +434,24 @@ function updateScrollMask() {
   scroller.toggleAttribute("data-above",above);
   scroller.toggleAttribute("data-below",below);
 }
-if (scroller) new ResizeObserver(updateScrollMask).observe(scroller);
+// 先统一测量再折叠，保留收藏、AI 和更多，其他动作仍可由菜单访问。
+function fitActions() {
+  const actions = [...scroller.querySelectorAll(".record-actions")];
+  for (const group of actions) for (const b of group.children) b.hidden = false;
+  const hidden = [];
+  for (const group of actions) {
+    const available = group.closest(".meta").clientWidth - 104;
+    let width = group.getBoundingClientRect().width;
+    for (const b of [...group.children].reverse()) {
+      if (width <= available) break;
+      if (b.matches('[data-action=menu],.favorite-toggle,.vision-button')) continue;
+      width -= b.getBoundingClientRect().width + 2;
+      hidden.push(b);
+    }
+  }
+  for (const b of hidden) b.hidden = true;
+}
+if (scroller) new ResizeObserver(()=>{updateScrollMask();fitActions();}).observe(scroller);
 function layout() {
   const r=$(".range");if(!r||!scroller)return;
   const total=Number(r.dataset.total),offset=Number(r.dataset.offset),cards=[...r.querySelectorAll(".record")];
@@ -389,33 +461,43 @@ function layout() {
   r.querySelector(".before").style.height=offset*rangeHeight+"px";
   r.querySelector(".after").style.height=Math.max(0,total-offset-cards.length)*rangeHeight+"px";
   cards.forEach((row,i) => { row.dataset.index = String(offset+i); });
+  fitActions();
   const original = selected;
   const previousIndex = selectedIndex;
   const next = pendingIndex === null ? null : cards[pendingIndex-offset];
   const same = cards.find(row => row.dataset.id === original);
   const fallback = cards[Math.max(0,Math.min(cards.length-1,previousIndex-offset))];
+  if (original && (!same || (same.dataset.masked === "true" && activeRow?.dataset.masked !== "true"))) {
+    $("#selection-status").textContent = "";
+    if (!next && previewID === original) closePreview();
+  }
   const active = next || same || ((preserveSelection && original && !restoring) ? null : fallback);
-  if (original && !same && !next) queuedEnter = null;
+  if (original && !same && !next && queuedEnter) {
+    queuedEnter = null;
+    toast(en ? "Results changed. Check the selection and press again." : "结果已更新，请确认选中记录后再按一次。");
+  }
   pick(active?.dataset.id || (preserveSelection && total ? original : ""));
-  if (active && (restoring || next || (original && !same))) focusRecord(active);
+  if (active && (restoring || next || (original && !same) || (followSelection && selectedIndex !== previousIndex))) focusRecord(active);
   else if (restoreRecordFocus && document.activeElement === document.body) {
     (active || scroller).focus({preventScroll:true});
   }
-  restoring = restoreRecordFocus = preserveSelection = false;
+  followSelection = restoring = restoreRecordFocus = preserveSelection = false;
   pendingIndex = null;
   updateScrollMask();
 }
 document.addEventListener("htmx:beforeSwap", e => {
   if (e.detail.target.id !== "history") return;
-  if (e.detail.xhr !== historyRequest || panelHidden || searchDirty) {
+  if (e.detail.xhr !== historyRequest || panelHidden || searchDirty || requestQueries.get(e.detail.xhr) !== queryKey()) {
     e.detail.shouldSwap = false;
     return;
   }
   restoreRecordFocus = !!document.activeElement.closest(".record");
+  followSelection = (restoreRecordFocus || previewKind === "manual") && visibleRow(activeRow);
 });
 document.addEventListener("htmx:beforeRequest", e => {
   if (e.detail.target.id === "history") {
     historyRequest = e.detail.xhr;
+    requestQueries.set(historyRequest,queryKey());
     queuedEnter = null;
   }
 });
@@ -426,6 +508,9 @@ document.addEventListener("htmx:afterRequest", e => {
   }
 });
 function historyFailure() {
+  closePreview();
+  $("#selection-status").textContent = "";
+  checkHistory = false;
   queuedEnter = null;
   restoring = preserveSelection = false;
   pendingIndex = null;
@@ -440,11 +525,27 @@ document.addEventListener("htmx:afterSwap", e => {
   decorate();
   if(e.detail.target.id==="plugins"){initShortcutRecorders();renderShortcutStatus();}
   if (e.detail.target.id !== "history") return;
+  renderedQuery = requestQueries.get(e.detail.xhr);
   layout();
   if (previewID && !Array.from(scroller.querySelectorAll(".record")).some(row => row.dataset.id === previewID)) closePreview();
-  if (queuedEnter === e.detail.xhr) {
-    queuedEnter = null;
-    if (!panelHidden && !searchDirty && e.detail.xhr === historyRequest) executeKey("Enter");
+  const queued = queuedEnter === e.detail.xhr;
+  if (queued) queuedEnter = null;
+  if (checkHistory && currentResults()) {
+    checkHistory = false;
+    const id = selected, key = renderedQuery;
+    queueMicrotask(() => {
+      if (!currentResults() || queryKey() !== key || historyRequest) return;
+      refresh();
+      if (queued && id && id === selected) {
+        queuedEnter = historyRequest;
+        expectedSelection ||= id;
+      }
+    });
+  } else if (queued && currentResults() && e.detail.xhr === historyRequest) {
+    const expected = expectedSelection;
+    expectedSelection = "";
+    if (!expected || selected === expected) executeKey("Enter");
+    else toast(en ? "Results changed. Check the selection and press again." : "结果已更新，请确认选中记录后再按一次。");
   }
 });
 document.addEventListener("htmx:responseError",()=>toast(en?"Unable to load local data":"读取本地数据失败"));
@@ -465,6 +566,7 @@ function changeFilters() {
 }
 filters?.q.addEventListener("compositionstart",()=>{
   composing = true;
+  closePreview();
   queuedEnter = null;
   searchDirty = true;
   clearTimeout(debounce);
@@ -501,22 +603,42 @@ function resetVisionTest(message) {
   delete status.dataset.testing;
   $("#vision-form [data-action=visionTest]").disabled = false;
 }
+function setEditor(detail,open) {
+  const editor = detail.querySelector(".vision-editor");
+  const input = editor.querySelector("textarea");
+  const text = detail.querySelector(".vision-text");
+  if (open) {
+    previewRequest?.abort();
+    input.value = text.textContent;
+    editor.querySelector("output").textContent = "";
+  }
+  editor.hidden = !open;
+  text.hidden = open;
+  detail.querySelector(":scope > .actions").hidden = open;
+  if (open) input.focus();
+}
+$("#vision-form")?.addEventListener("input", () => {
+  const status = $("#vision-status");
+  if (status && (status.dataset.testing || status.textContent)) resetVisionTest("");
+});
 function sendVisionConfig(action, clear=false) {
   const form = $("#vision-form");
   if (!clear && !form.reportValidity()) return;
   const {password, enabled, ...patch} = Object.fromEntries(new FormData(form));
   patch.enabled = enabled === "on";
+  const id = requestID();
   if (action === "visionTest") {
     const status = $("#vision-status");
     status.textContent = en ? "Testing with a sample image…" : "正在用内置样图测试…";
-    status.dataset.testing = "true";
+    status.dataset.testing = id;
     form.querySelector("[data-action=visionTest]").disabled = true;
   }
-  send({action, password, patch, flag:clear});
+  send({action, password, patch, flag:clear,requestID:id});
 }
 async function act(b) {
   let action=b.dataset.action;const id=activeID(b);
-  if (b.closest(".record") && (panelHidden || searchDirty || b.closest(".record") !== activeRow || !visibleRow(activeRow))) return;
+  if (panel && b.closest("#preview") && !currentResults()) return;
+  if (b.closest(".record") && (!currentResults() || b.closest(".record") !== activeRow || !visibleRow(activeRow))) return;
   if (action==="clearSearch") {
     filters.q.value = "";
     queuedEnter = null;
@@ -556,16 +678,22 @@ async function act(b) {
     keepPreview();
     previewKind="manual";
     const editor = detail.querySelector(".vision-editor");
-    if (action==="visionEditOpen" || action==="visionEditCancel" || action==="visionEdit") {
+    if (action==="visionEditOpen" || action==="visionEditCancel") {
+      setEditor(detail, action==="visionEditOpen");
+      return;
+    }
+    if (action==="visionEdit") {
       const input = editor.querySelector("textarea");
-      const open = action==="visionEditOpen";
-      if (open) input.value = detail.querySelector(".vision-text").textContent;
-      if (action==="visionEdit" && !input.value.trim()) {input.focus();return;}
-      editor.hidden = !open;
-      detail.querySelector(".vision-text").hidden = open;
-      detail.querySelector(":scope > .actions").hidden = open;
-      if (open) input.focus();
-      if (action==="visionEdit") send({action,id,index,value:input.value});
+      const value = input.value.trim();
+      if (!value || new TextEncoder().encode(value).length > 65536 || value.includes("\0")) {
+        editor.querySelector("output").textContent = en ? "Enter a description of up to 64 KiB." : "请输入不超过 64 KiB 的有效描述。";
+        input.focus();
+        return;
+      }
+      editor.dataset.request = requestID();
+      input.readOnly = true;
+      editor.querySelectorAll("button").forEach(b => b.disabled = true);
+      send({action,id,index,value,requestID:editor.dataset.request});
       return;
     }
   }
@@ -584,7 +712,7 @@ document.addEventListener("click", e=>{
   if(e.target.closest("#confirm"))return;
   const b=e.target.closest("[data-action]");if(b){e.preventDefault();act(b);return;}
   const row=e.target.closest(".record");
-  if (!row || panelHidden || searchDirty) return;
+  if (!row || !currentResults()) return;
   pick(row.dataset.id);
   if (panel.dataset.click.startsWith("singleClick") && visibleRow(row)) send({action:panel.dataset.click.endsWith("Paste")?"paste":"copy",id:selected});
 });
@@ -594,28 +722,34 @@ document.addEventListener("dblclick",e=>{
     if (id && id === previewID && id === selected) { e.preventDefault(); executeKey("Enter"); }
     return;
   }
-  if(panelHidden || searchDirty || e.target.closest("button") || !visibleRow(e.target.closest(".record")) || !panel.dataset.click.startsWith("doubleClick"))return;
+  if(!panel || !currentResults() || e.target.closest("button") || !visibleRow(e.target.closest(".record")) || !panel.dataset.click.startsWith("doubleClick"))return;
   send({action:panel.dataset.click.endsWith("Paste")?"paste":"copy",id:activeID(e.target)});
 });
 document.addEventListener("auxclick",e=>{
   const row=e.target.closest(".record");
-  if (e.button!==1 || !row || e.target.closest("button") || panelHidden || searchDirty || !visibleRow(row)) return;
+  if (e.button!==1 || !row || e.target.closest("button") || !currentResults() || !visibleRow(row)) return;
   pick(row.dataset.id);
   const mode=panel.dataset.middle;
   if (mode!=="disabled") send({action:mode.includes("Paste")?"paste":"copy",id:selected,plain:mode.endsWith("Plain")});
 });
-document.addEventListener("contextmenu",e=>{if(e.target.closest(".record")){e.preventDefault();pick(activeID(e.target));send({action:"window",window:panel.dataset.menu,id:selected,mode:currentTab});}});
-document.addEventListener("dragstart",e=>{if(e.target.closest(".record")){e.preventDefault();clearTimeout(hoverTimer);send({action:"drag",id:activeID(e.target)});}});
+document.addEventListener("contextmenu",e=>{if(e.target.closest(".record")){e.preventDefault();if(!currentResults())return;pick(activeID(e.target));send({action:"window",window:panel.dataset.menu,id:selected,mode:currentTab});}});
+document.addEventListener("dragstart",e=>{if(e.target.closest(".record")){e.preventDefault();if(!currentResults())return;clearTimeout(hoverTimer);send({action:"drag",id:activeID(e.target)});}});
 // 原文件可能已移动或无法解码，移除失效图片后保留文件名、图标和路径。
 document.addEventListener("error", e => {
   const img = e.target;
   if (!img.matches?.('.record[data-kind="files"] .record-image, .file-thumbnail, .file-preview .preview-image')) return;
   const hovered = previewKind === "hover" && preview.contains(img);
-  if (img.matches(".record-image")) img.closest(".record")?.querySelector(".vision-button")?.remove();
-  if (img.matches(".file-thumbnail")) img.closest(".file-chip")?.querySelector(".vision-chip")?.remove();
-  if (img.matches(".preview-image")) img.parentElement.querySelector(".vision-detail")?.remove();
+  if (img.matches(".record-image")) img.closest(".record")?.querySelector(".vision-button:not(.described)")?.remove();
+  if (img.matches(".file-thumbnail")) img.closest(".file-chip")?.querySelector(".vision-chip:not(.described)")?.remove();
+  if (img.matches(".preview-image")) {
+    const detail = img.parentElement.querySelector(".vision-detail");
+    if (detail?.querySelector(".vision-text")) {
+      detail.querySelector(".vision-offline").hidden = false;
+      detail.querySelector("[data-action=visionStart]")?.remove();
+    } else detail?.remove();
+  }
   (img.closest(".image-row") || img).remove();
-  if (hovered && !preview.querySelector(".preview-image")) closePreview();
+  if (hovered && !preview.querySelector(".preview-image,.vision-text")) closePreview();
 }, true);
 document.addEventListener("pointerover",e=>{
   if (!panel || e.pointerType !== "mouse" || previewKind === "manual" || e.buttons || $("#confirm").open) return;
@@ -662,7 +796,7 @@ function focusRecord(row) {
 }
 // 离屏选择保留 ID 和原绝对位置。第一次按键只找回记录，不能补发旧动作。
 function executeKey(key) {
-  if (!selected || panelHidden || searchDirty || restoring || $("#confirm").open) return true;
+  if (!selected || !currentResults() || restoring || $("#confirm").open) return true;
   if (key === " " && panel.dataset.space !== "true") return false;
   if (!visibleRow(activeRow)) {
     queuedEnter = null;
@@ -702,6 +836,7 @@ function navigate(key){
   if ($("#confirm").open || panelHidden || composing) return false;
   if(key==="Escape"){if(previewID)closePreview();else send({action:"close"});return true;}
   if(!panel)return false;
+  if (key === "focusSearch") { focusSearch(); return true; }
   const rows=[...document.querySelectorAll(".record")],idx=rows.findIndex(e=>e.dataset.id===selected);
   if(key==="ArrowDown"||key==="ArrowUp"){
     queuedEnter = null;
@@ -732,6 +867,7 @@ function navigate(key){
   if (key==="Enter" && (searchDirty || historyRequest)) {
     if (searchDirty) refresh(true);
     else if (preserveSelection && !visibleRow(activeRow)) return executeKey(key);
+    expectedSelection = "";
     queuedEnter = historyRequest;
     return true;
   }
@@ -808,8 +944,10 @@ document.addEventListener("submit",async e=>{
       toast(en ? "Use at least 8 characters for the password" : "备份密码至少需要 8 个字符");form.elements.password.focus();return;
     }
   }
-  if((form.dataset.command==="import"&&values.mode==="overwrite"||form.dataset.command==="move")&&
-      !(await confirmAction(en?"Replace the selected data location with this history?":"确认替换目标数据并切换？")))return;
+  if (form.dataset.command==="import" && values.mode==="overwrite" &&
+      !await confirmAction(en ? "Replace current history and settings with this backup?" : "确认用备份覆盖当前历史和设置？")) return;
+  if (form.dataset.command==="move" &&
+      !await confirmAction(en ? "Move history and settings to the selected folder?" : "确认将历史和设置迁移到所选目录？")) return;
   send({...values,action:form.dataset.command,id:form.dataset.id,flag:values.flag==="on",confirmed:true});
   if(form.password)form.password.value="";
 });
@@ -875,7 +1013,7 @@ function clearGlint() {
   glintTarget = null;
 }
 scroller?.addEventListener("pointermove", event => {
-  if (event.pointerType !== "mouse" || event.buttons || $("#confirm").open) return;
+  if (event.pointerType !== "mouse" || event.buttons || $("#confirm").open || !currentResults()) return;
   const card = event.target.closest(".record");
   if (previewKind === "manual" && card !== activeRow) {clearGlint();return;}
   if (card && card.dataset.id !== selected) {
@@ -927,7 +1065,8 @@ async function reveal(button){
 document.addEventListener("pointerdown",e=>{
   if(e.button===0 && e.target.id==="reveal"){e.target.setPointerCapture(e.pointerId);reveal(e.target);}
 });
-for(const event of ["pointerup","pointercancel","lostpointercapture","focusout"])document.addEventListener(event,endReveal);
+for(const event of ["pointerup","pointercancel","lostpointercapture"])document.addEventListener(event,endReveal);
+document.addEventListener("focusout",e=>{ if(e.target.id==="reveal") endReveal(); });
 window.addEventListener("blur",endReveal);
 document.addEventListener("keydown",e=>{if(e.target.id==="reveal" && [" ","Enter"].includes(e.key)){e.preventDefault();if(!e.repeat)reveal(e.target);}});
 document.addEventListener("keyup",e=>{if(e.target.id==="reveal")endReveal();});

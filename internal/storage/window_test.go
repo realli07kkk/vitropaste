@@ -54,7 +54,7 @@ func TestWindowIndexMatchesQueryAndExternalChanges(t *testing.T) {
 	ctx := t.Context()
 	for _, q := range []ListQuery{{Tab: "all"}, {Tab: "text", GroupID: "g"}, {Tab: "link", ExcludeSensitiveSearch: true}, {Keyword: "meeting"}, {Tab: "favorite", Sort: "createdAtDesc"}, {Tab: "image", Sort: "useCountDesc"}} {
 		q.Limit = 30
-		for _, offset := range []int{0, 130, 2, 200, 2200} {
+		for _, offset := range []int{0, 130, 2, 200, 505, 1020, 210, 2098, 2200} {
 			q.Offset = offset
 			got, err := s.Window(ctx, q)
 			if err != nil {
@@ -123,6 +123,41 @@ func BenchmarkWindow(b *testing.B) {
 					b.ReportMetric(float64(samples[(len(samples)*95-1)/100].Microseconds())/1000, "ms/p95")
 				})
 			}
+		})
+	}
+}
+
+// 区分刚写入后首次深滚和已经缓存的相邻分页。
+func BenchmarkWindowAfterWrite(b *testing.B) {
+	s := fixtureWindow(b, 50000)
+	for _, q := range []ListQuery{{Tab: "all"}, {Tab: "text"}, {Tab: "link"}, {Tab: "search", Keyword: "工作记录"}} {
+		b.Run(q.Tab, func(b *testing.B) {
+			if q.Tab == "search" {
+				q.Tab = "all"
+			}
+			q.Limit = 30
+			q.IncludeLinkPreviews = true
+			q.ExcludeSensitiveSearch = true
+			var cold, warm time.Duration
+			for b.Loop() {
+				if err := s.MarkUsed(b.Context(), "r-1"); err != nil {
+					b.Fatal(err)
+				}
+				for _, offset := range []int{0, 200, 300} {
+					q.Offset = offset
+					start := time.Now()
+					if _, err := s.Window(b.Context(), q); err != nil {
+						b.Fatal(err)
+					}
+					if offset == 200 {
+						cold += time.Since(start)
+					} else if offset == 300 {
+						warm += time.Since(start)
+					}
+				}
+			}
+			b.ReportMetric(float64(cold.Microseconds())/1000/float64(b.N), "ms/cold")
+			b.ReportMetric(float64(warm.Microseconds())/1000/float64(b.N), "ms/warm")
 		})
 	}
 }

@@ -48,8 +48,13 @@ func (e *Engine) decoratePaste(ctx context.Context, d *library.Data, item storag
 	}
 	var texts []string
 	for _, v := range desc {
-		if copyText && v.Index != m.Index {
-			continue
+		if copyText {
+			if v.Index != m.Index {
+				continue
+			}
+			// 只复制已保存的文字，无须重新读取原图或访问离线磁盘。
+			*p = platform.Payload{Kind: clipboard.Text, Text: clipboard.TextPayload{Plain: v.Text}}
+			return nil, nil
 		}
 		path, err := imagePath(d, item, v.Index)
 		if err != nil {
@@ -59,15 +64,11 @@ func (e *Engine) decoratePaste(ctx context.Context, d *library.Data, item storag
 			src := imageSource{path: path, maxBytes: int64(d.Settings.Snapshot().Clipboard.Capture.MaxImageMB) << 20}
 			hash, err := src.hash()
 			if err != nil || hash != v.Hash {
-				e.prepareImages(d.Generation, item.ID, item.Entry)
-				return nil, errSource
+				e.prepareImages(d, item.ID, item.Entry)
+				return nil, fmt.Errorf("%w，或在预览中选择「仅粘贴原内容」", errSource)
 			}
 		} else if clipboard.PNGName(p.PNG) != v.Hash+".png" {
 			return nil, errSource
-		}
-		if copyText {
-			*p = platform.Payload{Kind: clipboard.Text, Text: clipboard.TextPayload{Plain: v.Text}}
-			return nil, nil
 		}
 		text := v.Text
 		if len(p.Files) > 1 {
@@ -129,11 +130,15 @@ func richImages(p platform.Payload, text string) string {
 	return b.String()
 }
 
+const CaptionDelay = 220 * time.Millisecond
+
+func (s *Session) FinishCaption() { s.finishCaption(time.Now()) }
+
 func (s *Session) ScheduleCaption(next *Caption, board platform.Board, focused func() bool, paste func() error) {
 	if next == nil {
 		return
 	}
-	next.due = time.Now().Add(220 * time.Millisecond)
+	next.due = time.Now().Add(CaptionDelay)
 	next.board, next.focused, next.paste = board, focused, paste
 	s.pendingCaption = next
 }
@@ -171,7 +176,7 @@ func (s *Session) finishCaption(now time.Time) {
 	})
 	if err != nil {
 		s.vision.mu.Lock()
-		s.vision.events = append(s.vision.events, VisionEvent{Label: shell.Clipboard, Notice: "图片描述粘贴失败，请单独复制描述"})
+		s.vision.events = append(s.vision.events, VisionEvent{Label: shell.Clipboard, Notice: "原内容已粘贴，描述粘贴失败，请单独复制描述"})
 		s.vision.mu.Unlock()
 	}
 }

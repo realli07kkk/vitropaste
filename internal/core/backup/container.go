@@ -155,24 +155,45 @@ func exportPath(path, password string) (string, error) {
 	return path, nil
 }
 
-// v1 将整个 ZIP 作为一条密文。预留认证标签空间，避免 Seal 再分配等大的缓冲区。
-func readPayload(ctx context.Context, r io.Reader, n int64, extra int) ([]byte, error) {
-	if n < 0 || n > int64(^uint(0)>>1)-int64(extra) {
-		return nil, errors.New("invalid backup size")
+// v1 要求单次认证整个 ZIP。大包使用临时文件映射，避免在 Go 堆上
+// 分配与备份等大的连续内存。预留标签空间供 Seal 原地加密。
+const heapPayloadLimit = 32 << 20
+
+func readPayload(ctx context.Context, r io.Reader, n int64, extra int) ([]byte, func(), error) {
+	if extra < 0 || extra > chacha20poly1305.Overhead || n < 0 || n > int64(^uint(0)>>1)-int64(extra) {
+		return nil, nil, errors.New("invalid backup size")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	data := make([]byte, int(n), int(n)+extra)
-	for rest := data; len(rest) > 0; {
-		block := rest[:min(len(rest), 1<<20)]
-		if _, err := io.ReadFull(ctxReader{ctx, r}, block); err != nil {
+	size := int(n) + extra
+	if size <= heapPayloadLimit {
+		data := make([]byte, int(n), size)
+		if _, err := io.ReadFull(ctxReader{ctx, r}, data); err != nil {
 			clear(data)
-			return nil, err
+			return nil, nil, err
 		}
-		rest = rest[len(block):]
+		return data, func() { clear(data[:cap(data)]) }, nil
 	}
-	return data, nil
+	// 先完整写入文件再映射，空间不足时在写入阶段返回错误。
+	f, err := os.CreateTemp("", "vitropaste-payload-*")
+	if err != nil {
+		return nil, nil, err
+	}
+	cleanup := func() { f.Close(); os.Remove(f.Name()) }
+	if _, err = io.CopyN(f, ctxReader{ctx, r}, n); err == nil && extra > 0 {
+		_, err = f.Write(make([]byte, extra))
+	}
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	data, unmap, err := mapPayload(f, size)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	return data[:n], func() { unmap(); cleanup() }, nil
 }
 
 func writeContainer(ctx context.Context, w io.Writer, zipPath, password string) error {
@@ -210,11 +231,11 @@ func writeContainer(ctx context.Context, w io.Writer, zipPath, password string) 
 	if err != nil {
 		return err
 	}
-	plain, err := readPayload(ctx, f, info.Size(), chacha20poly1305.Overhead)
+	plain, release, err := readPayload(ctx, f, info.Size(), chacha20poly1305.Overhead)
 	if err != nil {
 		return err
 	}
-	defer clear(plain)
+	defer release()
 	box, nonce, err := h.box(password)
 	if err != nil {
 		return err
@@ -268,15 +289,15 @@ func readArchive(ctx context.Context, path, password string, consume func(*zip.R
 		if err != nil {
 			return err
 		}
-		data, err := readPayload(ctx, r, info.Size()-pos+int64(r.Buffered()), 0)
+		data, release, err := readPayload(ctx, r, info.Size()-pos+int64(r.Buffered()), 0)
 		if err != nil {
 			return err
 		}
+		defer release()
 		plain, err := box.Open(data[:0], nonce, data, nil)
 		if err != nil {
 			return errors.New("incorrect password or damaged backup")
 		}
-		defer clear(plain)
 		z, err = zip.NewReader(bytes.NewReader(plain), int64(len(plain)))
 		if err != nil {
 			return err

@@ -231,3 +231,55 @@ func TestVisionPipeline(t *testing.T) {
 		t.Fatal("unexpected calls", calls.Load())
 	}
 }
+
+func TestVisionLifecycle(t *testing.T) {
+	s, b, l := testSession(t)
+	ctx := t.Context()
+	file := filepath.Join(t.TempDir(), "revised.png")
+	b.p = platform.Payload{Kind: clipboard.Files, Files: []clipboard.File{{Path: file}}}
+	var id string
+	for n := range 4 {
+		img := image.NewNRGBA(image.Rect(0, 0, 100, 100))
+		img.Pix[0] = byte(30 * n)
+		img.Pix[3] = 255
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, buf.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if n == 1 {
+			cfg := vision.Load(l.Anchor)
+			cfg.Enabled = true
+			cfg.BaseURL = "http://localhost"
+			if err := cfg.Save(l.Anchor); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b.seq++
+		r, err := s.Capture(ctx, b)
+		if err != nil || r.ID == "" || id != "" && r.ID != id {
+			t.Fatal(r, err)
+		}
+		id = r.ID
+		waitVision(t, func() bool { s.vision.mu.Lock(); defer s.vision.mu.Unlock(); return s.vision.workers == 0 })
+		files, _ := os.ReadDir(filepath.Join(l.Anchor, "cache", "ai-images"))
+		if n == 0 && len(files) != 0 || n > 0 && len(files) != 1 {
+			t.Errorf("n=%d 缓存数量 %d", n, len(files))
+		}
+		if n == 3 {
+			if err = s.Library.With(func(d *library.Data) error {
+				return d.Store.SaveDescription(ctx, id, storage.ImageDescription{Hash: strings.TrimSuffix(clipboard.PNGName(buf.Bytes()), ".png"), Text: "saved text"})
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := os.Rename(file, file+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.WriteAction(ctx, b, shell.Message{Action: "copy", Mode: "description", ID: id}); err != nil || b.p.Text.Plain != "saved text" {
+		t.Fatal(b.p, err)
+	}
+}

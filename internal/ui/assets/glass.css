@@ -1087,3 +1087,7 @@ details { border-radius: 12px; }
 .vision-detail .actions { gap: 5px; }
 .vision-detail button { padding: 4px 9px; font-size: 12px; }
 .vision-text { margin: 0 0 10px; color: var(--ink); font-size: 13.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.vision-offline, .vision-error:not(:empty) { display: block; font-size: 12px; margin-bottom: 6px; }
+.vision-offline { color: var(--muted); }
+.vision-error { color: var(--danger); }

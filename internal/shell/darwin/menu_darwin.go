@@ -72,7 +72,6 @@ func (a *app) installSystem() error {
 	a.localizeMenu()
 	a.syncPluginMenu()
 	a.syncHotkeys(nil)
-	a.last = a.board.Sequence()
 	if err := native.SetAutoStart(cfg.General.AutoStart); err != nil {
 		slog.Warn("login item sync", "error", err)
 	}

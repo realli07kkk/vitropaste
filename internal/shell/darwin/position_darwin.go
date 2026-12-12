@@ -76,7 +76,7 @@ func (a *app) releaseIdle() {
 		return
 	}
 	for label, w := range a.windows {
-		if label == shell.Clipboard || objc.Send[bool](w.panel, sel("isVisible")) {
+		if a.session.TransferActive(label) || label == shell.Clipboard || objc.Send[bool](w.panel, sel("isVisible")) {
 			w.hiddenAt = time.Time{}
 			continue
 		}

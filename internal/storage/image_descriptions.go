@@ -76,3 +76,30 @@ func (s *Store) ImageCacheKeys(ctx context.Context) (map[string]bool, error) {
 	}
 	return keep, rows.Err()
 }
+
+func (s *Store) TrackedImages(ctx context.Context, id string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT DISTINCT source_hash FROM image_descriptions WHERE item_id=?", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var keys []string
+	for rows.Next() {
+		var hash string
+		if err = rows.Scan(&hash); err != nil {
+			return nil, err
+		}
+		keys = append(keys, hash)
+	}
+	return keys, rows.Err()
+}
+func (s *Store) TrackedImage(ctx context.Context, id string, index int) (string, error) {
+	var hash string
+	err := s.db.QueryRowContext(ctx, "SELECT COALESCE((SELECT source_hash FROM image_descriptions WHERE item_id=? AND file_index=?),'')", id, index).Scan(&hash)
+	return hash, err
+}
+func (s *Store) ImageKeyReferenced(ctx context.Context, key string) (bool, error) {
+	var used bool
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM image_descriptions WHERE source_hash=?)", key).Scan(&used)
+	return used, err
+}

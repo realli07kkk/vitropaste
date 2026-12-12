@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/realli07kkk/vitropaste/internal/atomicfile"
+	"github.com/realli07kkk/vitropaste/internal/storage"
 )
 
 // 替换事务只操作已知的应用文件。提交前中断，下次打开时恢复完整的上一版。
@@ -105,7 +106,13 @@ func recoverSwap(root string) error {
 	}
 	return os.RemoveAll(work)
 }
-func copyTree(src, dst string, mergeResources bool) error {
+
+type copyOptions struct {
+	merge, link bool
+	images      storage.ImageResources
+}
+
+func copySelected(src, dst string, opts copyOptions) error {
 	return filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error {
 		if path == src && errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -118,22 +125,29 @@ func copyTree(src, dst string, mergeResources bool) error {
 			return err
 		}
 		// 合并只保留本机可重建的网页缓存，其余资源仍按原规则补齐。
-		if mergeResources && d.IsDir() && (rel == "link-icons" || rel == "link-thumbs") {
+		if opts.merge && d.IsDir() && (rel == "link-icons" || rel == "link-thumbs") {
 			return filepath.SkipDir
 		}
 		target := filepath.Join(dst, rel)
 		if d.IsDir() {
 			return os.MkdirAll(target, 0700)
 		}
+		if opts.images != nil && !opts.images.Includes(rel) {
+			return nil
+		}
 		if !d.Type().IsRegular() {
 			return fmt.Errorf("unexpected special file %q", path)
 		}
-		if mergeResources {
+		if opts.merge {
 			if _, err = os.Lstat(target); err == nil {
 				return nil
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
+		}
+		// 合并只链接本库或私有暂存区内不会原地修改的图片。跨盘或不支持硬链接时回退到复制。
+		if opts.link && strings.HasPrefix(filepath.ToSlash(rel), "clipboard-images/") && os.Link(path, target) == nil {
+			return nil
 		}
 		return atomicfile.Write(target, func(w io.Writer) error {
 			f, err := os.Open(path)

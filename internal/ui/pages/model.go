@@ -21,6 +21,7 @@ type Screen struct {
 	Config                    settings.Settings
 	Groups                    []storage.Group
 	Root, BackupPath, Version string
+	OfflineRoot               string
 	Paused                    bool
 }
 
@@ -145,7 +146,7 @@ func (s Screen) Fields() []Section {
 			number("clipboard.history.maxCount", t("最多保留条数（0 为不限）", "Record limit (0 for unlimited)"), cb.History.MaxCount),
 			number("clipboard.history.retention.value", t("保留时长", "Retention period"), cb.History.Retention.Value),
 			choose("clipboard.history.retention.unit", t("保留单位", "Retention unit"), cb.History.Retention.Unit, "forever", t("永久", "Forever"), "hours", t("小时", "Hours"), "days", t("天", "Days"), "weeks", t("周", "Weeks"), "months", t("月", "Months")),
-			number("clipboard.history.cleanupIntervalHours", t("清理间隔（小时）", "Cleanup interval (hours)"), cb.History.CleanupIntervalHours),
+			number("clipboard.history.cleanupIntervalHours", t("定时清理间隔（小时，0 为自动）", "Cleanup interval (hours, 0 for automatic)"), cb.History.CleanupIntervalHours),
 			check("clipboard.content.fetchLinkMetadata", t("联网获取公开链接的网页标题和站点图标", "Fetch titles and site icons for public links online"), cb.Content.FetchLinkMetadata),
 			check("clipboard.preview.imageHoverEnabled", t("悬停预览图片", "Hover to preview images"), cb.Preview.ImageHoverEnabled),
 			check("clipboard.preview.spaceEnabled", t("空格预览", "Space to preview"), cb.Preview.SpaceEnabled),

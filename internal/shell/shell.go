@@ -51,6 +51,7 @@ type Window interface {
 }
 
 type Message struct {
+	RequestID                          string
 	Index                              int
 	Patch                              json.RawMessage
 	Value, Mode, Path, Password, Field string

@@ -23,10 +23,13 @@ type visionState struct {
 	active    map[imageTarget]*visionTask
 	events    []VisionEvent
 }
-type visionTask struct{ cancel context.CancelFunc }
+type visionTask struct {
+	cancel    context.CancelFunc
+	requestID string
+}
 type VisionEvent struct {
-	Label      shell.WindowLabel
-	ID, Notice string
+	Label                 shell.WindowLabel
+	ID, Notice, RequestID string
 }
 
 func (e *Engine) VisionBusy(gen uint64, id string, index int) bool {
@@ -51,6 +54,9 @@ func (e *Engine) cancelVision(id string, index int) {
 	for t, task := range q.active {
 		if (id == "" || t.id == id) && (index < 0 || t.index == index) {
 			task.cancel()
+			if t.id == "" && task.requestID != "" {
+				q.events = append(q.events, VisionEvent{Label: shell.Preference, RequestID: task.requestID, Notice: "已取消连接测试"})
+			}
 			delete(q.active, t)
 		}
 	}
@@ -87,7 +93,7 @@ func (e *Engine) visionAction(ctx context.Context, label shell.WindowLabel, m sh
 					return err
 				}
 				t.id = ""
-				return e.startVision(t, c)
+				return e.startVision(t, c, m.RequestID)
 			}
 			if m.Flag {
 				c.Key = ""
@@ -136,29 +142,33 @@ func (e *Engine) visionAction(ctx context.Context, label shell.WindowLabel, m sh
 			if _, err := lookupImage(ctx, d, t); err != nil {
 				return err
 			}
-			return e.startVision(t, cfg)
+			return e.startVision(t, cfg, "")
 		}
 	})
 	return out, err
 }
 
 // 每次点击最多发出一个请求。删除、取消、改配置后，旧任务即使返回也不能提交。
-func (e *Engine) startVision(t imageTarget, cfg vision.Config) error {
+func (e *Engine) startVision(t imageTarget, cfg vision.Config, requestID string) error {
 	q := &e.vision
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.active == nil {
 		q.active = make(map[imageTarget]*visionTask)
 	}
-	if q.active[t] != nil {
-		return errors.New("正在理解图片，请稍候")
+	if prev := q.active[t]; prev != nil {
+		if t.id != "" {
+			return errors.New("正在理解图片，请稍候")
+		}
+		// 配置变更后可重新测试，仅允许新请求报告结果。
+		prev.cancel()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	task := &visionTask{cancel}
+	task := &visionTask{cancel: cancel, requestID: requestID}
 	q.active[t] = task
 	go func() {
 		defer cancel()
-		event := VisionEvent{Label: shell.Clipboard, ID: t.id}
+		event := VisionEvent{Label: shell.Clipboard, ID: t.id, RequestID: requestID}
 		var err error
 		if t.id == "" {
 			event.Label = shell.Preference
@@ -226,4 +236,21 @@ func (e *Engine) describe(ctx context.Context, t imageTarget, task *visionTask, 
 		}
 		return d.Store.SaveDescription(ctx, t.id, storage.ImageDescription{Index: t.index, Hash: hash, Text: text, Model: cfg.Model})
 	})
+}
+
+// 显式应答编辑和同步校验失败，避免用无关的通用通知结束等待。
+func VisionReply(w shell.Window, label shell.WindowLabel, m shell.Message, err error) bool {
+	name := "visionEditResult"
+	if m.Action == "visionTest" && err != nil {
+		name = "visionChanged"
+	} else if m.Action != "visionEdit" {
+		return false
+	}
+	result := VisionEvent{Label: label, ID: m.ID, RequestID: m.RequestID}
+	if err != nil {
+		result.Notice = err.Error()
+	}
+	data, _ := json.Marshal(result)
+	_ = w.Emit(label, name, data)
+	return err != nil
 }

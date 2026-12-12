@@ -33,9 +33,12 @@ var linkPreviewsSQL string
 //go:embed migrations/0005_image_descriptions.sql
 var imageDescriptionsSQL string
 
+//go:embed migrations/0006_selective_fts.sql
+var selectiveFTSSQL string
+
 type migration struct{ description, script string }
 
-var migrations = []migration{{"init", initialSQL}, {"pinyin search", pinyinSQL}, {"list indexes", listIndexesSQL}, {"link previews", linkPreviewsSQL}, {"image descriptions", imageDescriptionsSQL}}
+var migrations = []migration{{"init", initialSQL}, {"pinyin search", pinyinSQL}, {"list indexes", listIndexesSQL}, {"link previews", linkPreviewsSQL}, {"image descriptions", imageDescriptionsSQL}, {"selective fts", selectiveFTSSQL}}
 
 const migrationLedger = `CREATE TABLE IF NOT EXISTS _sqlx_migrations (
 	version BIGINT PRIMARY KEY,

@@ -73,7 +73,7 @@ templ pinIcon() {
 }
 
 templ clipboardPage(s Screen) {
-	<main id="panel" data-menu={ string(shell.ContextMenu) } data-focus={ strconv.FormatBool(s.Config.Clipboard.Search.DefaultFocus) } data-clear={ strconv.FormatBool(s.Config.Clipboard.Search.ClearOnHide) } data-top={ strconv.FormatBool(s.Config.Clipboard.Window.ScrollToTopOnOpen) } data-range={ s.Config.Clipboard.Window.SelectRangeOnOpen } data-category={ s.Config.Clipboard.Window.SelectCategoryOnOpen } data-group={ s.Config.Clipboard.Window.SelectGroupOnOpen } data-click={ s.Config.Clipboard.Content.AutoPaste } data-middle={ s.Config.Clipboard.Content.MiddleClick } data-hover-image={ strconv.FormatBool(s.Config.Clipboard.Preview.ImageHoverEnabled) } data-delay={ s.Config.Clipboard.Preview.HoverDelayMS } data-space={ strconv.FormatBool(s.Config.Clipboard.Preview.SpaceEnabled) }>
+	<main id="panel" data-offline={ s.OfflineRoot } data-menu={ string(shell.ContextMenu) } data-focus={ strconv.FormatBool(s.Config.Clipboard.Search.DefaultFocus) } data-clear={ strconv.FormatBool(s.Config.Clipboard.Search.ClearOnHide) } data-top={ strconv.FormatBool(s.Config.Clipboard.Window.ScrollToTopOnOpen) } data-range={ s.Config.Clipboard.Window.SelectRangeOnOpen } data-category={ s.Config.Clipboard.Window.SelectCategoryOnOpen } data-group={ s.Config.Clipboard.Window.SelectGroupOnOpen } data-click={ s.Config.Clipboard.Content.AutoPaste } data-middle={ s.Config.Clipboard.Content.MiddleClick } data-hover-image={ strconv.FormatBool(s.Config.Clipboard.Preview.ImageHoverEnabled) } data-delay={ s.Config.Clipboard.Preview.HoverDelayMS } data-space={ strconv.FormatBool(s.Config.Clipboard.Preview.SpaceEnabled) }>
 		<header class="toolbar">
 			<span class="brand-mark" title="VitroPaste" aria-hidden="true">
 				<svg viewBox="0 0 24 24">
@@ -147,7 +147,7 @@ templ Rows(l List) {
 			</div>
 		}
 		for _,c:=range l.Cards {
-			<article class="card record" tabindex="-1" data-has-note={ strconv.FormatBool(c.Note != "") } data-id={ c.ID } data-kind={ c.Kind } data-delete={ strconv.FormatBool(c.DeleteAllowed) } data-confirm-delete={ confirmText(l.Screen, c.DeleteConfirm) } data-pinned={ strconv.FormatBool(c.Pinned) } data-favorite={ strconv.FormatBool(c.Favorite) } draggable="true">
+			<article class="card record" data-masked={ strconv.FormatBool(c.Sensitive && l.Config.Clipboard.Sensitive.RedactSecrets) } tabindex="-1" data-has-note={ strconv.FormatBool(c.Note != "") } data-id={ c.ID } data-kind={ c.Kind } data-delete={ strconv.FormatBool(c.DeleteAllowed) } data-confirm-delete={ confirmText(l.Screen, c.DeleteConfirm) } data-pinned={ strconv.FormatBool(c.Pinned) } data-favorite={ strconv.FormatBool(c.Favorite) } draggable="true">
 				<span class="record-fill" aria-hidden="true"></span>
 				<span class="record-glint" aria-hidden="true"></span>
 				<div class="record-body">
@@ -194,7 +194,7 @@ templ Rows(l List) {
 										<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2h8l4 4v12H4z"></path></svg>
 									}
 									<span>{ f.Name }</span>
-									if c.Image=="" && f.AI.Available {
+									if c.Image=="" && (f.AI.Available || f.AI.Text!="") {
 										@visionButton(l.Screen,f.AI,true)
 									}
 								</span>
@@ -278,7 +278,7 @@ templ Rows(l List) {
 							<button type="button" class="favorite-toggle" data-action="favorite" data-value={ strconv.FormatBool(!c.Favorite) } aria-label={ l.T("收藏", "Favorite") } aria-pressed={ strconv.FormatBool(c.Favorite) } title={ favoriteHint(l.Screen, c.Favorite) }>
 								@starIcon()
 							</button>
-							if c.AI.Available {
+							if c.AI.Available || c.AI.Text!="" {
 								@visionButton(l.Screen,c.AI,false)
 							}
 							for _, cmd := range c.Actions {
@@ -389,8 +389,10 @@ templ menu(d Detail, sub bool) {
 			</button>
 			if d.Card.Kind == "text" {
 				<button data-action="copy" data-plain="true">{ d.T("复制为纯文本","Copy as plain text") }</button>
+				<button data-action="paste" data-plain="true">{ d.T("粘贴纯文本","Paste plain text") }</button>
 			} else if d.Card.Kind == "files" {
 				<button data-action="copy" data-plain="true">{ d.T("复制路径","Copy paths") }</button>
+				<button data-action="paste" data-plain="true">{ d.T("粘贴路径","Paste paths") }</button>
 			}
 			<button data-action="favorite" data-value={ strconv.FormatBool(!d.Card.Favorite) }>
 				{ favoriteHint(d.Screen,d.Card.Favorite) }
@@ -534,6 +536,9 @@ templ preferences(s Screen) {
 							</label>
 						}
 						@field(s, f)
+						if f.Path=="clipboard.history.cleanupIntervalHours"{
+							<small>{ s.T("条数上限在收录后检查。自动模式下，设置保留时长后每小时清理一次。","The count limit applies after capture. Automatic cleanup checks the retention period hourly.") }</small>
+						}
 						if f.Path=="clipboard.window.selectCategoryOnOpen" {
 							<small id="range-hint" hidden>{ s.T("收藏范围优先，退出收藏后应用此类别。","Favorites take priority. This category applies when you leave Favorites.") }</small>
 						}
@@ -620,6 +625,9 @@ templ preferences(s Screen) {
 						{ s.T("导入","Import") }
 					</button>
 				</form>
+				if s.OfflineRoot!=""{
+				<p class="path" role="status">{ s.T("原目录暂不可用，当前使用默认位置。请先导出新增记录，重新连接原目录并重启后再合并。","Original location unavailable. Export new records before reconnecting and restarting, then merge the backup.") } { s.OfflineRoot }</p>
+				}
 				<p class="path">
 					{ s.Root }
 				</p>
@@ -791,6 +799,7 @@ templ visionButton(s Screen,a ImageAI,chip bool) {
 templ description(d Detail,a ImageAI) {
 	if a.Available || a.Text!="" || a.Busy {
 		<div class="vision-detail" data-id={ d.Card.ID } data-vision-index={ strconv.Itoa(a.Index) }>
+			<small class="vision-offline" hidden>{ d.T("原文件暂不可用，以下为已保存的描述。","Source file unavailable. Showing the saved description.") }</small>
 			if a.Text!="" {
 				<p class="vision-text">{ a.Text }</p>
 			}
@@ -814,6 +823,7 @@ templ description(d Detail,a ImageAI) {
 			</div>
 			if a.Text!="" {
 				<div class="vision-editor" hidden>
+					<output role="status" class="vision-error"></output>
 					<textarea aria-label={ d.T("编辑图片描述","Edit description") } rows="5"></textarea>
 					<div class="actions">
 						<button data-action="visionEditCancel">{ d.T("取消","Cancel") }</button>

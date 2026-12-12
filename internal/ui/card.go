@@ -46,7 +46,7 @@ func enrichCard(c *pages.Card, s pages.Screen, i storage.ListItem, group string)
 			c.Title += " · " + byteSize(*i.Size)
 		}
 	case "files":
-		paths := strings.Split(i.DisplayContent, "\n")
+		paths := clipboard.FilePaths(i.DisplayContent)
 		c.Context = fmt.Sprintf(s.T("共 %d 项", "%d items"), len(paths))
 		if dir := commonDirectory(paths, i.Platform == "windows"); dir != "" {
 			c.Context += " · " + compactDirectory(dir)
