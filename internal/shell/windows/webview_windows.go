@@ -90,11 +90,14 @@ func respond(env *wv2.ICoreWebView2Environment, args *wv2.ICoreWebView2WebResour
 func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 	var token wv2.EventRegistrationToken
 	cursor := wv2.NewICoreWebView2CursorChangedEventHandlerByFunc(func(comp *wv2.ICoreWebView2CompositionController, _ *win32.IUnknown) com.Error {
-		var p win32.POINT
-		win32.GetCursorPos(&p)
+		if w.dragging {
+			return 0
+		}
+		mp := win32.GetMessagePos()
+		p := win32.POINT{X: int32(int16(mp)), Y: int32(int16(mp >> 16))}
 		if win32.WindowFromPoint(p) == w.hwnd {
 			var c win32.HICON
-			if comp.GetCursor(&c) >= 0 {
+			if comp.GetCursor(&c) >= 0 && c != 0 {
 				win32.SetCursor(c)
 			}
 		}
@@ -206,12 +209,12 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 				next, err := w.app.session.WriteAction(context.Background(), w.app.board, m)
 				if err == nil {
 					if m.Action == "paste" {
-						w.app.hideClipboard()
+						w.app.hideClipboard(true)
 						w.app.changed()
 						w.app.beginPaste(target, next)
 						return
 					} else if cfg.CopyThenHideWindow {
-						w.app.hideClipboard()
+						w.app.hideClipboard(false)
 					}
 				}
 				if err != nil {
@@ -245,7 +248,10 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 				}
 			case "ready":
 				w.ready = true
-				if win32.IsWindowVisible(w.hwnd) != 0 {
+				if win32.IsWindowVisible(w.hwnd) != 0 && !w.hiding {
+					if w.awaitingReady {
+						w.revealNow(false)
+					}
 					w.Emit(w.label, "visible", json.RawMessage("true"))
 				} else {
 					w.Emit(w.label, "hidden", nil)
@@ -265,7 +271,7 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 				w.app.session.Select(m.ID)
 			case "preview":
 				if w.label == shell.ContextMenu {
-					win32.ShowWindow(w.hwnd, win32.SW_HIDE)
+					w.hideAnimated(false)
 				}
 				data, _ := json.Marshal(m.ID)
 				w.app.clipboard.Emit(shell.Clipboard, "openPreview", data)
@@ -325,7 +331,7 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 						w.Emit(w.label, "notice", v)
 					}
 					if r.Close {
-						win32.ShowWindow(w.hwnd, win32.SW_HIDE)
+						w.hideAnimated(false)
 					}
 					if r.Show != "" {
 						w.app.show(w.app.ensureWindow(r.Show))

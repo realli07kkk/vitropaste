@@ -276,6 +276,7 @@ func glassEffect(c *winrt.ICompositor, host *winrt.ICompositionBrush, dpi float3
 func (s *scene) setTint(dark bool) {
 	changed := s.dark != dark
 	s.dark = dark
+	setWindowDarkFrame(s.hwnd, dark)
 	s.applyBrush(s.blurDPI, changed)
 	if s.ambientDrop != nil {
 		color := lightAmbientShadow

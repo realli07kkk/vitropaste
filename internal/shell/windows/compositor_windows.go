@@ -68,17 +68,6 @@ func create[T any](name string, fn uintptr, object win32.IUnknownObject, args ..
 	return out
 }
 
-type shadowPadding struct {
-	left, top, right, bottom float64
-}
-
-func windowShadowPadding(label shell.WindowLabel) shadowPadding {
-	if label.FitsContent() {
-		return shadowPadding{left: 20, top: 14, right: 20, bottom: 26}
-	}
-	return shadowPadding{left: 28, top: 22, right: 28, bottom: 38}
-}
-
 type scene struct {
 	label           shell.WindowLabel
 	hwnd            win32.HWND
@@ -92,6 +81,8 @@ type scene struct {
 	materialChanged func()
 	retry           backdropRetry
 	edges           *glassEdges
+	motion          *sceneMotion
+	inSizeMove      bool
 	dark            bool
 	tint            *winrt.ICompositionColorBrush
 	shadowRoot      *winrt.IVisual
@@ -101,6 +92,10 @@ type scene struct {
 	contactDrop     *winrt.IDropShadow
 	maskVisual      *winrt.IVisual
 	maskSurface     *winrt.ICompositionVisualSurface
+	maskGeometry    *winrt.ICompositionRoundedRectangleGeometry
+	maskNineGrid    *winrt.ICompositionNineGridBrush
+	maskSetInset    func(*winrt.ICompositionNineGridBrush, float32) int32
+	maskCorner      float32
 	webTarget       *winrt.IContainerVisual
 	web             *winrt.IVisual
 	setSize         func(*winrt.IVisual, winrt.Vector2) int32
@@ -193,10 +188,13 @@ func newScene(c *winrt.ICompositor, hwnd, shadowHwnd win32.HWND, label shell.Win
 			s.shadowRoot = qi[winrt.IVisual](shadowRoot, &winrt.IID_IVisual)
 			qi[winrt.ICompositionTarget](shadowTarget, &winrt.IID_ICompositionTarget).Put_Root(s.shadowRoot)
 			shadowChildren := shadowRoot.Get_Children()
+			c2 := qi[winrt.ICompositor2](c, &winrt.IID_ICompositor2)
 			var maskBrush *winrt.ICompositionBrush
 			if err := checked(func() {
 				shapeVisual := create[winrt.IShapeVisual]("CreateShapeVisual", c5.Vtbl().CreateShapeVisual, c5)
-				shape := create[winrt.ICompositionSpriteShape]("CreateSpriteShapeWithGeometry", c5.Vtbl().CreateSpriteShapeWithGeometry, c5, ptr(g))
+				maskGeom := create[winrt.ICompositionRoundedRectangleGeometry]("CreateRoundedRectangleGeometry mask", c5.Vtbl().CreateRoundedRectangleGeometry, c5)
+				maskGeomBase := qi[winrt.ICompositionGeometry](maskGeom, &winrt.IID_ICompositionGeometry)
+				shape := create[winrt.ICompositionSpriteShape]("CreateSpriteShapeWithGeometry", c5.Vtbl().CreateSpriteShapeWithGeometry, c5, ptr(maskGeomBase))
 				white := create[winrt.ICompositionColorBrush]("Create mask fill", c.Vtbl().CreateColorBrushWithColor, c, 0xffffffff)
 				whiteBrush := qi[winrt.ICompositionBrush](white, &winrt.IID_ICompositionBrush)
 				check("Put_FillBrush", int32(syscallCall2(shape.Vtbl().Put_FillBrush, ptr(shape), ptr(whiteBrush))))
@@ -209,7 +207,22 @@ func newScene(c *winrt.ICompositor, hwnd, shadowHwnd win32.HWND, label shell.Win
 				check("Put_SourceVisual", int32(syscallCall2(vs.Vtbl().Put_SourceVisual, ptr(vs), ptr(maskVis))))
 				surface := qi[winrt.ICompositionSurface](vs, &winrt.IID_ICompositionSurface)
 				sb := create[winrt.ICompositionSurfaceBrush]("CreateSurfaceBrushWithSurface", c.Vtbl().CreateSurfaceBrushWithSurface, c, ptr(surface))
-				maskBrush = qi[winrt.ICompositionBrush](sb, &winrt.IID_ICompositionBrush)
+				surfaceBrush := qi[winrt.ICompositionBrush](sb, &winrt.IID_ICompositionBrush)
+				// 优先用九宫格包装固定小尺寸圆角蒙版，缩放窗口时 0 次离屏重建纹理。
+				if err := checked(func() {
+					ng := create[winrt.ICompositionNineGridBrush]("CreateNineGridBrush mask", c2.Vtbl().CreateNineGridBrush, c2)
+					check("Put_IsCenterHollow mask", int32(syscallCall2(ng.Vtbl().Put_IsCenterHollow, ptr(ng), 0)))
+					check("Put_Source mask", int32(syscallCall2(ng.Vtbl().Put_Source, ptr(ng), ptr(surfaceBrush))))
+					s.maskNineGrid = ng
+					s.maskGeometry = maskGeom
+					purego.RegisterFunc(&s.maskSetInset, ng.Vtbl().SetInsets)
+					maskBrush = qi[winrt.ICompositionBrush](ng, &winrt.IID_ICompositionBrush)
+				}); err != nil {
+					slog.Warn("nine-grid shadow mask unavailable, falling back", "error", err)
+					s.maskNineGrid = nil
+					s.maskGeometry = maskGeom
+					maskBrush = surfaceBrush
+				}
 				s.maskVisual = maskVis
 				s.maskSurface = vs
 				purego.RegisterFunc(&s.setSurfaceSize, vs.Vtbl().Put_SourceSize)
@@ -217,9 +230,10 @@ func newScene(c *winrt.ICompositor, hwnd, shadowHwnd win32.HWND, label shell.Win
 				slog.Warn("rounded shadow mask unavailable", "error", err)
 				s.maskVisual = nil
 				s.maskSurface = nil
+				s.maskGeometry = nil
+				s.maskNineGrid = nil
 				maskBrush = nil
 			}
-			c2 := qi[winrt.ICompositor2](c, &winrt.IID_ICompositor2)
 			makeShadow := func(color uintptr) (*winrt.IVisual, *winrt.IDropShadow) {
 				sv := create[winrt.ISpriteVisual]("shadow visual", c.Vtbl().CreateSpriteVisual, c)
 				vis := qi[winrt.IVisual](sv, &winrt.IID_IVisual)
@@ -245,6 +259,7 @@ func newScene(c *winrt.ICompositor, hwnd, shadowHwnd win32.HWND, label shell.Win
 			s.ambientDrop, s.contactDrop = nil, nil
 		}
 	}
+	s.initMotion()
 	return s
 }
 func syscallCall2(fn, a1, a2 uintptr) uintptr {
@@ -394,8 +409,26 @@ func (s *scene) place(r shell.Rect, radius, scale float64) {
 	}
 	shadowSize := size
 	if s.maskVisual != nil && s.maskSurface != nil {
-		s.setSize(s.maskVisual, size)
-		s.setSurfaceSize(s.maskSurface, size)
+		if s.maskNineGrid != nil && s.maskGeometry != nil {
+			// 九宫格小蒙版只在圆角物理半径变化时重绘一次，缩放窗口时零离屏开销。
+			if s.maskCorner != rad {
+				msize, inset, corner := shadowMaskMetrics(radius, scale)
+				dim := winrt.Vector2{X: msize, Y: msize}
+				s.setGeometrySize(s.maskGeometry, dim)
+				s.setRadius(s.maskGeometry, winrt.Vector2{X: corner, Y: corner})
+				s.setSize(s.maskVisual, dim)
+				s.setSurfaceSize(s.maskSurface, dim)
+				s.maskSetInset(s.maskNineGrid, inset)
+				s.maskCorner = rad
+			}
+		} else {
+			if s.maskGeometry != nil {
+				s.setGeometrySize(s.maskGeometry, size)
+				s.setRadius(s.maskGeometry, winrt.Vector2{X: rad, Y: rad})
+			}
+			s.setSize(s.maskVisual, size)
+			s.setSurfaceSize(s.maskSurface, size)
+		}
 	} else {
 		inset := min(rad*.25, size.X/2, size.Y/2)
 		shadowSize = winrt.Vector2{X: size.X - 2*inset, Y: size.Y - 2*inset}
@@ -405,5 +438,17 @@ func (s *scene) place(r shell.Rect, radius, scale float64) {
 		s.setSize(vis, shadowSize)
 		s.setOffset(vis, shadowOffset)
 		vis.Put_IsVisible(true)
+	}
+}
+
+func (s *scene) setSizeMove(active bool) {
+	if s == nil || s.inSizeMove == active {
+		return
+	}
+	s.inSizeMove = active
+	if s.edges != nil && s.material == materialVibrancy {
+		for _, v := range s.edges.visuals {
+			v.Put_IsVisible(!active)
+		}
 	}
 }

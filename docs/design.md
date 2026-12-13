@@ -4,7 +4,7 @@
 
 关联代码入口：
 - 窗口半径与规格：`internal/shell/shell.go`
-- 原生玻璃着色与合成：`internal/shell/darwin/app_darwin.go`、`internal/shell/windows/compositor_windows.go`、`internal/shell/windows/glass_effect_windows.go`
+- 原生玻璃着色与合成：`internal/shell/darwin/app_darwin.go`、`internal/shell/windows/compositor_windows.go`、`internal/shell/windows/glass_effect_windows.go`、`internal/shell/windows/animation_windows.go`、`internal/shell/windows/motion.go`
 - 窗口定位、外部收起与非激活导航：`internal/shell/darwin/position_darwin.go`、`internal/shell/darwin/outside_darwin.go`、`internal/shell/windows/position_windows.go`、`internal/shell/windows/navigation_windows.go`
 - 页面结构、卡片派生与安全预览：`internal/ui/pages/screens.templ`、`internal/ui/pages/model.go`、`internal/ui/router.go`、`internal/ui/card.go`、`internal/ui/link_preview.go`、`internal/core/richtext/render.go`
 - 样式与交互：`internal/ui/assets/glass.css`、`internal/ui/assets/app.js`
@@ -82,7 +82,8 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
   - 完整效果创建或绑定失败时，`blur` 模式单独模糊宿主背景，并使用浅色 50% / 深色 62% 的着色维持可读性。RDP、系统关闭透明、宿主采样不可用或基础模糊也失败时，`solid` 模式使用不透明冷银灰（`0xf2eae6ff`）或炭灰（`0x2b2421ff`）。窗口显示时复查会话策略，系统设置、合成器、DPI 或主题变化时更新材质。日志 `window backdrop` 记录窗口标签与选用模式。
   - 系统允许采样但意外降级时，重显窗口才尝试恢复。每次至少间隔 30 秒，同一环境最多重试 3 次。环境变化或恢复完整材质后重置次数。日志包含笔刷绑定模式、策略、主题、缩放和重试次数，画面效果仍需真机验证。
   - 实验开关 `VITROPASTE_EDGE_OPTICS=1` 仅对主面板的 `vibrancy` 生效，默认关闭。在着色层下用两个中空九宫格复用同一背景笔刷，外侧 3 DIP 的目标缩放为 1.08，向内到 8 DIP 为 1.02，中心及 WebView 保持不变。边缘创建或绑定异常时独立停用。启用前需在 100%、125%、150%、200% 缩放验证接缝、可读性与跨屏拖动，拖动帧耗时 P95 增幅目标不超过 10%。
-  - 外阴影托管在独立全穿透伴随阴影窗内，使用共享圆角几何驱动的 `ICompositionVisualSurface` 圆角 Mask 与双层 `DropShadow`：主窗口环境影 `BlurRadius = 26 × DPI` / 垂直偏移 `+8 × DPI`、接触影 `BlurRadius = 6 × DPI` / 偏移 `+1.5 × DPI`（`FitsContent` 浮窗分别为 `18/+5` 与 `4/+1`），阴影透明度随深浅色同步切换；Mask 不可用时自动降级为内缩阴影。
+  - 外阴影托管在独立全穿透伴随阴影窗内，使用独立圆角几何驱动的固定小尺寸 `ICompositionVisualSurface` + `ICompositionNineGridBrush` 圆角 Mask（缩放窗口时零离屏重建，仅在圆角物理像素半径变化时刷新，不可用时回退全尺寸或内缩阴影）与双层 `DropShadow`：主窗口环境影 `BlurRadius = 26 × DPI` / 垂直偏移 `+8 × DPI`、接触影 `BlurRadius = 6 × DPI` / 偏移 `+1.5 × DPI`（`FitsContent` 浮窗分别为 `18/+5` 与 `4/+1`），阴影透明度随深浅色同步切换。
+  - 原生显隐动效（`animation_windows.go`、`motion.go`）：窗口创建时禁用 DWM 默认开关窗过渡（`DWMWA_TRANSITIONS_FORCEDISABLED`）并预置暗色框架属性（`DWMWA_USE_IMMERSIVE_DARK_MODE`），尊重系统动画开关（`SPI_GETCLIENTAREAANIMATION`）与 RDP 降级。冷启动等待前端 `ready`（200ms 兜底）后再由同一 `ICompositor` 同步驱动主窗 `root` 与伴随阴影窗 `shadowRoot`（阴影缩放锚点补偿非对称外扩量）：主/次级窗入场 `150ms` 阻尼缓出（`Scale 0.968 → 1`、`Offset.Y +8×DPI → 0`、`Opacity 0 → 1`，`followCursor` 模式锚向光标点），普通退场 `95ms`（`ScopedBatch.Completed` + 超时兜底，退场即刻鼠标穿透且可随时打断），粘贴退场 `60ms` 极速纯淡出且零等待触发焦点恢复与粘贴；`FitsContent` 浮窗以左上角为锚点做 `115ms / 85ms` 轻弹。自定义拖拽按当前显示器刷新率（`EnumDisplaySettingsW`）合帧执行 `BeginDeferWindowPos(2)`，原生 `HTCAPTION`/缩放经 `WM_WINDOWPOSCHANGING` 提前同步阴影窗，拖拽缩放期间暂停实验性边缘折射并在结束时恢复。
 
 ### 3.2 CSS 平台 Token 与对比度分层
 - **面板底雾（`--panel`）**：
@@ -171,7 +172,7 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 - **分割线**：常态 `.record::after` 绘制左右内缩 `12px` 的 `1px` `--row-divider`；末尾项、悬停/选中项以及紧邻悬停/选中项上方的一项自动隐藏分割线，保证高光玻璃层边界干净。
 - **选中态与指针边光**。独立 `.record-fill` 通过透明度过渡，进入 120ms，退出 90ms。镜面边缘 130ms，阴影 150ms。指针光仅沿选中行上缘显示，随横向指针移动，纵向位置从上至下对应 72 至 100px 的径向范围和 100% 至 30% 的峰值比例。离开时用 100ms 淡出。按键拖动、确认框、隐藏、切换选择和减少动态效果时停止跟随。
 - **悬停与键盘选中**：
-  - 鼠标移到记录上即选中并更新粘贴目标，且不抢走搜索框输入焦点（若原焦点在另一条记录上则移回 `#scroll`）。
+  - 鼠标移到记录上即选中并更新粘贴目标，且不抢走搜索框输入焦点（若原焦点在另一条记录上则移回 `#scroll`）；面板刚呼出或键盘 `↑` / `↓` 导航后短暂锁定当前指针基线，待鼠标真实移动 ≥ 4px 才恢复悬停选中，避免静止光标误抢焦点。
   - `↑` / `↓` 切换选中并支持跨虚拟滚动页加载（切换后聚焦目标行；若搜索框持有焦点则向 `#selection-status` 播报新记录摘要）。
   - 回到顶部时选中结果首条，记忆模式保留位置和选择。离屏操作第一次按键只重新定位，按键重复不触发操作。目标已不存在时定位到相邻项且不沿用旧操作。首次加载和再次呼出都应用默认类别、收藏范围、分组及焦点偏好。未要求聚焦搜索时，键盘焦点交给滚动区。查询条件变化后禁用旧结果的行操作。搜索排队的回车遇到后台刷新时，复查查询和选中 ID，目标变化时提示用户重新确认。隐藏、请求失败或条件变化时取消。
   - `Enter` 和双击预览需要指向同一条有效记录。
@@ -205,7 +206,7 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 - 启用时，已有描述的记录默认分步粘贴原始图片或原文件列表和描述，按文件序号排列。首步成功后用独立定时器在约 220 ms 后尝试第二步，写入前复核目标、剪贴板序列与历史库。第二步失败提示在面板下次呼出时可见。两次写入均防重，只记一次复用，不自动发送。可选 HTML 图文同时提供原始表示和纯文本。混合文件、不可内嵌格式或总原图超过 32 MiB 时回退到分步粘贴。显式纯文本、路径、仅原内容与拖放操作不附加说明。
 
 ### 6.3 次级浮层与提示一致性
-- `#preview`、`dialog` 确认框、`#notice` 底部提示条、`.menu` 右键菜单与设置页折叠组 `details` 统一使用 `--island` 磨砂玻璃语义（其中 `dialog`/`#notice`/`.menu`/`details` 共用 `blur(24px) saturate(150%)` 与 `--card-shadow`）。
+- `#preview`、`dialog` 确认框、`#notice` 底部提示条、`.menu` 右键菜单与设置页折叠组 `details` 统一使用 `--island` 磨砂玻璃语义（其中 `dialog`/`#notice`/`.menu`/`details` 共用 `blur(24px) saturate(150%)` 与 `--card-shadow`）；`#preview`（125ms 位移淡入，不对带 `backdrop-filter` 的容器做缩放）、`#notice`（140ms）与 `dialog[open]`（150ms）使用纯合成层入场过渡，并在 `prefers-reduced-motion: reduce` 下关闭。
 - 右键菜单悬停与键盘聚焦态采用系统强调色白字（普通项 `--accent`，删除项 `--danger`）。
 - `#notice` 居中悬浮于底部 `10px`，默认 `5s` 自动消失；macOS 粘贴权限被拒时附加「打开授权设置」快捷按钮。
 - 收录外部复制、从历史复制或将插件图片写入剪贴板时，每次成功复制播放一声短促的快门音。启动时读取已有内容和监听到应用自己的写回时保持安静。「偏好设置 → 外观与启动 → 复制提示音」控制所有复制音效，新安装默认开启。

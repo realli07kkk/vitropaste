@@ -256,6 +256,7 @@ function receive({name,payload}) {
   if (name === "changed" && $("#menu")) send({action:"close"});
   if (name === "visible" && panel) {
     panelHidden = false;
+    lockPointer();
     applyOpenFilters();
     if (pendingNotice) { toast(pendingNotice); pendingNotice = ""; }
     else if (panel.dataset.offline) toast(en ? "Storage offline. Temporary history is in the default folder. See Backups & storage." : "原目录暂不可用，新增记录保存在默认目录。详情见偏好设置中的备份与数据位置。");
@@ -848,6 +849,7 @@ function navigate(key){
   const rows=[...document.querySelectorAll(".record")],idx=rows.findIndex(e=>e.dataset.id===selected);
   if(key==="ArrowDown"||key==="ArrowUp"){
     queuedEnter = null;
+    lockPointer();
     if (searchDirty || restoring) return true;
     const step=key==="ArrowDown"?1:-1;
     if (idx < 0 && selected) {
@@ -1014,6 +1016,18 @@ function decorate(){
 }
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 let glintFrame = 0, glintTarget, glintRect = null, pointerX = 0, pointerY = 0;
+let lastPointerX = null, lastPointerY = null, pointerLocked = false, pointerLockX = null, pointerLockY = null;
+function lockPointer() {
+  pointerLocked = true;
+  pointerLockX = lastPointerX;
+  pointerLockY = lastPointerY;
+  clearGlint();
+}
+document.addEventListener("pointermove", event => {
+  if (event.pointerType !== "mouse") return;
+  lastPointerX = event.clientX;
+  lastPointerY = event.clientY;
+}, {passive: true});
 function clearGlint() {
   cancelAnimationFrame(glintFrame);
   glintFrame = 0;
@@ -1023,6 +1037,15 @@ function clearGlint() {
 }
 scroller?.addEventListener("pointermove", event => {
   if (event.pointerType !== "mouse" || event.buttons || $("#confirm").open || !currentResults()) return;
+  if (pointerLocked) {
+    if (pointerLockX === null) {
+      pointerLockX = event.clientX;
+      pointerLockY = event.clientY;
+      return;
+    }
+    if (Math.hypot(event.clientX - pointerLockX, event.clientY - pointerLockY) < 4) return;
+    pointerLocked = false;
+  }
   const card = event.target.closest(".record");
   if (previewKind === "manual" && card !== activeRow) {clearGlint();return;}
   if (card && card.dataset.id !== selected) {

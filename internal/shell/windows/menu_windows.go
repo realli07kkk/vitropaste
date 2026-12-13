@@ -91,13 +91,24 @@ func (a *app) show(w *window) {
 		}
 	}
 	w.requested = true
+	interrupting := w.hiding
+	w.animGen++
+	win32.KillTimer(w.hwnd, hideTimer)
+	win32.KillTimer(w.hwnd, readyTimer)
+	w.hiding = false
+	w.hideNotified = false
 	if w.view == nil {
 		if a.e3 != nil {
 			w.initialize(a.env, a.e3)
 		}
 		return
 	}
+	wasHidden := win32.IsWindowVisible(w.hwnd) == 0
 	a.position(w)
+	w.frameInterval = monitorFrameInterval(w.hwnd)
+	if wasHidden && a.animEnabled && !isRemoteSession() {
+		w.scene.setRestState(0)
+	}
 	spec, _ := shell.Spec(w.label)
 	if !spec.Focusable {
 		if w == a.clipboard {
@@ -109,11 +120,21 @@ func (a *app) show(w *window) {
 		}
 		win32.SetWindowPos(w.hwnd, win32.HWND_TOPMOST, 0, 0, 0, 0, win32.SWP_NOSIZE|win32.SWP_NOMOVE|win32.SWP_NOACTIVATE|win32.SWP_SHOWWINDOW)
 	} else {
-		a.hideClipboard()
+		a.hideClipboard(false)
 		win32.ShowWindow(w.hwnd, win32.SW_SHOW)
 		win32.SetForegroundWindow(w.hwnd)
 	}
 	w.syncShadowVisible(true, true)
+	a.updateHitSnapshot()
+	if !w.ready && a.animEnabled && !isRemoteSession() {
+		// 冷启动首帧先保持透明，等前端 ready 后再丝滑入场（200ms 超时兜底防止首帧永久不可见）。
+		w.awaitingReady = true
+		win32.SetTimer(w.hwnd, readyTimer, 200, 0)
+	} else if wasHidden || interrupting {
+		w.revealNow(interrupting)
+	} else {
+		w.scene.setRestState(1)
+	}
 	if w.view != nil {
 		if w.ready {
 			w.Emit(w.label, "visible", json.RawMessage("true"))
@@ -124,16 +145,16 @@ func (a *app) show(w *window) {
 		}
 	}
 }
-func (a *app) hideClipboard() {
+func (a *app) hideClipboard(fast bool) {
 	for _, label := range []shell.WindowLabel{shell.ContextSubmenu, shell.ContextMenu, shell.Preview, shell.Clipboard} {
 		if w := a.byLabel(label); w != nil {
-			win32.ShowWindow(w.hwnd, win32.SW_HIDE)
+			w.hideAnimated(fast)
 		}
 	}
 }
 func (a *app) toggle() {
-	if win32.IsWindowVisible(a.clipboard.hwnd) != 0 {
-		a.hideClipboard()
+	if win32.IsWindowVisible(a.clipboard.hwnd) != 0 && !a.clipboard.hiding {
+		a.hideClipboard(false)
 	} else {
 		a.show(a.clipboard)
 	}

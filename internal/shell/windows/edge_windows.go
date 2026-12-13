@@ -64,7 +64,7 @@ func (s *scene) updateEdges(source *winrt.ICompositionBrush, dpi float32) {
 		slog.Warn("edge optics disabled", "window", s.label, "error", err)
 		return
 	}
-	if source != nil {
+	if source != nil && !s.inSizeMove {
 		for _, v := range e.visuals {
 			v.Put_IsVisible(true)
 		}

@@ -84,5 +84,8 @@ func (a *app) releaseIdle() {
 		w.life = nil
 		w.initializing = false
 		w.requested = false
+		w.ready = false
+		w.hiding = false
+		w.awaitingReady = false
 	}
 }

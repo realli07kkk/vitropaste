@@ -94,11 +94,12 @@ type app struct {
 	env        *wv2.ICoreWebView2Environment
 	e3         *wv2.ICoreWebView2Environment3
 	router     http.Handler
-	windows    map[win32.HWND]*window
-	hitWindows atomic.Pointer[[]hitWindow]
-	err        error
-	dark       *bool
-	session    *desktop.Session
+	windows     map[win32.HWND]*window
+	hitWindows  atomic.Pointer[[]hitWindow]
+	err         error
+	dark        *bool
+	animEnabled bool
+	session     *desktop.Session
 	board      *native.Board
 	clipboard  *window
 	target     win32.HWND
@@ -119,22 +120,32 @@ type window struct {
 	initializing, requested, ready bool
 	brushDirty                     bool
 	dpiScale                       float64
+	frameInterval                  time.Duration
+	animGen                        uint64
+	hiding                         bool
+	hideNotified                   bool
+	awaitingReady                  bool
+	inDeferShadow                  bool
 	shadow                         shadowState
 	app                            *app
 	hwnd                           win32.HWND
 	shadowHwnd                     win32.HWND
 	label                          shell.WindowLabel
 	*scene
-	comp          *wv2.ICoreWebView2CompositionController
-	controller    *wv2.ICoreWebView2Controller
-	setBounds     func(*wv2.ICoreWebView2Controller, wv2.TagRECT) int32
-	view          *wv2.ICoreWebView2
-	rect          shell.Rect
-	leftDown      bool
-	dragging      bool
-	dragCursor    win32.POINT
-	dragOrigin    win32.POINT
-	trackingMouse bool
+	comp           *wv2.ICoreWebView2CompositionController
+	controller     *wv2.ICoreWebView2Controller
+	setBounds      func(*wv2.ICoreWebView2Controller, wv2.TagRECT) int32
+	view           *wv2.ICoreWebView2
+	rect           shell.Rect
+	leftDown       bool
+	dragging       bool
+	dragPending    bool
+	dragTimerOn    bool
+	dragCursor     win32.POINT
+	dragOrigin     win32.POINT
+	dragTarget     win32.POINT
+	lastDragCommit time.Time
+	trackingMouse  bool
 }
 
 func (a *app) setTarget(h win32.HWND) {
@@ -184,6 +195,9 @@ func (a *app) drainUI() {
 func (a *app) updateHitSnapshot() {
 	snap := make([]hitWindow, 0, len(a.windows))
 	for h, w := range a.windows {
+		if w.hiding {
+			continue
+		}
 		snap = append(snap, hitWindow{
 			hwnd:        h,
 			rect:        w.rect,
@@ -287,9 +301,15 @@ func (a *app) createWindow(spec shell.WindowSpec) (*window, error) {
 		win32.DestroyWindow(h)
 		return nil, err
 	}
-	w := &window{hwnd: h, shadowHwnd: sh, app: a, label: label, scene: sc}
+	dark := a.dark != nil && *a.dark
+	configureWindowDWM(h, dark)
+	configureWindowDWM(sh, dark)
+	w := &window{hwnd: h, shadowHwnd: sh, app: a, label: label, scene: sc, frameInterval: monitorFrameInterval(h)}
 	w.refreshDPI()
 	w.materialChanged = w.publishBackdrop
+	if a.animEnabled {
+		w.scene.setRestState(0)
+	}
 	a.windows[h] = w
 	if label == shell.Clipboard {
 		a.clipboard = w
@@ -338,9 +358,10 @@ func Run(start desktop.Startup) error {
 	scope := com.NewScope()
 	defer scope.Leave()
 	a := &app{
-		scope:   scope,
-		dark:    systemDark(),
-		windows: make(map[win32.HWND]*window),
+		scope:       scope,
+		dark:        systemDark(),
+		animEnabled: systemAnimationsEnabled(),
+		windows:     make(map[win32.HWND]*window),
 	}
 	err = checked(func() {
 		dispatcher()
@@ -508,7 +529,7 @@ func shadowWndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) win
 	}
 	return win32.DefWindowProc(h, m, wp, lp)
 }
-func (w *window) syncShadowVisible(visible, restack bool) {
+func (w *window) syncShadowRect(left, top, right, bottom int32, visible, restack bool) {
 	if w.shadowHwnd == 0 || w.scene == nil || w.scene.shadowRoot == nil {
 		return
 	}
@@ -519,13 +540,11 @@ func (w *window) syncShadowVisible(visible, restack bool) {
 		}
 		return
 	}
-	var r win32.RECT
-	win32.GetWindowRect(w.hwnd, &r)
 	pl, pt, pr, pb := w.shadowPx(w.scale())
-	sx := r.Left - pl
-	sy := r.Top - pt
-	sw := max(1, (r.Right-r.Left)+pl+pr)
-	sh := max(1, (r.Bottom-r.Top)+pt+pb)
+	sx := left - pl
+	sy := top - pt
+	sw := max(1, (right-left)+pl+pr)
+	sh := max(1, (bottom-top)+pt+pb)
 	sizeChanged := w.shadow.rootW != sw || w.shadow.rootH != sh
 	if sizeChanged {
 		w.setSize(w.shadowRoot, winrt.Vector2{X: float32(sw), Y: float32(sh)})
@@ -552,6 +571,18 @@ func (w *window) syncShadowVisible(visible, restack bool) {
 	w.shadow.x, w.shadow.y, w.shadow.w, w.shadow.h = sx, sy, sw, sh
 	w.shadow.zAfter = w.hwnd
 }
+func (w *window) syncShadowVisible(visible, restack bool) {
+	if w.shadowHwnd == 0 || w.scene == nil || w.scene.shadowRoot == nil {
+		return
+	}
+	if !visible || !w.rect.Valid() {
+		w.syncShadowRect(0, 0, 0, 0, false, restack)
+		return
+	}
+	var r win32.RECT
+	win32.GetWindowRect(w.hwnd, &r)
+	w.syncShadowRect(r.Left, r.Top, r.Right, r.Bottom, true, restack)
+}
 func (w *window) syncShadow() {
 	w.syncShadowVisible(win32.IsWindowVisible(w.hwnd) != 0, false)
 }
@@ -564,15 +595,51 @@ func (w *window) beginDrag() {
 	win32.GetCursorPos(&pt)
 	win32.GetWindowRect(w.hwnd, &r)
 	w.dragging = true
+	w.dragPending = false
 	w.dragCursor = pt
 	w.dragOrigin = win32.POINT{X: r.Left, Y: r.Top}
+	w.dragTarget = w.dragOrigin
+	w.frameInterval = monitorFrameInterval(w.hwnd)
+	w.lastDragCommit = time.Time{}
+	w.setSizeMove(true)
 	win32.SetCapture(w.hwnd)
+}
+func (w *window) flushDrag() {
+	if w.dragTimerOn {
+		win32.KillTimer(w.hwnd, dragTimer)
+		w.dragTimerOn = false
+	}
+	if !w.dragPending {
+		return
+	}
+	w.dragPending = false
+	w.lastDragCommit = time.Now()
+	w.moveWithShadow(w.dragTarget.X, w.dragTarget.Y)
+}
+func (w *window) scheduleDrag(nx, ny int32) {
+	w.dragTarget = win32.POINT{X: nx, Y: ny}
+	w.dragPending = true
+	interval := w.frameInterval
+	if interval <= 0 {
+		interval = dragFrameInterval(60)
+	}
+	if w.lastDragCommit.IsZero() || time.Since(w.lastDragCommit) >= interval {
+		w.flushDrag()
+		return
+	}
+	if !w.dragTimerOn {
+		ms := uint32(max(1, int(interval.Milliseconds())))
+		win32.SetTimer(w.hwnd, dragTimer, ms, 0)
+		w.dragTimerOn = true
+	}
 }
 func (w *window) endDrag() {
 	if !w.dragging {
 		return
 	}
+	w.flushDrag()
 	w.dragging = false
+	w.setSizeMove(false)
 	if win32.GetCapture() == w.hwnd {
 		win32.ReleaseCapture()
 	}
@@ -584,6 +651,8 @@ func (w *window) moveWithShadow(nx, ny int32) {
 	}
 	pl, pt, _, _ := w.shadowPx(w.scale())
 	sx, sy := nx-pl, ny-pt
+	w.inDeferShadow = true
+	defer func() { w.inDeferShadow = false }()
 	if hdwp, _ := win32.BeginDeferWindowPos(2); hdwp != 0 {
 		hdwp, _ = win32.DeferWindowPos(hdwp, w.hwnd, 0, nx, ny, 0, 0, win32.SWP_NOSIZE|win32.SWP_NOZORDER|win32.SWP_NOACTIVATE)
 		if hdwp != 0 {
@@ -805,11 +874,10 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 	switch m {
 	case win32.WM_SHOWWINDOW:
 		if wp == 0 {
-			if w.cancelImages != nil {
-				w.cancelImages()
-				w.cancelImages = nil
-			}
 			w.endDrag()
+			if !w.hideNotified {
+				w.notifyHiddenState()
+			}
 		} else {
 			// 隐藏期间可能换过会话或修改过主题/透明设置。已有实时笔刷且未标脏时直接复用。
 			if a.dark != nil && w.dark != *a.dark {
@@ -819,24 +887,8 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 			w.brushDirty = false
 		}
 		w.syncShadowVisible(wp != 0, true)
-		if wp == 0 && w.label == shell.Preview && w.view != nil {
-			w.Emit(w.label, "hidden", nil)
-		}
 		if w.label == shell.Clipboard {
-			a.hooks.set(wp != 0, false)
-			if wp == 0 && a.session != nil {
-				var rect win32.RECT
-				win32.GetWindowRect(h, &rect)
-				a.session.Remember(w.label, shell.Rect{
-					X:      float64(rect.Left),
-					Y:      float64(rect.Top),
-					Width:  float64(max(1, rect.Right-rect.Left)),
-					Height: float64(max(1, rect.Bottom-rect.Top)),
-				})
-				if w.view != nil {
-					w.Emit(w.label, "hidden", nil)
-				}
-			}
+			a.hooks.set(wp != 0 && !w.hiding, false)
 		}
 	case uiCallbackMessage:
 		a.drainUI()
@@ -849,7 +901,7 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 		return 0
 	case outsideMessage:
 		if w.label == shell.Clipboard {
-			a.hideClipboard()
+			a.hideClipboard(false)
 		}
 		return 0
 	case win32.WM_CLIPBOARDUPDATE:
@@ -859,11 +911,29 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 		a.captureClipboard()
 		return 0
 	case win32.WM_TIMER:
-		if wp == pasteTimer {
+		switch wp {
+		case hideTimer:
+			if w.hiding {
+				w.finishHide()
+			} else {
+				win32.KillTimer(h, hideTimer)
+			}
+			return 0
+		case readyTimer:
+			if w.awaitingReady && win32.IsWindowVisible(h) != 0 && !w.hiding {
+				w.revealNow(false)
+			} else {
+				win32.KillTimer(h, readyTimer)
+				w.awaitingReady = false
+			}
+			return 0
+		case dragTimer:
+			w.flushDrag()
+			return 0
+		case pasteTimer:
 			a.stepPaste()
 			return 0
-		}
-		if wp == captionTimer {
+		case captionTimer:
 			win32.KillTimer(h, captionTimer)
 			a.session.FinishCaption()
 			return 0
@@ -918,6 +988,7 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 		if !settingChangeRelevant(lp) {
 			break
 		}
+		a.animEnabled = systemAnimationsEnabled()
 		visible := win32.IsWindowVisible(h) != 0
 		if dark := systemDark(); dark != nil && a.session != nil && a.session.Settings().Appearance.Theme == "auto" {
 			a.dark = dark
@@ -948,19 +1019,28 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 		return 0
 	case win32.WM_CLOSE:
 		if w == a.clipboard {
-			a.hideClipboard()
+			a.hideClipboard(false)
 		} else {
 			if (w.label == shell.Preference || w.label == shell.Onboarding) && a.recording {
 				a.setShortcutRecording(false, nil)
 			}
-			win32.ShowWindow(h, win32.SW_HIDE)
+			w.hideAnimated(false)
 		}
 		return 0
 	case win32.WM_DPICHANGED:
 		w.refreshDPI()
+		w.frameInterval = monitorFrameInterval(h)
 		suggested := (*win32.RECT)(unsafe.Pointer(lp))
 		win32.SetWindowPos(h, 0, suggested.Left, suggested.Top, suggested.Right-suggested.Left, suggested.Bottom-suggested.Top, win32.SWP_NOZORDER|win32.SWP_NOACTIVATE)
 		w.resize()
+		return 0
+	case win32.WM_ENTERSIZEMOVE:
+		w.frameInterval = monitorFrameInterval(h)
+		w.setSizeMove(true)
+		return 0
+	case win32.WM_EXITSIZEMOVE:
+		w.setSizeMove(false)
+		w.syncShadow()
 		return 0
 	case win32.WM_SIZE:
 		w.resize()
@@ -970,10 +1050,29 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 			w.controller.NotifyParentWindowPositionChanged()
 		}
 		return 0
+	case win32.WM_WINDOWPOSCHANGING:
+		if !w.inDeferShadow && w.shadowHwnd != 0 && w.shadow.visible && lp != 0 {
+			pos := (*win32.WINDOWPOS)(unsafe.Pointer(lp))
+			if pos.Flags&(win32.SWP_NOMOVE|win32.SWP_NOSIZE) != (win32.SWP_NOMOVE | win32.SWP_NOSIZE) {
+				var cur win32.RECT
+				win32.GetWindowRect(h, &cur)
+				left, top := cur.Left, cur.Top
+				width, height := cur.Right-cur.Left, cur.Bottom-cur.Top
+				if pos.Flags&win32.SWP_NOMOVE == 0 {
+					left, top = pos.X, pos.Y
+				}
+				if pos.Flags&win32.SWP_NOSIZE == 0 {
+					width, height = pos.Cx, pos.Cy
+				}
+				w.syncShadowRect(left, top, left+width, top+height, true, pos.Flags&win32.SWP_NOZORDER == 0)
+			}
+		}
 	case win32.WM_WINDOWPOSCHANGED:
-		pos := (*win32.WINDOWPOS)(unsafe.Pointer(lp))
-		restack := pos == nil || pos.Flags&win32.SWP_NOZORDER == 0
-		w.syncShadowVisible(win32.IsWindowVisible(h) != 0, restack)
+		if !w.inDeferShadow {
+			pos := (*win32.WINDOWPOS)(unsafe.Pointer(lp))
+			restack := pos == nil || pos.Flags&win32.SWP_NOZORDER == 0
+			w.syncShadowVisible(win32.IsWindowVisible(h) != 0, restack)
+		}
 	case win32.WM_GETMINMAXINFO:
 		if w.label == shell.Clipboard && lp != 0 {
 			info := (*win32.MINMAXINFO)(unsafe.Pointer(lp))
@@ -984,7 +1083,11 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 		}
 	case win32.WM_CAPTURECHANGED:
 		w.leftDown = false
-		w.dragging = false
+		if w.dragging {
+			w.flushDrag()
+			w.dragging = false
+			w.setSizeMove(false)
+		}
 		return 0
 	case win32.WM_MOUSELEAVE:
 		w.trackingMouse = false
@@ -1002,7 +1105,10 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 			w.controller.MoveFocus(0)
 		}
 	case win32.WM_SETCURSOR:
-		if w.comp != nil {
+		if w.dragging {
+			return 1
+		}
+		if uint32(lp)&0xffff == uint32(win32.HTCLIENT) && w.comp != nil {
 			var c win32.HICON
 			if w.comp.GetCursor(&c) >= 0 && c != 0 {
 				win32.SetCursor(c)
@@ -1010,6 +1116,9 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 			}
 		}
 	case win32.WM_NCHITTEST:
+		if w.hiding {
+			return ^uintptr(0)
+		}
 		p := win32.POINT{X: int32(int16(lp)), Y: int32(int16(lp >> 16))}
 		win32.ScreenToClient(h, &p)
 		x, y := float64(p.X)/w.scale(), float64(p.Y)/w.scale()
@@ -1043,7 +1152,7 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 					win32.GetCursorPos(&pt)
 					nx := w.dragOrigin.X + (pt.X - w.dragCursor.X)
 					ny := w.dragOrigin.Y + (pt.Y - w.dragCursor.Y)
-					w.moveWithShadow(nx, ny)
+					w.scheduleDrag(nx, ny)
 				}
 				return 0
 			}
