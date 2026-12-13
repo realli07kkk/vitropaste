@@ -6,13 +6,17 @@ const panel = $("#panel");
 const filters = $("#filters");
 const scroller = $("#scroll");
 const preview = $("#preview");
+const menu = $("#menu");
+let openID = 0, menuID = "", menuRequest, frameSent = false, framePending = 0, frameFallback = 0;
+let historyDirty = true, loadedOffset = "", loadedDay = "";
+const rowMarkup = new WeakMap();
 let previewID = "", previewKind = "", previewRequest, dismissTimer;
 let activeRow = null, selectedIndex = 0, category = "all", hiddenQuery = "";
 let restoring = false, panelHidden = false, composing = false;
 let searchDirty = false, historyRequest = null, queuedEnter = null, scrollFrame = 0;
 let preserveSelection = false, restoreRecordFocus = false, followSelection = false;
 let renderedQuery = "", pendingNotice = "", checkHistory = false, expectedSelection = "";
-const requestQueries = new WeakMap();
+const requestQueries = new WeakMap(), requestOffsets = new WeakMap();
 let requestSequence = 0;
 const requestID = () => String(++requestSequence) + "-" + Date.now();
 let selected = "", currentTab = "all", rangeHeight = 106, pendingIndex = null, hoverTimer, debounce, noticeTimer;
@@ -27,8 +31,53 @@ function theme(dark) {
 theme(followSystem ? null : root.dataset.theme === "dark");
 systemTheme.addEventListener("change", () => { if (followSystem) theme(null); });
 function send(message) {
+  if (openID) message.openID = openID;
+  if (menu && menuID && !message.id) message.id = menuID;
   if (window.chrome?.webview) window.chrome.webview.postMessage(message);
   else window.webkit?.messageHandlers.vitropaste.postMessage(JSON.stringify(message));
+}
+// 脚本就绪和内容可显示是两个时刻。每次打开最多发一次布局完成通知。
+function frameReady() {
+  if (!openID || frameSent || framePending || panelHidden) return;
+  const token = openID;
+  const notify = () => {
+    if (token !== openID || frameSent) return;
+    cancelAnimationFrame(framePending);
+    clearTimeout(frameFallback);
+    framePending = 0;
+    if (panelHidden || (menu && menu.inert)) return;
+    if (panel && (historyDirty || !currentResults())) return;
+    if (menu || (preview && !panel)) syncGeometry();
+    frameSent = true;
+    send({action:"frameReady"});
+  };
+  framePending = requestAnimationFrame(notify);
+  // 隐藏的 WebView 可能暂停 rAF，已经完成布局时不必等到原生超时。
+  frameFallback = setTimeout(notify, 32);
+}
+function clearMenu() {
+  menuRequest?.abort();
+  menuRequest = null;
+  menu.inert = true;
+  menu.replaceChildren();
+  if ($("#confirm").open) $("#confirm").close("cancel");
+}
+async function loadMenu() {
+  clearMenu();
+  if (!menuID || !openID) return;
+  const request = new AbortController();
+  menuRequest = request;
+  try {
+    const doc = await readDocument(menu.dataset.source, request.signal);
+    if (request !== menuRequest) return;
+    const nav = doc.querySelector(".menu");
+    if (!nav || nav.dataset.id !== menuID) { send({action:"close"}); return; }
+    menu.replaceChildren(nav);
+    menu.inert = false;
+    frameReady();
+  } catch {
+    if (request === menuRequest) send({action:"close"});
+  }
 }
 function toast(text) {
   clearTimeout(noticeTimer); $("#notice").textContent = text;
@@ -122,6 +171,19 @@ function keepPreview() {
   dismissTimer = null;
 }
 function receive({name,payload}) {
+  if (name === "visible" || name === "hidden") {
+    cancelAnimationFrame(framePending);
+    framePending = 0;
+    clearTimeout(frameFallback);
+    frameSent = false;
+    openID = name === "visible" ? payload?.openID || 0 : 0;
+    if (menu) {
+      menuID = name === "visible" ? payload?.id || "" : "";
+      if (menuID) loadMenu();
+      else clearMenu();
+    } else if (!panel && !preview && name === "visible") frameReady();
+  }
+  if (panel && ["historyChanged","preferencesChanged","groupsChanged"].includes(name)) historyDirty = true;
   if (name === "liveBackdrop") root.dataset.liveBackdrop = String(payload === true);
   if (name === "appearance") theme(payload);
   if (name === "notice") toast(String(payload));
@@ -201,6 +263,11 @@ function receive({name,payload}) {
     $("#notice").replaceChildren();
     $("#selection-status").textContent = "";
     hiddenQuery = queryKey();
+    if (historyRequest) {
+      historyDirty = true;
+      window.htmx?.trigger($("#history"), "htmx:abort");
+      historyRequest = null;
+    }
     clearTimeout(debounce);
     cancelAnimationFrame(scrollFrame);
     scrollFrame = 0;
@@ -256,14 +323,31 @@ function receive({name,payload}) {
   if (name === "changed" && $("#menu")) send({action:"close"});
   if (name === "visible" && panel) {
     panelHidden = false;
-    lockPointer();
+    lockPointer(true);
     applyOpenFilters();
     if (pendingNotice) { toast(pendingNotice); pendingNotice = ""; }
     else if (panel.dataset.offline) toast(en ? "Storage offline. Temporary history is in the default folder. See Backups & storage." : "原目录暂不可用，新增记录保存在默认目录。详情见偏好设置中的备份与数据位置。");
-    if (panel.dataset.top === "true" || searchDirty || hiddenQuery !== queryKey()) resetList();
+    const reset = panel.dataset.top === "true" || searchDirty || hiddenQuery !== queryKey();
+    const key = queryKey();
+    const offset = reset ? "0" : filters.offset.value;
+    const reuse = !historyDirty && !searchDirty && renderedQuery === key && loadedOffset === offset &&
+      loadedDay === new Date().toDateString() && !historyRequest;
+    if (reset && reuse) {
+      scroller.scrollTop = 0;
+      pick(scroller.querySelector(".record")?.dataset.id || "");
+    } else if (reset) resetList();
     else if (selected && !visibleRow(activeRow)) {
       restoring = true;
       filters.offset.value = String(Math.max(0,selectedIndex-6));
+    }
+    if (!reuse) {
+      // 原生兜底显示时也不能把旧查询或遮盖前的内容暴露给下一次打开。
+      $("#history").hidden = true;
+      renderedQuery = "";
+    }
+    if (reuse && !restoring) frameReady();
+    else if (!historyRequest || requestQueries.get(historyRequest) !== key || requestOffsets.get(historyRequest) !== filters.offset.value) {
+      refresh();
     }
     updateTooltips();
     if (panel.dataset.focus === "true") focusSearch();
@@ -346,7 +430,8 @@ async function updateLanguage(language) {
     htmx.process($(".dialog-page"));
     initShortcutRecorders();
   }
-  if ($("#menu") || (preview && !panel)) htmx.trigger(document.body,"selection");
+  if (menu) loadMenu();
+  else if (preview && !panel) htmx.trigger(document.body,"selection");
   if(panel) refresh();
 }
 function queryKey() {
@@ -376,7 +461,10 @@ function activateRow(row, active) {
 }
 function pick(id) {
   const row = rowByID(id);
-  if (id === selected && activeRow === row) return;
+  if (id === selected && activeRow === row) {
+    if (row) selectedIndex = Number(row.dataset.index);
+    return;
+  }
   if (id !== selected) {
     endReveal();
     if (previewKind === "hover") closePreview(false);
@@ -493,6 +581,35 @@ function layout() {
   pendingIndex = null;
   updateScrollMask();
 }
+// 同页后台刷新复用原样返回的记录。只比较服务端模板，保留本地焦点、选中和指针状态。
+// 文件缩略图和站点图标的 URL 可能不变而资源已变，这两类仍需重新加载。
+function patchRows(xhr) {
+  const current = $("#history > .range");
+  if (!current || !xhr.responseText || !currentResults() || loadedOffset !== requestOffsets.get(xhr) ||
+      !current.querySelector(".record")) return false;
+  const template = document.createElement("template");
+  template.innerHTML = xhr.responseText;
+  const next = template.content.firstElementChild;
+  if (!next?.matches(".range") || !next.querySelector(".record") || current.dataset.offset !== next.dataset.offset) return false;
+  const old = new Map([...current.querySelectorAll(".record")].map(row=>[row.dataset.id,row]));
+  let previous = current.querySelector(".before");
+  for (const fresh of next.querySelectorAll(".record")) {
+    const id = fresh.dataset.id, prior = old.get(id);
+    const html = fresh.outerHTML;
+    const reuse = prior && rowMarkup.get(prior) === html && !fresh.querySelector(".file-thumbnail,.semantic-icon[src]") &&
+      !(fresh.dataset.kind === "files" && fresh.querySelector(".record-image"));
+    const row = reuse ? prior : fresh;
+    if (!reuse) rowMarkup.set(row,html);
+    if (row !== previous.nextElementSibling) previous.after(row);
+    if (prior && !reuse) prior.remove();
+    old.delete(id);
+    previous = row;
+  }
+  for (const stale of old.values()) stale.remove();
+  Object.assign(current.dataset,next.dataset);
+  glintRect = null;
+  return true;
+}
 document.addEventListener("htmx:beforeSwap", e => {
   if (e.detail.target.id !== "history") return;
   if (e.detail.xhr !== historyRequest || panelHidden || searchDirty || requestQueries.get(e.detail.xhr) !== queryKey()) {
@@ -501,11 +618,17 @@ document.addEventListener("htmx:beforeSwap", e => {
   }
   restoreRecordFocus = !!document.activeElement.closest(".record");
   followSelection = (restoreRecordFocus || previewKind === "manual") && visibleRow(activeRow);
+  if (e.detail.shouldSwap && patchRows(e.detail.xhr)) {
+    e.detail.shouldSwap = false;
+    decorate();
+    finishHistory(e.detail.xhr);
+  }
 });
 document.addEventListener("htmx:beforeRequest", e => {
   if (e.detail.target.id === "history") {
     historyRequest = e.detail.xhr;
     requestQueries.set(historyRequest,queryKey());
+    requestOffsets.set(historyRequest,filters.offset.value);
     queuedEnter = null;
   }
 });
@@ -516,6 +639,7 @@ document.addEventListener("htmx:afterRequest", e => {
   }
 });
 function historyFailure() {
+  historyDirty = true;
   closePreview();
   $("#selection-status").textContent = "";
   checkHistory = false;
@@ -530,13 +654,24 @@ for (const name of ["htmx:sendError","htmx:timeout"]) {
   });
 }
 document.addEventListener("htmx:afterSwap", e => {
+  if (e.detail.target.id === "history") {
+    for (const row of e.detail.target.querySelectorAll(".record")) rowMarkup.set(row,row.outerHTML);
+  }
   decorate();
   if(e.detail.target.id==="plugins"){initShortcutRecorders();renderShortcutStatus();}
-  if (e.detail.target.id !== "history") return;
-  renderedQuery = requestQueries.get(e.detail.xhr);
+  if (e.detail.target === preview && !panel) frameReady();
+  if (e.detail.target.id === "history") finishHistory(e.detail.xhr);
+});
+function finishHistory(xhr) {
+  $("#history").hidden = false;
+  historyDirty = checkHistory;
+  loadedOffset = requestOffsets.get(xhr);
+  loadedDay = new Date().toDateString();
+  renderedQuery = requestQueries.get(xhr);
   layout();
+  frameReady();
   if (previewID && !Array.from(scroller.querySelectorAll(".record")).some(row => row.dataset.id === previewID)) closePreview();
-  const queued = queuedEnter === e.detail.xhr;
+  const queued = queuedEnter === xhr;
   if (queued) queuedEnter = null;
   if (checkHistory && currentResults()) {
     checkHistory = false;
@@ -549,13 +684,13 @@ document.addEventListener("htmx:afterSwap", e => {
         expectedSelection ||= id;
       }
     });
-  } else if (queued && currentResults() && e.detail.xhr === historyRequest) {
+  } else if (queued && currentResults() && xhr === historyRequest) {
     const expected = expectedSelection;
     expectedSelection = "";
     if (!expected || selected === expected) executeKey("Enter");
     else toast(en ? "Results changed. Check the selection and press again." : "结果已更新，请确认选中记录后再按一次。");
   }
-});
+}
 document.addEventListener("htmx:responseError",()=>toast(en?"Unable to load local data":"读取本地数据失败"));
 filters?.addEventListener("submit",e=>{e.preventDefault();if(!composing)refresh(true);});
 function scheduleSearch(delay=100) {
@@ -645,6 +780,8 @@ function sendVisionConfig(action, clear=false) {
   send({action, password, patch, flag:clear,requestID:id});
 }
 async function act(b) {
+  const token = openID;
+  if (menu && (menu.inert || !menu.contains(b) || activeID(b) !== menuID)) return;
   let action=b.dataset.action;const id=activeID(b);
   if (panel && b.closest("#preview") && !currentResults()) return;
   if (b.closest(".record") && (!currentResults() || b.closest(".record") !== activeRow || !visibleRow(activeRow))) return;
@@ -672,6 +809,7 @@ async function act(b) {
   }
   const mode = b.dataset.mode || $(".menu")?.dataset.tab || currentTab;
   if(b.dataset.confirm && !(await confirmAction(b.dataset.confirm)))return;
+  if (menu && (token !== openID || menu.inert || id !== menuID || !b.isConnected)) return;
   if (action==="visionDefault") {
     const prompt = $("#vision-form textarea");
     prompt.value = prompt.dataset.default;
@@ -746,6 +884,7 @@ document.addEventListener("dragstart",e=>{if(e.target.closest(".record")){e.prev
 // 原文件可能已移动或无法解码，移除失效图片后保留文件名、图标和路径。
 document.addEventListener("error", e => {
   const img = e.target;
+  if (panelHidden && img.matches?.("#history img")) historyDirty = true;
   if (!img.matches?.('.record[data-kind="files"] .record-image, .file-thumbnail, .file-preview .preview-image')) return;
   const hovered = previewKind === "hover" && preview.contains(img);
   if (img.matches(".record-image")) img.closest(".record")?.querySelector(".vision-button:not(.described)")?.remove();
@@ -962,11 +1101,12 @@ document.addEventListener("submit",async e=>{
   if(form.password)form.password.value="";
 });
 const floating = !panel && (preview || $("#menu"));
-const geometry = new ResizeObserver(() => {
+function syncGeometry() {
+  if (menu?.inert) return;
   const bounds = (floating.querySelector(".menu") || floating).getBoundingClientRect();
   send({action:"geometry", rect:{x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height}});
-});
-if(floating) geometry.observe(floating);
+}
+if(floating) new ResizeObserver(syncGeometry).observe(floating);
 // 由浏览器解析 CSS 色彩空间，多色渐变没有单一等价值。
 function colorEquivalents(value) {
   if (!CSS.supports("color", value) || /(?:var|env|attr)\(|currentcolor/i.test(value)) return "";
@@ -1017,7 +1157,8 @@ function decorate(){
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 let glintFrame = 0, glintTarget, glintRect = null, pointerX = 0, pointerY = 0;
 let lastPointerX = null, lastPointerY = null, pointerLocked = false, pointerLockX = null, pointerLockY = null;
-function lockPointer() {
+function lockPointer(reopened = false) {
+  if (reopened) lastPointerX = lastPointerY = null;
   pointerLocked = true;
   pointerLockX = lastPointerX;
   pointerLockY = lastPointerY;
@@ -1321,4 +1462,5 @@ window.addEventListener("blur", () => stopRecording(true, true));
 document.addEventListener("visibilitychange", () => { if (document.hidden) stopRecording(true, true); });
 window.addEventListener("pagehide", () => stopRecording(true, true));
 initShortcutRecorders();
-send({action:"ready"});
+// defer 脚本在 HTMX 注册 load 请求之后再通知原生端，避免 visible 重复请求。
+document.addEventListener("DOMContentLoaded", () => send({action:"ready"}), {once:true});

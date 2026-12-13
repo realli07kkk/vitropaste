@@ -25,7 +25,7 @@ templ Page(s Screen) {
 				case shell.Clipboard:
 					@clipboardPage(s)
 				case shell.Preview:
-					<article id="preview" class="card" hx-get="/fragments/preview" hx-trigger="load, visible from:body, selection from:body" hx-sync="this:replace"></article>
+					<article id="preview" class="card" hx-get="/fragments/preview" hx-trigger="visible from:body, selection from:body" hx-sync="this:replace"></article>
 				case shell.Preference:
 					@preferences(s)
 				case shell.Onboarding:
@@ -33,7 +33,7 @@ templ Page(s Screen) {
 				case shell.Update:
 					@updates(s)
 				case shell.ContextMenu, shell.ContextSubmenu:
-					<div id="menu" hx-get={ "/fragments" + windowPath(s.Label) } hx-trigger="load, visible from:body, selection from:body"></div>
+					<div id="menu" data-source={ "/fragments" + windowPath(s.Label) } inert></div>
 			}
 			<output id="notice" role="status" aria-live="polite"></output>
 			<dialog id="confirm">
@@ -126,7 +126,7 @@ templ clipboardPage(s Screen) {
 				</svg>
 			</button>
 		</header>
-		<section id="scroll" tabindex="0" aria-label={ s.T("历史记录", "Clipboard history") }><div id="history" hx-get="/fragments/list" hx-include="#filters" hx-sync="this:replace" hx-trigger="load, refreshHistory from:body, historyChanged from:body, visible from:body"></div></section>
+		<section id="scroll" tabindex="0" aria-label={ s.T("历史记录", "Clipboard history") }><div id="history" hx-get="/fragments/list" hx-include="#filters" hx-sync="this:replace" hx-trigger="load, refreshHistory from:body, historyChanged from:body"></div></section>
 		<span class="sr-only" id="selection-status" role="status"></span>
 		<article id="preview" class="card" aria-label={ s.T("内容预览", "Content preview") } hidden></article>
 	</main>

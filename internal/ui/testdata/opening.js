@@ -1,0 +1,86 @@
+async page => {
+  page.setDefaultTimeout(4000);
+  const errors = [];
+  page.on("pageerror",err=>errors.push(err.message));
+  const check = (ok,label)=>{if(!ok)throw Error(label+" "+errors.join(" / "));};
+  const send = (name,payload)=>page.evaluate(({name,payload})=>window.dispatchEvent(new CustomEvent("vitropaste",{detail:{name,payload}})),{name,payload});
+  const ready = id=>page.waitForFunction(id=>window.sent.some(m=>m.action==="frameReady" && m.openID===id),id);
+  let count = 0;
+  const stall = async path=>{
+    let release;
+    const gate = new Promise(r=>release=r);
+    const request = page.waitForRequest(path);
+    await page.route(path,async r=>{await gate;await r.continue();},{times:1});
+    return {request,release};
+  };
+  const countList = request=>{if(request.url().includes("/fragments/list"))count++;};
+  page.on("request",countList);
+  await page.setViewportSize({width:966,height:595});
+  const list = await stall("**/fragments/list?*");
+  await page.reload();
+  const bridge = () => page.evaluate(()=>{
+    window.sent=[];
+    window.webkit={messageHandlers:{vitropaste:{postMessage:s=>sent.push(JSON.parse(s))}}};
+  });
+  await bridge();
+  await list.request;
+  await send("visible",{openID:1});
+  check(!await page.evaluate(()=>sent.some(m=>m.action==="frameReady")),"premature first frame");
+  list.release();
+  await ready(1);
+  const [a,b] = await page.locator(".record").evaluateAll(rows=>rows.map(r=>r.dataset.id));
+  check(a && b && count===1,"duplicate first request "+count);
+  const point = (index,y)=>page.evaluate(({index,y})=>{
+    document.querySelectorAll(".record")[index].dispatchEvent(new PointerEvent("pointermove",{pointerType:"mouse",bubbles:true,clientX:125,clientY:y,screenX:620,screenY:440}));
+    return document.querySelector(".selected").dataset.index;
+  },{index,y});
+  await point(1,180);
+  await send("hidden");
+  await send("visible",{openID:2});
+  await ready(2);
+  check(count===1,"unchanged history reloaded");
+  check(await point(2,285)==="0","old client coordinate stole selection");
+  await send("navigation","ArrowDown");
+  check(await point(2,287)==="1" && await point(2,290)==="2","keyboard pointer threshold");
+  await send("hidden");
+  await send("historyChanged");
+  await send("visible",{openID:3});
+  await ready(3);
+  check(count===2,"missed hidden change");
+  const retained = await page.locator('.record[data-kind="text"]').first().elementHandle();
+  const update = page.waitForResponse("**/fragments/list?*");
+  await send("historyChanged");
+  await update;
+  await page.waitForFunction(()=>!document.querySelector("#history.htmx-request"));
+  check(await retained.evaluate(el=>el.isConnected),"unchanged record was replaced");
+  page.off("request",countList);
+  await page.goto(new URL("/context-menu",page.url()).href);
+  await bridge();
+  const menu = async (openID,id)=>{
+    await page.evaluate(id=>fetch("/fixture/select?id="+encodeURIComponent(id),{method:"POST"}).then(r=>r.ok),id);
+    await send("visible",{openID,id});
+  };
+  await menu(4,a);
+  await ready(4);
+  const prior = await page.locator('[data-action="paste"]').first().elementHandle();
+  const pending = await stall("**/fragments/context-menu");
+  await menu(5,b);
+  await pending.request;
+  await prior.evaluate(el=>el.click());
+  check(!await page.locator('[data-action="paste"]').count(),"stale actions visible");
+  pending.release();
+  await ready(5);
+  await page.locator('[data-action="paste"]').first().click();
+  const pasted = await page.evaluate(()=>sent.filter(m=>m.action==="paste"));
+  check(pasted.length===1 && pasted[0].id===b && pasted[0].openID===5,"stale menu target");
+  await send("hidden");
+  await send("visible",{openID:6,id:a}); // 路由仍返回 B
+  await page.waitForFunction(()=>sent.some(m=>m.action==="close" && m.openID===6 && m.id));
+  check(!await page.locator('[data-action="paste"]').count(),"mismatched menu accepted");
+  await menu(7,b);
+  await ready(7);
+  const events = await page.evaluate(()=>sent.filter(m=>m.openID===7).map(m=>m.action));
+  check(events.includes("geometry") && events.indexOf("geometry")<events.indexOf("frameReady"),"menu geometry is late");
+  check(!errors.length,"opening exceptions");
+  return "opening checks passed";
+}

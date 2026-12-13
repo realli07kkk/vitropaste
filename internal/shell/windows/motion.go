@@ -118,7 +118,7 @@ func motionSpec(label shell.WindowLabel, enter, fast bool, scale float64) motion
 	}
 }
 
-// anchorPoints 返回主窗 root 与伴随阴影窗 shadowRoot 对应的物理像素缩放锚点。
+// anchorPoints 返回主窗 panel 与伴随阴影窗 shadowRoot 对应的物理像素缩放锚点。
 // 阴影窗四边外扩非对称，其锚点必须加上 (left, top) 外扩量以保证主玻璃与阴影缩放完全重合。
 func anchorPoints(rect shell.Rect, scale float64, label shell.WindowLabel, cursorAnchor bool, cursorRelX, cursorRelY float64) (mainX, mainY, shadowX, shadowY float32) {
 	if scale <= 0 {
@@ -165,19 +165,10 @@ func shadowMaskMetrics(radius, scale float64) (size, inset, corner float32) {
 	return size, inset, corner
 }
 
-// dragFrameInterval 根据当前显示器刷新率计算拖拽合帧间隔，防止 1000Hz 高刷鼠标塞满 DWM 提交队列。
+// dragFrameInterval 是合成时钟不可用时使用的完整帧周期。
 func dragFrameInterval(refreshHz uint32) time.Duration {
 	if refreshHz < 30 || refreshHz > 480 {
 		refreshHz = 60
 	}
-	// 取约 0.55 倍帧周期作为节流下限，既把 1000Hz 鼠标收敛到显示器节拍，又不引入额外一帧延迟。
-	us := int64(550000) / int64(refreshHz)
-	d := time.Duration(us) * time.Microsecond
-	if d < 2*time.Millisecond {
-		return 2 * time.Millisecond
-	}
-	if d > 10*time.Millisecond {
-		return 10 * time.Millisecond
-	}
-	return d
+	return time.Second / time.Duration(refreshHz)
 }

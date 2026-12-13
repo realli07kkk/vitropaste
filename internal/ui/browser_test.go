@@ -142,6 +142,9 @@ func TestBrowserHistory(t *testing.T) {
 	session.Select(selected)
 	mux := http.NewServeMux()
 	mux.Handle("/", ui.NewRouter(session))
+	mux.HandleFunc("POST /fixture/select", func(w http.ResponseWriter, r *http.Request) {
+		session.Select(r.URL.Query().Get("id"))
+	})
 	mux.HandleFunc("POST /fixture/mask", func(w http.ResponseWriter, r *http.Request) {
 		if err := lib.With(func(d *library.Data) error {
 			id := r.URL.Query().Get("id")
@@ -186,6 +189,15 @@ func TestBrowserHistory(t *testing.T) {
 	run("open", server.URL, "--browser=chrome")
 	defer run("close")
 	run("snapshot")
+	opening, err := filepath.Abs("testdata/opening.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := run("run-code", "--filename="+opening); !strings.Contains(result, `"opening checks passed"`) {
+		t.Fatal(result)
+	}
+	session.Select(selected)
+	run("goto", server.URL)
 	out := run("run-code", "--filename="+script)
 	if !strings.Contains(out, `### Result`+"\n"+`"history checks passed"`) {
 		t.Fatal(out)

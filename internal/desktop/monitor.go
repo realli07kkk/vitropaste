@@ -13,7 +13,7 @@ var readDelays = [...]time.Duration{
 	150 * time.Millisecond, 300 * time.Millisecond, 600 * time.Millisecond,
 }
 
-// 只在原生线程调用。保留第一次通知的来源，防止切换应用后错误归属或绕过排除规则。
+// 由各平台的单一采集线程串行调用。保留第一次通知的来源，防止切换应用后错误归属或绕过排除规则。
 type clipboardMonitor struct {
 	seen, done bool
 	seq        uint64
@@ -35,8 +35,11 @@ func (s *Session) pollClipboard(b platform.Board, seq uint64, preset *storage.Or
 	m := &s.monitor
 	cur := b.Sequence()
 	if cur != seq {
+		// 异步任务只拥有通知发生时的来源，不能替下一条通知采集或标记完成。
+		if preset != nil {
+			return false, 0, nil
+		}
 		seq = cur
-		preset = nil
 	}
 	if !m.seen || m.seq != seq {
 		*m = clipboardMonitor{seen: true, seq: seq}

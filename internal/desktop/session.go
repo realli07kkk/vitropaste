@@ -32,7 +32,8 @@ type Session struct {
 	*Engine
 	Primary                                *instance.Primary
 	Launch                                 instance.Request
-	PendingBackup                          string
+	backupMu                               sync.Mutex
+	pendingBackup                          string
 	geometry                               geometryStore
 	inboxMu                                sync.Mutex
 	inboxPending                           []instance.Request
@@ -45,8 +46,28 @@ type Session struct {
 func NewSession(lib *library.Library, p *instance.Primary, launch instance.Request) *Session {
 	var config string
 	lib.With(func(d *library.Data) error { config = filepath.Join(d.Layout.Anchor, "plugins.json"); return nil })
-	return &Session{Plugins: plugins.Open(config), Engine: &Engine{Library: lib}, Primary: p, Launch: launch, PendingBackup: launch.Backup}
+	return &Session{Plugins: plugins.Open(config), Engine: &Engine{Library: lib}, Primary: p, Launch: launch, pendingBackup: launch.Backup}
 }
+func (s *Session) PendingBackup() string {
+	s.backupMu.Lock()
+	defer s.backupMu.Unlock()
+	return s.pendingBackup
+}
+
+func (s *Session) SetPendingBackup(path string) {
+	s.backupMu.Lock()
+	s.pendingBackup = path
+	s.backupMu.Unlock()
+}
+
+func (s *Session) clearPendingBackup(path string) {
+	s.backupMu.Lock()
+	defer s.backupMu.Unlock()
+	if s.pendingBackup == path {
+		s.pendingBackup = ""
+	}
+}
+
 func (s *Session) deliverInbox(show func(instance.Request)) {
 	s.inboxMu.Lock()
 	pending := s.inboxPending
@@ -54,7 +75,7 @@ func (s *Session) deliverInbox(show func(instance.Request)) {
 	s.inboxMu.Unlock()
 	for _, r := range pending {
 		if r.Backup != "" {
-			s.PendingBackup = r.Backup
+			s.SetPendingBackup(r.Backup)
 		}
 		show(r)
 	}

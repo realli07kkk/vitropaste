@@ -93,6 +93,7 @@ type scene struct {
 	maskVisual      *winrt.IVisual
 	maskSurface     *winrt.ICompositionVisualSurface
 	maskGeometry    *winrt.ICompositionRoundedRectangleGeometry
+	maskBase        *winrt.ICompositionBrush
 	maskNineGrid    *winrt.ICompositionNineGridBrush
 	maskSetInset    func(*winrt.ICompositionNineGridBrush, float32) int32
 	maskCorner      float32
@@ -106,6 +107,7 @@ type scene struct {
 	setShadowBlur   func(*winrt.IDropShadow, float32) int32
 	setShadowOffset func(*winrt.IDropShadow, winrt.Vector3) int32
 	glass           *winrt.IVisual
+	panel           *winrt.IVisual
 	root            *winrt.IVisual
 	geometry        *winrt.ICompositionRoundedRectangleGeometry
 }
@@ -151,7 +153,11 @@ func newScene(c *winrt.ICompositor, hwnd, shadowHwnd win32.HWND, label shell.Win
 	}
 	qi[winrt.ICompositionTarget](target, &winrt.IID_ICompositionTarget).Put_Root(s.root)
 	children := root.Get_Children()
-	children.InsertAtBottom(s.glass)
+	// 只变换玻璃和阴影。WebView 的视觉坐标始终与 SendMouseInput 的客户区坐标一致。
+	panel := create[winrt.IContainerVisual]("Create backdrop container", c.Vtbl().CreateContainerVisual, c)
+	s.panel = qi[winrt.IVisual](panel, &winrt.IID_IVisual)
+	panel.Get_Children().InsertAtBottom(s.glass)
+	children.InsertAtBottom(s.panel)
 	// 着色放在背景的子视觉上，跟随同一圆角裁切，WebView 和文字不参与混色。
 	layers := qi[winrt.IContainerVisual](sprite, &winrt.IID_IContainerVisual).Get_Children()
 	if label == shell.Clipboard && os.Getenv("VITROPASTE_EDGE_OPTICS") == "1" {
@@ -223,6 +229,7 @@ func newScene(c *winrt.ICompositor, hwnd, shadowHwnd win32.HWND, label shell.Win
 					s.maskGeometry = maskGeom
 					maskBrush = surfaceBrush
 				}
+				s.maskBase = surfaceBrush
 				s.maskVisual = maskVis
 				s.maskSurface = vs
 				purego.RegisterFunc(&s.setSurfaceSize, vs.Vtbl().Put_SourceSize)
@@ -240,15 +247,15 @@ func newScene(c *winrt.ICompositor, hwnd, shadowHwnd win32.HWND, label shell.Win
 				shadowChildren.InsertAtBottom(vis)
 				drop := create[winrt.IDropShadow]("CreateDropShadow", c2.Vtbl().CreateDropShadow, c2)
 				syscall.SyscallN(drop.Vtbl().Put_Color, ptr(drop), color)
-				if maskBrush != nil {
-					syscall.SyscallN(drop.Vtbl().Put_Mask, ptr(drop), ptr(maskBrush))
-				}
 				qi[winrt.ISpriteVisual2](sv, &winrt.IID_ISpriteVisual2).Put_Shadow(qi[winrt.ICompositionShadow](drop, &winrt.IID_ICompositionShadow))
 				return vis, drop
 			}
 			// InsertAtBottom 先插 contact 再插 ambient，使最终层级为 ambient（最底）→ contact。
 			s.contactVisual, s.contactDrop = makeShadow(lightContactShadow)
 			s.ambientVisual, s.ambientDrop = makeShadow(lightAmbientShadow)
+			if maskBrush != nil && !s.bindMask(maskBrush) {
+				s.fallbackMask()
+			}
 			purego.RegisterFunc(&s.setShadowBlur, s.ambientDrop.Vtbl().Put_BlurRadius)
 			purego.RegisterFunc(&s.setShadowOffset, s.ambientDrop.Vtbl().Put_Offset)
 			s.updateShadowDPI(dpi)
@@ -366,6 +373,28 @@ func (s *scene) updateShadowDPI(dpi float32) {
 	s.setShadowOffset(s.contactDrop, winrt.Vector3{X: 0, Y: contactY, Z: 0})
 	s.shadowDPI = dpi
 }
+func (s *scene) bindMask(brush *winrt.ICompositionBrush) bool {
+	for _, drop := range []*winrt.IDropShadow{s.contactDrop, s.ambientDrop} {
+		if hr := int32(syscallCall2(drop.Vtbl().Put_Mask, ptr(drop), ptr(brush))); hr < 0 {
+			slog.Warn("shadow mask rejected", "window", s.label, "error", hresultError{"Put_Mask", hr})
+			return false
+		}
+	}
+	return true
+}
+
+// 两层投影必须一起降级，不能保留半成功的九宫格绑定。
+func (s *scene) fallbackMask() {
+	if s.maskNineGrid != nil {
+		s.maskNineGrid = nil
+		if s.bindMask(s.maskBase) {
+			return
+		}
+	}
+	s.bindMask(nil)
+	s.maskVisual, s.maskSurface, s.maskGeometry, s.maskBase = nil, nil, nil, nil
+}
+
 func (s *scene) place(r shell.Rect, radius, scale float64) {
 	if !r.Valid() {
 		s.glass.Put_IsVisible(false)
@@ -408,28 +437,29 @@ func (s *scene) place(r shell.Rect, radius, scale float64) {
 		Z: 0,
 	}
 	shadowSize := size
-	if s.maskVisual != nil && s.maskSurface != nil {
-		if s.maskNineGrid != nil && s.maskGeometry != nil {
-			// 九宫格小蒙版只在圆角物理半径变化时重绘一次，缩放窗口时零离屏开销。
-			if s.maskCorner != rad {
-				msize, inset, corner := shadowMaskMetrics(radius, scale)
-				dim := winrt.Vector2{X: msize, Y: msize}
-				s.setGeometrySize(s.maskGeometry, dim)
-				s.setRadius(s.maskGeometry, winrt.Vector2{X: corner, Y: corner})
-				s.setSize(s.maskVisual, dim)
-				s.setSurfaceSize(s.maskSurface, dim)
-				s.maskSetInset(s.maskNineGrid, inset)
-				s.maskCorner = rad
-			}
+	if s.maskNineGrid != nil && s.maskCorner != rad {
+		msize, inset, corner := shadowMaskMetrics(radius, scale)
+		dim := winrt.Vector2{X: msize, Y: msize}
+		if err := checked(func() {
+			check("mask geometry", s.setGeometrySize(s.maskGeometry, dim))
+			check("mask corner", s.setRadius(s.maskGeometry, winrt.Vector2{X: corner, Y: corner}))
+			check("mask size", s.setSize(s.maskVisual, dim))
+			check("mask surface", s.setSurfaceSize(s.maskSurface, dim))
+			check("SetInsets", s.maskSetInset(s.maskNineGrid, inset))
+		}); err != nil {
+			slog.Warn("nine-grid mask failed", "window", s.label, "error", err)
+			s.fallbackMask()
 		} else {
-			if s.maskGeometry != nil {
-				s.setGeometrySize(s.maskGeometry, size)
-				s.setRadius(s.maskGeometry, winrt.Vector2{X: rad, Y: rad})
-			}
-			s.setSize(s.maskVisual, size)
-			s.setSurfaceSize(s.maskSurface, size)
+			s.maskCorner = rad
 		}
-	} else {
+	}
+	if s.maskNineGrid == nil && s.maskVisual != nil {
+		if s.setGeometrySize(s.maskGeometry, size) < 0 || s.setRadius(s.maskGeometry, winrt.Vector2{X: rad, Y: rad}) < 0 ||
+			s.setSize(s.maskVisual, size) < 0 || s.setSurfaceSize(s.maskSurface, size) < 0 {
+			s.fallbackMask()
+		}
+	}
+	if s.maskVisual == nil {
 		inset := min(rad*.25, size.X/2, size.Y/2)
 		shadowSize = winrt.Vector2{X: size.X - 2*inset, Y: size.Y - 2*inset}
 		shadowOffset = winrt.Vector3{X: shadowOffset.X + inset, Y: shadowOffset.Y + inset, Z: 0}

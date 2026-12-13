@@ -86,6 +86,19 @@ func (b *Library) startBackfill() {
 func (b *Library) With(fn func(*Data) error) error {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
+	return b.withCurrent(fn)
+}
+
+// TryWith 供窗口线程发布已准备的数据。正在换库时返回 false，由消息循环稍后重试。
+func (b *Library) TryWith(fn func(*Data) error) (bool, error) {
+	if !b.mu.TryRLock() {
+		return false, nil
+	}
+	defer b.mu.RUnlock()
+	return true, b.withCurrent(fn)
+}
+
+func (b *Library) withCurrent(fn func(*Data) error) error {
 	if b.current == nil {
 		return errors.New("library closed")
 	}

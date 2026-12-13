@@ -36,13 +36,13 @@ func (s *Session) Dispatch(w shell.Window, label shell.WindowLabel, m shell.Mess
 	job := &transferJob{label: label, cancel: cancel, done: make(chan struct{})}
 	s.transfer = job
 	w.Emit(label, "transferBusy", json.RawMessage("true"))
-	pending := s.PendingBackup
+	pending := s.PendingBackup()
 	var result Outcome
 	var err error
 	job.finish = func() {
 		w.Emit(label, "transferBusy", json.RawMessage("false"))
-		if err == nil && m.Action == "import" && s.PendingBackup == pending {
-			s.PendingBackup = ""
+		if err == nil && m.Action == "import" {
+			s.clearPendingBackup(pending)
 		}
 		finish(result, err)
 	}

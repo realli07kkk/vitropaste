@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sync"
 	"unicode/utf16"
 	"unsafe"
 
@@ -37,6 +38,7 @@ func NewBoard(h win32.HWND) (*Board, error) {
 	return b, nil
 }
 func (b *Board) Sequence() uint64 { return uint64(win32.GetClipboardSequenceNumber()) }
+
 type clipboardSnapshot struct {
 	text, html, rtf []byte
 	files           []string
@@ -260,46 +262,85 @@ func wide(text string) []byte {
 	}
 	return buf
 }
-func (b *Board) Write(p platform.Payload) error {
+
+// PreparedClipboard 将 PNG 解码、DIB/HTML 编码和大块内存复制移出窗口线程。
+// Publish 只在原生窗口线程调用，所有未移交给系统的句柄由 Close 释放。
+type PreparedClipboard struct {
+	// 系统调用可能重入消息循环并取消任务，不能在移交句柄时并发释放。
+	mu      sync.Mutex
+	board   *Board
+	formats []format
+}
+
+func (b *Board) Prepare(p platform.Payload) (*PreparedClipboard, error) {
 	formats, err := b.wireFormats(p)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer func() {
-		for _, f := range formats {
-			if f.mem != 0 {
-				win32.GlobalFree(f.mem)
-			}
-		}
-	}()
+	out := &PreparedClipboard{board: b, formats: formats}
 	for i, f := range formats {
 		h, err := win32.GlobalAlloc(win32.GMEM_MOVEABLE, uintptr(len(f.data)))
 		if h == 0 {
-			return err
+			out.Close()
+			return nil, err
 		}
 		formats[i].mem = h
 		dst, err := win32.GlobalLock(h)
 		if dst == nil {
-			return err
+			out.Close()
+			return nil, err
 		}
 		copy(unsafe.Slice((*byte)(dst), len(f.data)), f.data)
 		win32.GlobalUnlock(h)
+		formats[i].data = nil
 	}
-	if ok, err := win32.OpenClipboard(b.owner); ok == 0 {
-		return err
+	return out, nil
+}
+
+func (p *PreparedClipboard) Close() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i, f := range p.formats {
+		if f.mem != 0 {
+			win32.GlobalFree(f.mem)
+			p.formats[i].mem = 0
+		}
+	}
+}
+
+func (p *PreparedClipboard) Publish(expected uint64) (uint64, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if ok, err := win32.OpenClipboard(p.board.owner); ok == 0 {
+		return 0, err
 	}
 	defer win32.CloseClipboard()
+	if expected != p.board.Sequence() {
+		return 0, errClipboardChanged
+	}
 	if ok, err := win32.EmptyClipboard(); ok == 0 {
+		return 0, err
+	}
+	for i, f := range p.formats {
+		if h, err := win32.SetClipboardData(f.id, win32.HANDLE(f.mem)); h == 0 {
+			return 0, err
+		}
+		p.formats[i].mem = 0
+	}
+	// 在释放剪贴板前读取序号，避免把其他应用的新内容当成本次写回。
+	return p.board.Sequence(), nil
+}
+
+func (b *Board) Write(p platform.Payload) error {
+	prepared, err := b.Prepare(p)
+	if err != nil {
 		return err
 	}
-	for i, f := range formats {
-		if h, err := win32.SetClipboardData(f.id, win32.HANDLE(f.mem)); h == 0 {
-			return err
-		}
-		formats[i].mem = 0
-	}
-	return nil
+	defer prepared.Close()
+	_, err = prepared.Publish(b.Sequence())
+	return err
 }
+
 func (b *Board) Foreground() storage.Origin {
 	o := storage.Origin{Platform: "windows"}
 	var pid uint32

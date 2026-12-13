@@ -33,13 +33,24 @@ func (g *WritebackGuard) Suppress(kind Kind, content string) {
 }
 
 func (g *WritebackGuard) SuppressWrite(seq uint64, kind Kind, values ...string) {
+	g.SuppressPrepared(seq, PrepareWriteback(kind, values...))
+}
+
+// Writeback 只保留摘要。大段 HTML 或 RTF 在准备剪贴板数据时一并计算。
+type Writeback struct{ hashes []string }
+
+func PrepareWriteback(kind Kind, values ...string) Writeback {
 	var hashes []string
 	for _, value := range values {
 		if value != "" {
 			hashes = append(hashes, Fingerprint(kind, value))
 		}
 	}
-	if len(hashes) == 0 {
+	return Writeback{hashes: hashes}
+}
+
+func (g *WritebackGuard) SuppressPrepared(seq uint64, data Writeback) {
+	if len(data.hashes) == 0 {
 		return
 	}
 	g.mu.Lock()
@@ -50,7 +61,7 @@ func (g *WritebackGuard) SuppressWrite(seq uint64, kind Kind, values ...string) 
 	if seq != 0 && len(g.pending) >= 8 {
 		g.pending = slices.Delete(g.pending, 0, len(g.pending)-7)
 	}
-	g.pending = append(g.pending, pendingWrite{sequence: seq, hashes: hashes, expires: now.Add(writebackTTL)})
+	g.pending = append(g.pending, pendingWrite{sequence: seq, hashes: data.hashes, expires: now.Add(writebackTTL)})
 }
 func (g *WritebackGuard) Consume(kind Kind, content string) bool {
 	return g.ConsumeWrite(0, kind, content)

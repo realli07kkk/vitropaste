@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/ebitengine/purego"
+	"github.com/realli07kkk/vitropaste/internal/shell"
 	"github.com/zzl/go-com/com"
 	"github.com/zzl/go-win32api/v2/win32"
 	"github.com/zzl/go-winrtapi/winrt"
@@ -30,6 +32,7 @@ func TestGlassEffectFactory(t *testing.T) {
 	if err := checked(func() {
 		dispatcher()
 		c := compositor()
+		testMotion(t, c)
 		color := create[winrt.ICompositionColorBrush]("Create test color", c.Vtbl().CreateColorBrushWithColor, c, 0xffffffff)
 		source := qi[winrt.ICompositionBrush](color, &winrt.IID_ICompositionBrush)
 		for _, dark := range []bool{false, true} {
@@ -69,5 +72,43 @@ func TestGlassEffectFactory(t *testing.T) {
 		}
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// 沿用上面的 STA 和 dispatcher，验证两棵视觉树可复用关键帧，以及反向、快速退场和 DPI 切换。
+func testMotion(t *testing.T, c *winrt.ICompositor) {
+	t.Helper()
+	visual := func() *winrt.IVisual {
+		container := create[winrt.IContainerVisual]("Create test visual", c.Vtbl().CreateContainerVisual, c)
+		return qi[winrt.IVisual](container, &winrt.IID_IVisual)
+	}
+	s := &scene{compositor: c, label: shell.Clipboard, root: visual(), panel: visual(), shadowRoot: visual()}
+	purego.RegisterFunc(&s.setOffset, s.root.Vtbl().Put_Offset)
+	s.initMotion()
+	if s.motion == nil {
+		t.Error("motion initialization failed")
+		return
+	}
+	defer s.motion.clearCache()
+	s.setRestState(0)
+	rect := shell.Rect{Width: 966, Height: 595}
+	for _, dpi := range []float64{1, 1.5, 2, 1} {
+		s.playEnter(rect, dpi, true, 2, 3, false)
+		key := animationKey{motionSpec(s.label, true, false, dpi), false, "Opacity"}
+		first := s.motion.animations[key]
+		if first == nil || len(s.motion.animations) != 3 {
+			t.Errorf("unexpected initial keyframes at DPI %g", dpi)
+		}
+		s.playEnter(rect, dpi, true, 2, 3, false)
+		if first != s.motion.animations[key] {
+			t.Error("identical enter did not reuse the animation")
+		}
+		for _, fast := range []bool{false, true} {
+			if _, ok := s.playExit(dpi, fast, func() {}); !ok {
+				t.Errorf("exit failed at DPI %g, fast=%t", dpi, fast)
+			}
+			s.playEnter(rect, dpi, false, 0, 0, true)
+		}
+		s.setRestState(1)
 	}
 }

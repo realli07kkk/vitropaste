@@ -5,7 +5,6 @@ package windows
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	native "github.com/realli07kkk/vitropaste/internal/platform/windows"
 	"net/http"
 	"net/http/httptest"
@@ -58,9 +57,16 @@ func (w *window) initialize(env *wv2.ICoreWebView2Environment, e3 *wv2.ICoreWebV
 			spec, _ := shell.Spec(w.label)
 			path := spec.Path
 			check("Navigate", int32(w.view.Navigate(shell.WindowsOrigin+path)))
-			check("SetIsVisible", int32(w.controller.SetIsVisible(1)))
+			w.initializing = false
 			if w.requested {
-				w.app.show(w)
+				w.prepareShow()
+			} else {
+				// 只让主面板常驻。创建控制器期间被取消的浮窗也要停止渲染。
+				var visible int32
+				if w.label == shell.Clipboard {
+					visible = 1
+				}
+				check("SetIsVisible", int32(w.controller.SetIsVisible(visible)))
 			}
 		})
 	}, true)
@@ -165,6 +171,17 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 			if json.Unmarshal([]byte(comString(args.GetWebMessageAsJson)), &m) != nil {
 				return
 			}
+			if m.Action != "ready" && m.Action != "glassTint" {
+				if w.label.IsMenu() && !w.opening.AcceptMenu(m, w.app.session.Selected()) {
+					return
+				}
+				if m.OpenID != 0 && m.OpenID != w.opening.OpenID {
+					return
+				}
+				if w == w.app.clipboard && !w.requested && m.Action != "theme" {
+					return
+				}
+			}
 			if m.ID != "" && (m.Action == "preview" || m.Action == "window") {
 				w.app.session.SelectIn(m.ID, m.Mode)
 			}
@@ -192,36 +209,7 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 					w.app.report(w, err)
 				}
 			case "copy", "paste":
-				w.app.cancelPaste()
-				cfg := w.app.session.Settings().Clipboard.Content
-				plain := m.Plain
-				target := w.app.target
-				if m.Action == "paste" {
-					if !native.ValidTarget(target) {
-						w.app.report(w, errors.New("没有可粘贴的外部窗口"))
-						return
-					}
-					plain = plain || cfg.PastePlain || (w.app.session.IsFile(context.Background(), m.ID) && cfg.PasteFilesAsPath)
-				} else {
-					plain = plain || cfg.CopyPlain
-				}
-				m.Plain = plain
-				next, err := w.app.session.WriteAction(context.Background(), w.app.board, m)
-				if err == nil {
-					if m.Action == "paste" {
-						w.app.hideClipboard(true)
-						w.app.changed()
-						w.app.beginPaste(target, next)
-						return
-					} else if cfg.CopyThenHideWindow {
-						w.app.hideClipboard(false)
-					}
-				}
-				if err != nil {
-					w.app.report(w, err)
-				} else {
-					w.app.changed()
-				}
+				w.app.startWrite(w, m)
 			case "installUpdate":
 				if w.label == shell.Update {
 					path, err := w.app.session.VerifiedInstaller()
@@ -248,11 +236,8 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 				}
 			case "ready":
 				w.ready = true
-				if win32.IsWindowVisible(w.hwnd) != 0 && !w.hiding {
-					if w.awaitingReady {
-						w.revealNow(false)
-					}
-					w.Emit(w.label, "visible", json.RawMessage("true"))
+				if w.requested && !w.hiding {
+					w.sendVisible()
 				} else {
 					w.Emit(w.label, "hidden", nil)
 				}
@@ -263,9 +248,17 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 					w.Emit(w.label, "release", v)
 				}
 				w.appearance()
+			case "frameReady":
+				if m.OpenID == w.opening.OpenID {
+					w.trace("frame_ready")
+					w.present()
+				}
 			case "dragPanel":
 				w.beginDrag()
 			case "geometry":
+				if !w.requested || m.OpenID != w.opening.OpenID {
+					return
+				}
 				w.SyncPreviewGlass(m.Rect, shell.PreviewRadius)
 			case "selectPreview":
 				w.app.session.Select(m.ID)
@@ -292,7 +285,7 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 			case "shortcutRecord":
 				w.app.setShortcutRecording(m.Flag, w)
 			case "close":
-				win32.PostMessage(w.hwnd, win32.WM_CLOSE, 0, 0)
+				w.closeWindow()
 			default:
 				w.app.session.Dispatch(w, w.label, m, func(r desktop.Outcome, err error) {
 					if desktop.VisionReply(w, w.label, m, err) {

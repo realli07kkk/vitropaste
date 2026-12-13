@@ -10,6 +10,8 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -98,5 +100,22 @@ func TestProtocols(t *testing.T) {
 				t.Fatal(got, err)
 			}
 		})
+	}
+}
+
+func TestLoadRetriesDamagedConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "vision.json")
+	if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if Load(dir).Model != DefaultModel {
+		t.Fatal("missing fallback")
+	}
+	if err := os.WriteFile(path, []byte(`{"model":"recovered"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := Load(dir).Model; got != "recovered" {
+		t.Fatal("stale config after read failure", got)
 	}
 }

@@ -31,6 +31,7 @@ func alloc(class string) id                     { return msg(objc.ClassID(class)
 var _ shell.Window = (*window)(nil)
 
 type window struct {
+	opening            shell.Opening
 	ready              bool
 	hiddenAt           time.Time
 	panel, view, glass id
@@ -106,7 +107,7 @@ func Run(start desktop.Startup) error {
 		block.Release()
 		defer msg(timer, "invalidate")
 		if !a.session.Launch.AutoLaunch {
-			if a.session.PendingBackup != "" {
+			if a.session.PendingBackup() != "" {
 				a.show(shell.Preference)
 			} else if !a.session.Settings().Onboarding.Completed {
 				a.show(shell.Onboarding)
@@ -250,6 +251,12 @@ func (w *window) Emit(label shell.WindowLabel, name string, data json.RawMessage
 	return nil
 }
 func (a *app) command(w *window, m shell.Message) {
+	if w.label.IsMenu() && m.Action != "ready" && m.Action != "glassTint" && !w.opening.AcceptMenu(m, a.session.Selected()) {
+		return
+	}
+	if m.Action == "frameReady" || (m.OpenID != 0 && m.OpenID != w.opening.OpenID) {
+		return
+	}
 	if m.ID != "" && (m.Action == "preview" || m.Action == "window") {
 		a.session.SelectIn(m.ID, m.Mode)
 	}
@@ -354,7 +361,7 @@ func (a *app) command(w *window, m shell.Message) {
 	case "ready":
 		w.ready = true
 		if objc.Send[bool](w.panel, sel("isVisible")) {
-			w.Emit(w.label, "visible", json.RawMessage("true"))
+			w.Emit(w.label, "visible", w.opening.Payload())
 		} else {
 			w.Emit(w.label, "hidden", nil)
 		}
@@ -485,6 +492,12 @@ func (a *app) show(label shell.WindowLabel) {
 		if pid := native.FrontPID(); pid > 0 && pid != int32(os.Getpid()) {
 			a.target = pid
 		}
+		if label == shell.ContextMenu {
+			if child := a.windows[shell.ContextSubmenu]; child != nil {
+				a.hide(child)
+			}
+		}
+		w.opening.Begin(label, a.session.Selected())
 		a.position(w)
 		w.hiddenAt = time.Time{}
 		spec, _ := shell.Spec(label)
@@ -505,10 +518,10 @@ func (a *app) show(label shell.WindowLabel) {
 		}
 		a.permissionStatus(w)
 		if w.ready {
-			w.Emit(label, "visible", json.RawMessage("true"))
+			w.Emit(label, "visible", w.opening.Payload())
 		}
-		if label == shell.Preference && a.session.PendingBackup != "" {
-			data, _ := json.Marshal(map[string]string{"field": "importPath", "path": a.session.PendingBackup})
+		if path := a.session.PendingBackup(); w.label == shell.Preference && path != "" {
+			data, _ := json.Marshal(map[string]string{"field": "importPath", "path": path})
 			w.Emit(label, "chosen", data)
 		}
 	}

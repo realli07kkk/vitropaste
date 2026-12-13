@@ -175,64 +175,159 @@ func (e *Engine) Write(ctx context.Context, b platform.Board, id string, plain b
 	return err
 }
 
-func (e *Engine) WriteAction(ctx context.Context, b platform.Board, m shell.Message) (*Caption, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	var next *Caption
-	id := m.ID
+// PreparedWrite 只包含当前记录的快照。文件读取、图文组装和平台编码均可在发布前完成。
+type PreparedWrite struct {
+	Payload        platform.Payload
+	item           storage.Item
+	generation     uint64
+	next           *Caption
+	text, original clipboard.Writeback
+}
+
+func (e *Engine) PrepareWrite(ctx context.Context, m shell.Message) (*PreparedWrite, error) {
+	var w PreparedWrite
 	err := e.Library.With(func(d *library.Data) error {
-		item, err := d.Store.Item(ctx, id)
-		if err != nil {
-			return err
-		}
-		var p platform.Payload
-		if m.Action == "copy" && m.Mode == "description" {
-			if item.Sensitive || (item.Kind != clipboard.Files && item.Kind != clipboard.Image) {
-				return errSource
-			}
-		} else {
-			p, err = payloadFor(d, item, m.Plain)
-			if err != nil {
-				return err
-			}
-		}
-		if !item.Sensitive && (item.Kind == clipboard.Image || item.Kind == clipboard.Files) {
-			next, err = e.decoratePaste(ctx, d, item, m, &p)
-			if err != nil {
-				return err
-			}
-		}
-		// 原生通知和入库经同一把锁串行；只在写成功后登记，写失败不会误吞用户的复制。
-		if err = b.Write(p); err != nil {
-			return err
-		}
-		seq := b.Sequence()
-		if next != nil {
-			next.seq = seq
-		}
-		if p.Text.Plain != "" {
-			e.guard.SuppressWrite(seq, clipboard.Text, p.Text.Plain, p.Text.HTML, p.Text.RTF)
-		}
-		if p.Kind != clipboard.Text {
-			e.guard.SuppressWrite(seq, item.Kind, item.Content)
-		}
-		prefs := d.Settings.Snapshot().Clipboard
-		e.copyFeedback(prefs.Feedback)
-		c := prefs.Content
-		if c.AutoFavorite {
-			if err = d.Store.SetFavorite(ctx, id, true); err != nil {
-				return err
-			}
-		}
-		if c.UpdateOnReuse {
-			return d.Store.MarkUsed(ctx, id)
-		}
-		return d.Store.CountUse(ctx, id)
+		return e.prepareWrite(ctx, d, m, &w)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return next, nil
+	return &w, nil
+}
+
+func (e *Engine) prepareWrite(ctx context.Context, d *library.Data, m shell.Message, w *PreparedWrite) error {
+	item, err := d.Store.Item(ctx, m.ID)
+	if err != nil {
+		return err
+	}
+	w.item, w.generation = item, d.Generation
+	if m.Action == "copy" && m.Mode == "description" {
+		if item.Sensitive || (item.Kind != clipboard.Files && item.Kind != clipboard.Image) {
+			return errSource
+		}
+	} else {
+		w.Payload, err = payloadFor(d, item, m.Plain)
+		if err != nil {
+			return err
+		}
+	}
+	if !item.Sensitive && (item.Kind == clipboard.Image || item.Kind == clipboard.Files) {
+		w.next, err = e.decoratePaste(ctx, d, item, m, &w.Payload)
+		if err != nil {
+			return err
+		}
+	}
+	p := w.Payload
+	if p.Text.Plain != "" {
+		w.text = clipboard.PrepareWriteback(clipboard.Text, p.Text.Plain, p.Text.HTML, p.Text.RTF)
+	}
+	if p.Kind != clipboard.Text {
+		w.original = clipboard.PrepareWriteback(item.Kind, item.Content)
+	}
+	return nil
+}
+
+// ErrWriteBusy 允许原生消息循环稍后重试，无需等后台采集、清理或缩略图发布完成。
+var ErrWriteBusy = errors.New("剪贴板正在处理其他操作")
+
+func (e *Engine) TryPublish(ctx context.Context, w *PreparedWrite, write func() (uint64, error)) (uint64, *Caption, error) {
+	if !e.mu.TryLock() {
+		return 0, nil, ErrWriteBusy
+	}
+	defer e.mu.Unlock()
+	var seq uint64
+	acquired, err := e.Library.TryWith(func(d *library.Data) error {
+		if d.Generation != w.generation {
+			return errSource
+		}
+		// 单连接可能被后台查询占用。只限制复核等待，不能在已执行系统写回后重试。
+		probe, cancel := context.WithTimeout(ctx, 5*time.Millisecond)
+		defer cancel()
+		valid, err := d.Store.MatchesWrite(probe, w.item)
+		if err != nil {
+			if probe.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+				return ErrWriteBusy
+			}
+			return err
+		}
+		if !valid {
+			return errSource
+		}
+		seq, err = e.publish(ctx, d, w, write)
+		return err
+	})
+	if !acquired {
+		return 0, nil, ErrWriteBusy
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	return seq, w.next, nil
+}
+
+func (e *Engine) publish(ctx context.Context, d *library.Data, w *PreparedWrite, write func() (uint64, error)) (uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	seq, err := write()
+	if err != nil {
+		return 0, err
+	}
+	if w.next != nil {
+		w.next.seq = seq
+	}
+	e.guard.SuppressPrepared(seq, w.text)
+	e.guard.SuppressPrepared(seq, w.original)
+	e.copyFeedback(d.Settings.Snapshot().Clipboard.Feedback)
+	return seq, nil
+}
+
+// RecordReuse 在成功写回后执行，即使窗口已经收起也要记录本次复用。
+func (e *Engine) RecordReuse(ctx context.Context, w *PreparedWrite) error {
+	return e.Library.With(func(d *library.Data) error {
+		if d.Generation != w.generation {
+			return nil
+		}
+		return w.recordReuse(ctx, d)
+	})
+}
+
+func (w *PreparedWrite) recordReuse(ctx context.Context, d *library.Data) error {
+	c := d.Settings.Snapshot().Clipboard.Content
+	id := w.item.ID
+	if c.AutoFavorite {
+		if err := d.Store.SetFavorite(ctx, id, true); err != nil {
+			return err
+		}
+	}
+	if c.UpdateOnReuse {
+		return d.Store.MarkUsed(ctx, id)
+	}
+	return d.Store.CountUse(ctx, id)
+}
+
+func (e *Engine) WriteAction(ctx context.Context, b platform.Board, m shell.Message) (*Caption, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var w PreparedWrite
+	err := e.Library.With(func(d *library.Data) error {
+		if err := e.prepareWrite(ctx, d, m, &w); err != nil {
+			return err
+		}
+		if _, err := e.publish(ctx, d, &w, func() (uint64, error) {
+			if err := b.Write(w.Payload); err != nil {
+				return 0, err
+			}
+			return b.Sequence(), nil
+		}); err != nil {
+			return err
+		}
+		return w.recordReuse(ctx, d)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return w.next, nil
 }
 
 func (e *Engine) Cleanup(ctx context.Context) error {

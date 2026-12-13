@@ -19,7 +19,7 @@ func (a *app) installDelegate() error {
 				}
 				path := objc.GoString(msg(u, "path"))
 				if backup.Accepts(path) {
-					a.session.PendingBackup = path
+					a.session.SetPendingBackup(path)
 					a.show(shell.Preference)
 					break
 				}

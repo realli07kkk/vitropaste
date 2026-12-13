@@ -436,3 +436,70 @@ func TestAutomaticRetention(t *testing.T) {
 	}
 	waitVision(t, func() bool { return !s.maintenance.Load() })
 }
+
+func TestPreparedWriteValidation(t *testing.T) {
+	s, b, _ := testSession(t)
+	b.p = platform.Payload{Kind: clipboard.Text, Text: clipboard.TextPayload{Plain: "test prepared write"}}
+	record, err := s.Capture(t.Context(), b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := shell.Message{Action: "paste", ID: record.ID}
+	w, err := s.PrepareWrite(t.Context(), m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writes := 0
+	write := func() (uint64, error) { writes++; return 47, nil }
+	s.mu.Lock()
+	_, _, err = s.TryPublish(t.Context(), w, write)
+	s.mu.Unlock()
+	if !errors.Is(err, ErrWriteBusy) || writes != 0 {
+		t.Fatal("busy commit", err, writes)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err = s.TryPublish(ctx, w, write); err == nil || writes != 0 {
+		t.Fatal("cancelled", err, writes)
+	}
+	w.generation++
+	if _, _, err = s.TryPublish(t.Context(), w, write); err == nil || writes != 0 {
+		t.Fatal("wrong library", err, writes)
+	}
+	w.generation--
+	w.item.Sensitive = true
+	if _, _, err = s.TryPublish(t.Context(), w, write); !errors.Is(err, errSource) || writes != 0 {
+		t.Fatal("sensitivity changed", err, writes)
+	}
+	w.item.Sensitive = false
+	seq, next, err := s.TryPublish(t.Context(), w, write)
+	if err != nil || seq != 47 || next != nil || writes != 1 {
+		t.Fatal(seq, next, err, writes)
+	}
+	if !s.guard.ConsumeWrite(seq, clipboard.Text, b.p.Text.Plain) || s.guard.ConsumeWrite(seq, clipboard.Text, b.p.Text.Plain) {
+		t.Fatal("prepared write was not suppressed exactly once")
+	}
+	if err = s.RecordReuse(t.Context(), w); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Apply(t.Context(), shell.Clipboard, shell.Message{Action: "delete", ID: record.ID, Confirmed: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.TryPublish(t.Context(), w, write); err == nil || writes != 1 {
+		t.Fatal("deleted", err, writes)
+	}
+}
+
+func TestPendingBackupPreservesLaterRequest(t *testing.T) {
+	s, _, _ := testSession(t)
+	s.SetPendingBackup("first")
+	s.SetPendingBackup("second")
+	s.clearPendingBackup("first")
+	if s.PendingBackup() != "second" {
+		t.Fatal("overwrote new backup request")
+	}
+	s.clearPendingBackup("second")
+	if s.PendingBackup() != "" {
+		t.Fatal("backup still pending")
+	}
+}

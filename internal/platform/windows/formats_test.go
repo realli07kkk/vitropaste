@@ -68,3 +68,27 @@ func TestRichClipboardWireFormats(t *testing.T) {
 		}
 	}
 }
+
+func TestDIBPreservesPNGIdentity(t *testing.T) {
+	im := image.NewRGBA(image.Rect(0, 0, 128, 96))
+	for y := range 96 {
+		for x := range 128 {
+			im.SetRGBA(x, y, color.RGBA{R: byte(x), G: byte(y), B: 80, A: 255})
+		}
+	}
+	var original bytes.Buffer
+	if err := png.Encode(&original, im); err != nil {
+		t.Fatal(err)
+	}
+	bitmap, err := pngDIB(original.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := dibPNG(bitmap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(original.Bytes(), encoded) {
+		t.Fatal("DIB re-encoding changed the legacy PNG fingerprint")
+	}
+}

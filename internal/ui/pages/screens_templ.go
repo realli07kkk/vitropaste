@@ -97,7 +97,7 @@ func Page(s Screen) templ.Component {
 				return templ_7745c5c3_Err
 			}
 		case shell.Preview:
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "<article id=\"preview\" class=\"card\" hx-get=\"/fragments/preview\" hx-trigger=\"load, visible from:body, selection from:body\" hx-sync=\"this:replace\"></article>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "<article id=\"preview\" class=\"card\" hx-get=\"/fragments/preview\" hx-trigger=\"visible from:body, selection from:body\" hx-sync=\"this:replace\"></article>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -117,20 +117,20 @@ func Page(s Screen) templ.Component {
 				return templ_7745c5c3_Err
 			}
 		case shell.ContextMenu, shell.ContextSubmenu:
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "<div id=\"menu\" hx-get=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "<div id=\"menu\" data-source=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var6 string
 			templ_7745c5c3_Var6, templ_7745c5c3_Err = templruntime.NewAttributeExpression("/fragments" + windowPath(s.Label)).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `pages/screens.templ`, Line: 36, Col: 63}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `pages/screens.templ`, Line: 36, Col: 68}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var6)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "\" hx-trigger=\"load, visible from:body, selection from:body\"></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "\" inert></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -699,7 +699,7 @@ func clipboardPage(s Screen) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 50, "\"><div id=\"history\" hx-get=\"/fragments/list\" hx-include=\"#filters\" hx-sync=\"this:replace\" hx-trigger=\"load, refreshHistory from:body, historyChanged from:body, visible from:body\"></div></section><span class=\"sr-only\" id=\"selection-status\" role=\"status\"></span><article id=\"preview\" class=\"card\" aria-label=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 50, "\"><div id=\"history\" hx-get=\"/fragments/list\" hx-include=\"#filters\" hx-sync=\"this:replace\" hx-trigger=\"load, refreshHistory from:body, historyChanged from:body\"></div></section><span class=\"sr-only\" id=\"selection-status\" role=\"status\"></span><article id=\"preview\" class=\"card\" aria-label=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

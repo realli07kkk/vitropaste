@@ -57,7 +57,7 @@ func (a *app) releaseIdle() {
 		return
 	}
 	for _, w := range a.windows {
-		if a.session.TransferActive(w.label) || w.label == shell.Clipboard || w.view == nil || win32.IsWindowVisible(w.hwnd) != 0 {
+		if w.requested || a.session.TransferActive(w.label) || w.label == shell.Clipboard || w.view == nil || win32.IsWindowVisible(w.hwnd) != 0 {
 			w.hiddenAt = time.Time{}
 			continue
 		}
@@ -80,6 +80,7 @@ func (a *app) releaseIdle() {
 		w.life.Clear()
 		w.view = nil
 		w.controller = nil
+		w.boundController = nil
 		w.comp = nil
 		w.life = nil
 		w.initializing = false

@@ -83,7 +83,12 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
   - 系统允许采样但意外降级时，重显窗口才尝试恢复。每次至少间隔 30 秒，同一环境最多重试 3 次。环境变化或恢复完整材质后重置次数。日志包含笔刷绑定模式、策略、主题、缩放和重试次数，画面效果仍需真机验证。
   - 实验开关 `VITROPASTE_EDGE_OPTICS=1` 仅对主面板的 `vibrancy` 生效，默认关闭。在着色层下用两个中空九宫格复用同一背景笔刷，外侧 3 DIP 的目标缩放为 1.08，向内到 8 DIP 为 1.02，中心及 WebView 保持不变。边缘创建或绑定异常时独立停用。启用前需在 100%、125%、150%、200% 缩放验证接缝、可读性与跨屏拖动，拖动帧耗时 P95 增幅目标不超过 10%。
   - 外阴影托管在独立全穿透伴随阴影窗内，使用独立圆角几何驱动的固定小尺寸 `ICompositionVisualSurface` + `ICompositionNineGridBrush` 圆角 Mask（缩放窗口时零离屏重建，仅在圆角物理像素半径变化时刷新，不可用时回退全尺寸或内缩阴影）与双层 `DropShadow`：主窗口环境影 `BlurRadius = 26 × DPI` / 垂直偏移 `+8 × DPI`、接触影 `BlurRadius = 6 × DPI` / 偏移 `+1.5 × DPI`（`FitsContent` 浮窗分别为 `18/+5` 与 `4/+1`），阴影透明度随深浅色同步切换。
-  - 原生显隐动效（`animation_windows.go`、`motion.go`）：窗口创建时禁用 DWM 默认开关窗过渡（`DWMWA_TRANSITIONS_FORCEDISABLED`）并预置暗色框架属性（`DWMWA_USE_IMMERSIVE_DARK_MODE`），尊重系统动画开关（`SPI_GETCLIENTAREAANIMATION`）与 RDP 降级。冷启动等待前端 `ready`（200ms 兜底）后再由同一 `ICompositor` 同步驱动主窗 `root` 与伴随阴影窗 `shadowRoot`（阴影缩放锚点补偿非对称外扩量）：主/次级窗入场 `150ms` 阻尼缓出（`Scale 0.968 → 1`、`Offset.Y +8×DPI → 0`、`Opacity 0 → 1`，`followCursor` 模式锚向光标点），普通退场 `95ms`（`ScopedBatch.Completed` + 超时兜底，退场即刻鼠标穿透且可随时打断），粘贴退场 `60ms` 极速纯淡出且零等待触发焦点恢复与粘贴；`FitsContent` 浮窗以左上角为锚点做 `115ms / 85ms` 轻弹。自定义拖拽按当前显示器刷新率（`EnumDisplaySettingsW`）合帧执行 `BeginDeferWindowPos(2)`，原生 `HTCAPTION`/缩放经 `WM_WINDOWPOSCHANGING` 提前同步阴影窗，拖拽缩放期间暂停实验性边缘折射并在结束时恢复。
+  - Windows 在窗口创建时禁用 DWM 默认过渡（`DWMWA_TRANSITIONS_FORCEDISABLED`），预置暗色框架属性（`DWMWA_USE_IMMERSIVE_DARK_MODE`）。显示时复查系统动画开关（`SPI_GETCLIENTAREAANIMATION`）和远程会话状态，禁用动效时直接设置终态。
+  - **首帧与交互**。每次打开都有独立编号。`ready` 表示消息通道可用，原生发送携带编号的 `visible` 请求准备内容。页面排好首批记录、空状态或浮层后，在下一次绘制机会发送 `frameReady`，隐藏的 WebView 暂停绘制时用 `32ms` 定时器兜底。该消息只表示布局就绪。Windows 在收到当前编号的就绪消息后才显示窗口并启用输入，普通窗口等待上限 `200ms`。`FitsContent` 浮窗最多等待 `1s`，没有有效几何就取消。收起会使未完成的打开请求、计时器和动画回调失效。
+  - **显隐动效**。同一 `ICompositor` 驱动主窗和伴随阴影窗的透明度。缩放和位移仅作用于玻璃容器 `panel` 和 `shadowRoot`，WebView2 的文字、按钮和命中区域保持原位。主窗和次级窗入场 `150ms`（`Scale 0.968 → 1`、`Offset.Y +8×DPI → 0`、`Opacity 0 → 1`），普通退场 `95ms`。`followCursor` 以光标为锚点，阴影补偿非对称外扩量，退场和反向打断沿用同一锚点。`FitsContent` 浮窗锚定左上角，入场 `115ms`、退场 `85ms`。同一窗口复用关键帧，DPI 改变后重建。
+  - **退场**。立即停止接收操作，临时添加 `WS_EX_LAYERED`、`WS_EX_TRANSPARENT` 和 `WS_EX_NOACTIVATE` 以便下层窗口接收点击。设置失败时立即隐藏。粘贴路径冻结尚未完成的缩放和位移，执行 `60ms` 纯淡出，焦点恢复和粘贴无需等待动画。每个成功创建的 `CompositionScopedBatch` 都显式结束，由 `Completed` 或超时回调完成隐藏。次级 WebView2 在退场结束后暂停渲染，主面板保持常驻。
+  - 用 `VITROPASTE_MOTION_TRACE=1` 启动 Windows 应用可在日志中查看 `window timing`。按窗口和打开编号关联 `requested`、`frame_ready` 或 `frame_timeout`、`interactive`、`write_requested`、`published`、`hide_requested`、`paste_sent` 和 `hidden`。`elapsed_us` 是从发起打开起算的微秒数，`paste_sent` 只表示已发送按键。实际呈现帧间隔需结合 DWM 跟踪确认。默认关闭，计时事件不含剪贴板内容、记录 ID 或目标应用信息。
+  - **拖动和缩放**。自定义拖动只保留最新坐标，优先在后台等待 `DCompositionWaitForCompositorClock`，不可用时按当前显示器刷新率（`EnumDisplaySettingsW`）等待本帧剩余时间。跨屏时重新取样，松开鼠标立即提交最终坐标。主窗和阴影按帧批量移动，提交失败时按主窗实际位置校准阴影。原生 `HTCAPTION` 和缩放经 `WM_WINDOWPOSCHANGING` 提前同步阴影。尺寸和 DPI 未变时复用已有布局，拖动和缩放期间暂停实验性边缘折射。
 
 ### 3.2 CSS 平台 Token 与对比度分层
 - **面板底雾（`--panel`）**：
@@ -172,15 +177,16 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 - **分割线**：常态 `.record::after` 绘制左右内缩 `12px` 的 `1px` `--row-divider`；末尾项、悬停/选中项以及紧邻悬停/选中项上方的一项自动隐藏分割线，保证高光玻璃层边界干净。
 - **选中态与指针边光**。独立 `.record-fill` 通过透明度过渡，进入 120ms，退出 90ms。镜面边缘 130ms，阴影 150ms。指针光仅沿选中行上缘显示，随横向指针移动，纵向位置从上至下对应 72 至 100px 的径向范围和 100% 至 30% 的峰值比例。离开时用 100ms 淡出。按键拖动、确认框、隐藏、切换选择和减少动态效果时停止跟随。
 - **悬停与键盘选中**：
-  - 鼠标移到记录上即选中并更新粘贴目标，且不抢走搜索框输入焦点（若原焦点在另一条记录上则移回 `#scroll`）；面板刚呼出或键盘 `↑` / `↓` 导航后短暂锁定当前指针基线，待鼠标真实移动 ≥ 4px 才恢复悬停选中，避免静止光标误抢焦点。
+  - 鼠标移到记录上即选中并更新粘贴目标，且不抢走搜索框输入焦点（若原焦点在另一条记录上则移回 `#scroll`）；重新呼出时用第一次指针事件重建坐标基线，键盘 `↑` / `↓` 导航后以最近的指针位置为基线，移动 ≥ 4px 才恢复悬停选中。
   - `↑` / `↓` 切换选中并支持跨虚拟滚动页加载（切换后聚焦目标行；若搜索框持有焦点则向 `#selection-status` 播报新记录摘要）。
+  - 冷启动合并列表初始化和呼出时的同一查询。重开时仅在查询、分页和日期一致，且历史、设置和分组均未失效时复用现有列表。失效时先隐藏旧内容，收到当前查询的结果后再显示。同页刷新时复用模板内容未变的记录，文件缩略图和站点图标等可变资源仍随刷新更新。
   - 回到顶部时选中结果首条，记忆模式保留位置和选择。离屏操作第一次按键只重新定位，按键重复不触发操作。目标已不存在时定位到相邻项且不沿用旧操作。首次加载和再次呼出都应用默认类别、收藏范围、分组及焦点偏好。未要求聚焦搜索时，键盘焦点交给滚动区。查询条件变化后禁用旧结果的行操作。搜索排队的回车遇到后台刷新时，复查查询和选中 ID，目标变化时提示用户重新确认。隐藏、请求失败或条件变化时取消。
   - `Enter` 和双击预览需要指向同一条有效记录。
   - `Space` 切换预览（受 `preview.spaceEnabled` 控制，输入态与按钮聚焦态不拦截）；`Delete` / `Backspace` 与行内、菜单共同遵循删除权限和确认偏好；`Esc` 优先关闭预览浮层，否则隐藏面板；`⌘F` / `Ctrl+F` 或非编辑态 `/` 聚焦搜索框。
   - 键盘焦点环向内错开镜面边（`.record:focus-visible` `outline-offset: -3px`，`.record-actions button:focus-visible` `outline-offset: -2px`），非选中行的 `.record-actions` 设置 `inert`，不进入 Tab 顺序和辅助功能树。窄窗按实际可用宽度从右往左折叠可选操作，给元信息、收藏、适用的 AI 按钮和更多菜单留位。折叠的动作可从更多菜单访问。
 - **操作按钮按需显现**：`.record-actions` 常态 `opacity: 0; pointer-events: none; transform: translateX(3px)`，仅在 `.record.selected` 或 `:focus-within` 时淡入归位（进入 120ms，退出 90ms），且不触发行内布局抖动。按钮由前置「收藏」（兼容旧 `star`，不开放排序）+ 可配置动作集（按 `itemActions` 与 `itemActionOrder` 过滤排序并按类型动态裁剪）+ 后置「更多菜单」组成。
 - **静态状态标识**：非激活行右侧通过 `.status-marks` 展示极简已置顶/已收藏实心小图标，激活时与 `.record-actions` 交叉淡入淡出。
-- **点击、右键与原生拖放**：单击/双击行为遵循 `autoPaste`，中键遵循 `middleClick`，右键打开原生 `ContextMenu`（可展开 `ContextSubmenu` 改分组及内联编辑备注），拖动 `.record` 拦截 HTML5 拖拽并触发原生系统拖放（向外部应用传递文本、文件列表或图片文件）。
+- **点击、右键与原生拖放**：单击/双击行为遵循 `autoPaste`，中键遵循 `middleClick`，右键打开原生 `ContextMenu`（可展开 `ContextSubmenu` 改分组及内联编辑备注）。两级菜单均绑定本次打开编号和记录 ID，复用时先禁用旧按钮，片段与目标匹配后再允许操作，原生层执行前再次核对。拖动 `.record` 拦截 HTML5 拖拽并触发原生系统拖放（向外部应用传递文本、文件列表或图片文件）。
 
 ---
 
@@ -226,7 +232,7 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
   - 两端打开或再次唤起偏好设置、首次引导、软件更新等可聚焦窗口时，先收起置顶的剪贴板面板及其子浮窗，再激活目标窗口。
   - macOS：`clipboard` 与 `context-menu` 使用非激活 `VitroPasteKeyPanel`（`makeKeyWindow` 支持悬停跟踪与搜索键入而不抢占前台应用激活态）；面板可见期间注册本地 + 全局 `NSEvent` monitor，点击剪贴板家族窗体之外即收起面板及子浮窗。
   - Windows：`clipboard` 为 `WS_EX_NOACTIVATE` 非激活浮窗，常态通过 `WH_KEYBOARD_LL` 转发导航键、通过 `WH_MOUSE_LL` 监测外部点击收起，并通过 `EVENT_SYSTEM_FOREGROUND` 持续追踪最近外部应用窗口（过滤任务栏与系统壳窗口）以保证托盘呼出及右键菜单粘贴准确命中目标应用；次级窗口标题栏（避开右侧关闭按钮）与主面板左侧拖拽标/上缘留白直走原生 `HTCAPTION` 拖动，工具栏其余空白区由非模态鼠标捕获接管；点击或聚焦输入控件时通过 `editBegin` / `editEnd` 切换编辑态。
-- 非激活的 Windows 主面板支持 `Ctrl+F` 和无修饰的 `/` 进入编辑态。两端在开始写回前锁定有效的外部目标，原生粘贴失败时重新显示面板并明确内容是否已经复制。中键按下、释放和按键状态一并转发。
+- 非激活的 Windows 主面板支持 `Ctrl+F` 和无修饰的 `/` 进入编辑态。两端在开始写回前锁定有效的外部目标。Windows 在后台准备图片、富文本和系统内存，发布前复核任务、库版本、记录、目标和剪贴板序号。等待 Alt 释放或焦点切换时以及发送 Ctrl+V 前复核写回序号。发生变化或超时则取消粘贴。原生粘贴失败时重新显示面板并明确内容是否已经复制。中键按下、释放和按键状态一并转发。
 - **轻量模式**：开启 `lightweightMode` 时，除主面板外的窗口隐藏满 `idleDestroySeconds`（最小 `5s`，默认 `60s`）后自动释放（macOS 销毁窗体，Windows 释放 WebView2 控制器）。后台备份、导入或迁移期间保留发起窗口，完成后恢复空闲回收。自定义目录不可用时，面板和偏好页显示临时位置及恢复指引。
 
 ### 6.6 安全与无障碍边界

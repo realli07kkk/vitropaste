@@ -51,6 +51,7 @@ type Window interface {
 }
 
 type Message struct {
+	OpenID                             uint64
 	RequestID                          string
 	Index                              int
 	Patch                              json.RawMessage

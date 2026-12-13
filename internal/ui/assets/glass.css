@@ -536,7 +536,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
   border-radius: inherit;
   background: var(--row-selected);
   opacity: 0;
-  will-change: opacity;
   transition: opacity .09s ease;
 }
 .record.selected .record-fill { opacity: 1; transition-duration: .12s; }
@@ -552,9 +551,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
   background: radial-gradient(100px 12px at 50% 0, var(--glint), transparent);
   transform: translate3d(calc(var(--mx, -120px) - 100px), 0, 0) scaleX(var(--glint-scale, .86));
   transform-origin: center top;
-  will-change: transform, opacity;
   transition: opacity .1s ease;
 }
+.record.selected .record-glint { will-change: transform, opacity; }
 .record.selected.reflecting .record-glint { opacity: var(--glint-opacity); }
 .record::after {
   content: "";

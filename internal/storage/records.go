@@ -103,6 +103,7 @@ func (s *Store) Record(ctx context.Context, entry clipboard.Entry, origin Origin
 
 type Item struct {
 	clipboard.Entry
+	contentHash                        string
 	ID, Platform, CreatedAt, UpdatedAt string
 	GroupID, SourceAppID, Note         *string
 	UseCount                           int64
@@ -112,10 +113,19 @@ type Item struct {
 func (s *Store) Item(ctx context.Context, id string) (Item, error) {
 	var i Item
 	err := s.db.QueryRowContext(ctx, `SELECT id,kind,COALESCE(sub_kind,''),content,search_text,summary,file_types,size,width,height,
-		is_sensitive,platform,group_id,source_app_id,note,use_count,is_favorite,is_pinned,created_at,updated_at
+		is_sensitive,platform,group_id,source_app_id,note,use_count,is_favorite,is_pinned,created_at,updated_at,content_hash
 		FROM clipboard_items WHERE id=?`, id).Scan(&i.ID, &i.Kind, &i.SubKind, &i.Content, &i.SearchText, &i.Summary, &i.FileTypes, &i.Size, &i.Width, &i.Height,
-		&i.Sensitive, &i.Platform, &i.GroupID, &i.SourceAppID, &i.Note, &i.UseCount, &i.Favorite, &i.Pinned, &i.CreatedAt, &i.UpdatedAt)
+		&i.Sensitive, &i.Platform, &i.GroupID, &i.SourceAppID, &i.Note, &i.UseCount, &i.Favorite, &i.Pinned, &i.CreatedAt, &i.UpdatedAt, &i.contentHash)
 	return i, err
+}
+
+// MatchesWrite 复核准备时的记录身份和遮盖属性，不再读取正文或富文本。
+func (s *Store) MatchesWrite(ctx context.Context, item Item) (bool, error) {
+	var ok bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM clipboard_items
+		WHERE id=? AND content_hash=? AND kind=? AND COALESCE(sub_kind,'')=? AND is_sensitive=?)`,
+		item.ID, item.contentHash, item.Kind, item.SubKind, item.Sensitive).Scan(&ok)
+	return ok, err
 }
 
 func (s *Store) updateOne(ctx context.Context, query string, args ...any) error {

@@ -60,7 +60,8 @@ func (a *app) initHooks() {
 		keyProc := syscall.NewCallback(func(code int32, m win32.WPARAM, k *win32.KBDLLHOOKSTRUCT) uintptr {
 			fg := win32.GetForegroundWindow()
 			target := win32.HWND(a.targetAtom.Load())
-			if code == 0 && k != nil && (fg == target || fg == clipHwnd) {
+			openID := a.interactiveID.Load()
+			if openID != 0 && code == 0 && k != nil && (fg == target || fg == clipHwnd) {
 				if _, ok := navKeys[k.VkCode]; ok && k.Flags&win32.LLKHF_INJECTED == 0 {
 					switch uint32(m) {
 					case win32.WM_KEYDOWN:
@@ -73,7 +74,7 @@ func (a *app) initHooks() {
 						}
 						if (!ctrl || search) && win32.GetAsyncKeyState(0x12) >= 0 && win32.GetAsyncKeyState(0x5b) >= 0 && win32.GetAsyncKeyState(0x5c) >= 0 {
 							if !consumed[k.VkCode] || k.VkCode == 0x26 || k.VkCode == 0x28 {
-								win32.PostMessage(clipHwnd, navMessage, uintptr(k.VkCode), 0)
+								win32.PostMessage(clipHwnd, navMessage, uintptr(k.VkCode), uintptr(openID))
 							}
 							consumed[k.VkCode] = true
 							return 1
@@ -92,8 +93,8 @@ func (a *app) initHooks() {
 		mouseProc := syscall.NewCallback(func(code int32, m win32.WPARAM, event *win32.MSLLHOOKSTRUCT) uintptr {
 			if code == 0 && event != nil && (uint32(m) == win32.WM_LBUTTONDOWN || uint32(m) == win32.WM_RBUTTONDOWN || uint32(m) == win32.WM_MBUTTONDOWN) {
 				hwnd := win32.GetAncestor(win32.WindowFromPoint(event.Pt), win32.GA_ROOT)
-				if !a.hitTestSnapshot(hwnd, event.Pt) {
-					win32.PostMessage(clipHwnd, outsideMessage, 0, 0)
+				if openID := a.interactiveID.Load(); openID != 0 && !a.hitTestSnapshot(hwnd, event.Pt) {
+					win32.PostMessage(clipHwnd, outsideMessage, 0, uintptr(openID))
 				}
 			}
 			return win32.CallNextHookEx(0, code, m, uintptr(unsafe.Pointer(event)))

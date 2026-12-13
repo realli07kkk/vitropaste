@@ -74,16 +74,14 @@ func TestShadowMaskMetrics(t *testing.T) {
 }
 
 func TestDragFrameInterval(t *testing.T) {
-	if got := dragFrameInterval(60); got < 8*time.Millisecond || got > 10*time.Millisecond {
-		t.Fatalf("60Hz interval out of range: %v", got)
+	for _, hz := range []uint32{30, 60, 120, 144, 240, 480} {
+		if got, want := dragFrameInterval(hz), time.Second/time.Duration(hz); got != want {
+			t.Fatalf("%d Hz interval %v, want %v", hz, got, want)
+		}
 	}
-	if got := dragFrameInterval(120); got < 4*time.Millisecond || got > 5*time.Millisecond {
-		t.Fatalf("120Hz interval out of range: %v", got)
-	}
-	if got := dragFrameInterval(240); got < 2*time.Millisecond || got > 3*time.Millisecond {
-		t.Fatalf("240Hz interval out of range: %v", got)
-	}
-	if got := dragFrameInterval(0); got != dragFrameInterval(60) {
-		t.Fatalf("zero refresh rate should fall back to 60Hz, got %v", got)
+	for _, invalid := range []uint32{0, 1, 29, 481, 1000} {
+		if dragFrameInterval(invalid) != dragFrameInterval(60) {
+			t.Fatalf("invalid rate %d", invalid)
+		}
 	}
 }

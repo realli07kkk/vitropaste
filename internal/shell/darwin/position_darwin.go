@@ -53,6 +53,7 @@ func (a *app) position(w *window) {
 	msg(w.panel, "setFrame:display:", frame, true)
 }
 func (a *app) hide(w *window) {
+	w.opening.Cancel()
 	if w.label == shell.Clipboard {
 		a.outside.stop()
 		for _, label := range []shell.WindowLabel{shell.ContextSubmenu, shell.ContextMenu, shell.Preview} {

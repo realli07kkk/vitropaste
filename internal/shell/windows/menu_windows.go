@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sys/windows"
 	"log/slog"
 	"strconv"
+	"time"
 	"unsafe"
 )
 
@@ -59,6 +60,8 @@ func (a *app) installSystem() error {
 	return nil
 }
 func (a *app) removeSystem() {
+	a.stopWrite()
+	a.writeWG.Wait()
 	a.cancelPaste()
 	a.stopClipboardWorker()
 	a.shortcuts.Pause(a.bindKey)
@@ -74,6 +77,7 @@ func (a *app) removeSystem() {
 	win32.Shell_NotifyIconW(win32.NIM_DELETE, &a.tray)
 }
 func (a *app) show(w *window) {
+	a.stopWrite()
 	a.cancelPaste()
 	if a.session != nil {
 		a.session.CancelCaption()
@@ -81,71 +85,150 @@ func (a *app) show(w *window) {
 	if w == nil {
 		return
 	}
-	if w.label == shell.Clipboard && win32.IsWindowVisible(w.hwnd) == 0 {
-		if h := native.Target(); h != 0 {
-			a.setTarget(h)
-		}
-	} else if !native.ValidTarget(a.target) {
+	if (w == a.clipboard && !w.requested) || !native.ValidTarget(a.target) {
 		if h := native.Target(); h != 0 {
 			a.setTarget(h)
 		}
 	}
-	w.requested = true
-	interrupting := w.hiding
-	w.animGen++
-	win32.KillTimer(w.hwnd, hideTimer)
-	win32.KillTimer(w.hwnd, readyTimer)
+	spec, _ := shell.Spec(w.label)
+	if spec.Focusable {
+		a.hideClipboard(false)
+	}
+	if w.label == shell.ContextMenu {
+		if child := a.byLabel(shell.ContextSubmenu); child != nil {
+			child.hideAnimated(false)
+		}
+	}
+	if w == a.clipboard {
+		a.interactiveID.Store(0)
+	}
+	w.stopTransition()
+	w.interrupting = w.hiding
 	w.hiding = false
-	w.hideNotified = false
+	w.wantEdit = false
+	w.requested = true
+	w.awaitingReady = true
+	w.hiddenAt = time.Time{}
+	w.opening.Begin(w.label, a.session.Selected())
+	if traceMotion {
+		w.traceStart, w.traceID = time.Now(), w.opening.OpenID
+		w.trace("requested")
+	}
+	if w.label.IsMenu() {
+		// 重用菜单 HWND 时，收到本轮有效几何前不能展示旧按钮或命中旧区域。
+		w.rect = shell.Rect{}
+		if win32.IsWindowVisible(w.hwnd) != 0 {
+			win32.ShowWindow(w.hwnd, win32.SW_HIDE)
+			w.interrupting = false
+		}
+	}
 	if w.view == nil {
 		if a.e3 != nil {
 			w.initialize(a.env, a.e3)
 		}
 		return
 	}
+	w.prepareShow()
+}
+
+func (w *window) prepareShow() {
+	if !w.requested || w.view == nil {
+		return
+	}
+	if !w.interrupting {
+		w.app.position(w)
+	}
+	w.app.animEnabled = systemAnimationsEnabled()
+	if hr := w.controller.SetIsVisible(1); hr < 0 {
+		slog.Warn("resume WebView", "window", w.label, "error", hr)
+		w.hideAnimated(false)
+		return
+	}
+	w.app.updateHitSnapshot()
+	if w.ready {
+		w.sendVisible()
+	}
+	// 不依赖隐藏 WebView 的 rAF 是否运行。菜单无有效几何时取消本轮，避免透明窗口挡住点击。
+	delay := 200 * time.Millisecond
+	if w.label.FitsContent() {
+		delay = time.Second
+	}
+	w.afterTransition(delay, func() {
+		if !w.awaitingReady || !w.requested {
+			return
+		}
+		if !w.rect.Valid() {
+			w.hideAnimated(false)
+			return
+		}
+		w.trace("frame_timeout")
+		w.present()
+	})
+}
+
+func (w *window) sendVisible() {
+	w.Emit(w.label, "visible", w.opening.Payload())
+	if path := w.app.session.PendingBackup(); w.label == shell.Preference && path != "" {
+		v, _ := json.Marshal(map[string]string{"field": "importPath", "path": path})
+		w.Emit(w.label, "chosen", v)
+	}
+}
+
+func (w *window) present() {
+	if !w.awaitingReady || !w.requested || !w.rect.Valid() {
+		return
+	}
+	w.stopTransition()
+	w.awaitingReady = false
+	w.restoreInput()
+	a := w.app
 	wasHidden := win32.IsWindowVisible(w.hwnd) == 0
-	a.position(w)
-	w.frameInterval = monitorFrameInterval(w.hwnd)
 	if wasHidden && a.animEnabled && !isRemoteSession() {
 		w.scene.setRestState(0)
 	}
 	spec, _ := shell.Spec(w.label)
 	if !spec.Focusable {
-		if w == a.clipboard {
-			a.hooks.set(true, false)
-		}
 		ex, _ := win32.GetWindowLongPtrW(w.hwnd, win32.GWL_EXSTYLE)
 		if ex&uintptr(win32.WS_EX_NOACTIVATE) == 0 {
 			win32.SetWindowLongPtrW(w.hwnd, win32.GWL_EXSTYLE, ex|uintptr(win32.WS_EX_NOACTIVATE))
 		}
 		win32.SetWindowPos(w.hwnd, win32.HWND_TOPMOST, 0, 0, 0, 0, win32.SWP_NOSIZE|win32.SWP_NOMOVE|win32.SWP_NOACTIVATE|win32.SWP_SHOWWINDOW)
 	} else {
-		a.hideClipboard(false)
 		win32.ShowWindow(w.hwnd, win32.SW_SHOW)
 		win32.SetForegroundWindow(w.hwnd)
 	}
 	w.syncShadowVisible(true, true)
 	a.updateHitSnapshot()
-	if !w.ready && a.animEnabled && !isRemoteSession() {
-		// 冷启动首帧先保持透明，等前端 ready 后再丝滑入场（200ms 超时兜底防止首帧永久不可见）。
-		w.awaitingReady = true
-		win32.SetTimer(w.hwnd, readyTimer, 200, 0)
-	} else if wasHidden || interrupting {
-		w.revealNow(interrupting)
+	if w == a.clipboard {
+		a.interactiveID.Store(w.opening.OpenID)
+		a.hooks.set(true, false)
+	}
+	w.trace("interactive")
+	if wasHidden || w.interrupting {
+		w.revealNow(w.interrupting)
 	} else {
 		w.scene.setRestState(1)
 	}
-	if w.view != nil {
-		if w.ready {
-			w.Emit(w.label, "visible", json.RawMessage("true"))
-		}
-		if w.label == shell.Preference && a.session.PendingBackup != "" {
-			v, _ := json.Marshal(map[string]string{"field": "importPath", "path": a.session.PendingBackup})
-			w.Emit(w.label, "chosen", v)
-		}
+	w.interrupting = false
+	if w.wantEdit {
+		w.edit(true)
 	}
 }
+
+func (w *window) closeWindow() {
+	a := w.app
+	if w == a.clipboard {
+		a.hideClipboard(false)
+		return
+	}
+	if (w.label == shell.Preference || w.label == shell.Onboarding) && a.recording {
+		a.setShortcutRecording(false, nil)
+	}
+	w.hideAnimated(false)
+}
+
 func (a *app) hideClipboard(fast bool) {
+	a.stopWrite()
 	for _, label := range []shell.WindowLabel{shell.ContextSubmenu, shell.ContextMenu, shell.Preview, shell.Clipboard} {
 		if w := a.byLabel(label); w != nil {
 			w.hideAnimated(fast)
@@ -153,7 +236,7 @@ func (a *app) hideClipboard(fast bool) {
 	}
 }
 func (a *app) toggle() {
-	if win32.IsWindowVisible(a.clipboard.hwnd) != 0 && !a.clipboard.hiding {
+	if a.clipboard.requested {
 		a.hideClipboard(false)
 	} else {
 		a.show(a.clipboard)
@@ -214,6 +297,13 @@ func (a *app) trayEvent(m uint32) {
 }
 
 func (w *window) edit(on bool) {
+	if !w.requested || w.hiding {
+		return
+	}
+	w.wantEdit = on
+	if w.awaitingReady {
+		return
+	}
 	w.app.hooks.set(win32.IsWindowVisible(w.hwnd) != 0, on)
 	ex, _ := win32.GetWindowLongPtrW(w.hwnd, win32.GWL_EXSTYLE)
 	if on {

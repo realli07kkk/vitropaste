@@ -104,25 +104,24 @@ func BeginPaste(target win32.HWND) error {
 // TryPaste 在不阻塞消息循环的前提下检查 Alt 松开与目标焦点；
 // 返回 done=false 表示可继续通过定时器重试，done=true 表示已完成或失败。
 func TryPaste(target win32.HWND, now, altDeadline, focusDeadline time.Time) (done bool, err error) {
-	if target == 0 || win32.IsWindow(target) == 0 {
+	return TryPasteSequence(target, uint64(win32.GetClipboardSequenceNumber()), now, altDeadline, focusDeadline)
+}
+
+// TryPasteSequence 在真正发送 Ctrl+V 前再次核对原始写回序号。
+func TryPasteSequence(target win32.HWND, seq uint64, now, altDeadline, focusDeadline time.Time) (bool, error) {
+	if !ValidTarget(target) {
 		return true, errors.New("目标窗口已关闭")
 	}
-	if win32.GetAsyncKeyState(int32(win32.VK_MENU)) < 0 {
-		if now.After(altDeadline) {
-			return true, errors.New("请松开 Alt 后再粘贴")
-		}
-		return false, nil
+	alt := win32.GetAsyncKeyState(int32(win32.VK_MENU)) < 0
+	ready, err := pasteReady(seq, uint64(win32.GetClipboardSequenceNumber()), alt, win32.GetForegroundWindow() == target, now, altDeadline, focusDeadline)
+	if err != nil || !ready {
+		return err != nil, err
 	}
-	if win32.GetForegroundWindow() == target {
-		return true, PasteFocused(target)
-	}
-	if now.After(focusDeadline) {
-		return true, errors.New("目标窗口未获得焦点")
-	}
-	return false, nil
+	return true, pasteFocused(target, seq)
 }
 
 func Paste(target win32.HWND) error {
+	seq := uint64(win32.GetClipboardSequenceNumber())
 	if err := BeginPaste(target); err != nil {
 		return err
 	}
@@ -130,7 +129,7 @@ func Paste(target win32.HWND) error {
 	altDeadline := now.Add(180 * time.Millisecond)
 	focusDeadline := now.Add(520 * time.Millisecond)
 	for {
-		done, err := TryPaste(target, time.Now(), altDeadline, focusDeadline)
+		done, err := TryPasteSequence(target, seq, time.Now(), altDeadline, focusDeadline)
 		if done {
 			return err
 		}
@@ -139,6 +138,9 @@ func Paste(target win32.HWND) error {
 }
 
 func PasteFocused(target win32.HWND) error {
+	return pasteFocused(target, uint64(win32.GetClipboardSequenceNumber()))
+}
+func pasteFocused(target win32.HWND, seq uint64) error {
 	if Target() != target {
 		return errors.New("粘贴目标已改变")
 	}
@@ -150,6 +152,9 @@ func PasteFocused(target win32.HWND) error {
 		if i >= 2 {
 			key.DwFlags = win32.KEYEVENTF_KEYUP
 		}
+	}
+	if seq == 0 || uint64(win32.GetClipboardSequenceNumber()) != seq {
+		return errClipboardChanged
 	}
 	count, err := win32.SendInput(4, &input[0], int32(unsafe.Sizeof(input[0])))
 	if count != 4 {

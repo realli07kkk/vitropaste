@@ -162,7 +162,7 @@ func (r *Router) render(w http.ResponseWriter, q *http.Request, label shell.Wind
 		if err != nil {
 			return err
 		}
-		s := pages.Screen{L: i18n.Language(cfg.Appearance.Language), Label: label, Config: cfg, Groups: groups, Root: d.Layout.Root, OfflineRoot: d.Layout.OfflineRoot, BackupPath: r.session.PendingBackup, Version: desktop.Version, Paused: r.session.Paused()}
+		s := pages.Screen{L: i18n.Language(cfg.Appearance.Language), Label: label, Config: cfg, Groups: groups, Root: d.Layout.Root, OfflineRoot: d.Layout.OfflineRoot, BackupPath: r.session.PendingBackup(), Version: desktop.Version, Paused: r.session.Paused()}
 		if label == shell.Clipboard || label == shell.Preference || label == shell.Preview {
 			cfg := vision.Load(d.Layout.Anchor)
 			s.VisionReady, s.HasKey = cfg.Ready(), cfg.Key != ""

@@ -69,3 +69,41 @@ func TestPollClipboardOriginUsesPreset(t *testing.T) {
 		t.Fatalf("unexpected origin recorded: %+v err=%v", page.Items, err)
 	}
 }
+
+func TestPollClipboardOriginRejectsStaleWork(t *testing.T) {
+	s, b, _ := testSession(t)
+	if err := s.Library.With(func(d *library.Data) error {
+		return d.Settings.Update([]byte(`{"clipboard":{"filters":{"excludedAppIds":["excluded.exe"]}}}`))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b.p = platform.Payload{Kind: clipboard.Text, Text: clipboard.TextPayload{Plain: "synthetic"}}
+	b.origin = storage.Origin{Platform: "windows", App: &storage.SourceApp{ID: "editor.exe", Name: "editor.exe"}}
+	excluded := storage.Origin{Platform: "windows", App: &storage.SourceApp{ID: "excluded.exe", Name: "excluded.exe"}}
+	now := time.Now()
+	b.fail = 1
+	if changed, delay, err := s.PollClipboardOrigin(b, b.seq, b.origin, now); changed || delay == 0 || err != nil {
+		t.Fatal(changed, delay, err)
+	}
+	b.seq++
+	// 忙重试到达时新内容已存在，携带正确来源的通知还在排队。
+	for _, req := range []struct {
+		seq    uint64
+		origin storage.Origin
+	}{{b.seq - 1, b.origin}, {b.seq, excluded}} {
+		if changed, delay, err := s.PollClipboardOrigin(b, req.seq, req.origin, now.Add(time.Second)); changed || delay != 0 || err != nil || b.reads != 1 {
+			t.Fatal("stale or excluded content was read", changed, delay, err, b.reads)
+		}
+	}
+	b.seq++
+	s.Pause(true)
+	s.PollClipboardOrigin(b, b.seq, b.origin, now)
+	s.Pause(false)
+	if changed, _, _ := s.PollClipboardOrigin(b, b.seq, b.origin, now); changed || b.reads != 1 {
+		t.Fatal("replayed paused content")
+	}
+	b.seq++
+	if changed, _, err := s.PollClipboardOrigin(b, b.seq, b.origin, now); !changed || err != nil {
+		t.Fatal("missed next valid copy", err)
+	}
+}

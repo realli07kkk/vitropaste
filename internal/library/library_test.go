@@ -31,6 +31,24 @@ func newLibrary(t *testing.T) (*Library, paths.Layout) {
 	t.Cleanup(func() { b.Close() })
 	return b, l
 }
+func TestTryWithDuringSwitch(t *testing.T) {
+	b, _ := newLibrary(t)
+	called := false
+	read := func(d *Data) error {
+		called = true
+		return nil
+	}
+	b.mu.Lock()
+	ok, err := b.TryWith(read)
+	b.mu.Unlock()
+	if called || ok || err != nil {
+		t.Fatal("accessed busy library", ok, err)
+	}
+	if ok, err = b.TryWith(read); !called || !ok || err != nil {
+		t.Fatal("missed available library", ok, err)
+	}
+}
+
 func capture(t *testing.T, b *Library, plain string) {
 	t.Helper()
 	if err := b.With(func(d *Data) error {

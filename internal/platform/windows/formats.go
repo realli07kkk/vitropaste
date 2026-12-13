@@ -107,8 +107,8 @@ func dibPNG(dib []byte) ([]byte, error) {
 		return nil, err
 	}
 	var b bytes.Buffer
-	enc := png.Encoder{CompressionLevel: png.BestSpeed}
-	err = enc.Encode(&b, im)
+	// 历史库按 PNG 字节去重，DIB 转换须沿用旧版的默认压缩级别。
+	err = png.Encode(&b, im)
 	return b.Bytes(), err
 }
 func pngDIB(data []byte) ([]byte, error) {

@@ -50,21 +50,27 @@ func Load(anchor string) Config {
 	}
 	configCacheMu.RUnlock()
 
-	c := Config{API: "responses", BaseURL: DefaultBaseURL, Model: DefaultModel, Prompt: DefaultPrompt, Paste: "sequence"}
-	data, err := os.ReadFile(filepath.Join(key, "vision.json"))
-	if err == nil {
-		next := c
-		if json.Unmarshal(data, &next) == nil {
-			c = next
-		}
-	}
+	// 首次读取和保存串行发布，防止慢读覆盖刚保存的新配置。
 	configCacheMu.Lock()
+	defer configCacheMu.Unlock()
+	if cached, ok := configCache[key]; ok {
+		return cached
+	}
+	defaults := Config{API: "responses", BaseURL: DefaultBaseURL, Model: DefaultModel, Prompt: DefaultPrompt, Paste: "sequence"}
+	data, err := os.ReadFile(filepath.Join(key, "vision.json"))
+	c := defaults
+	if err != nil || json.Unmarshal(data, &c) != nil {
+		return defaults
+	}
+	cacheConfig(key, c)
+	return c
+}
+
+func cacheConfig(key string, c Config) {
 	if len(configCache) >= 32 {
 		clear(configCache)
 	}
 	configCache[key] = c
-	configCacheMu.Unlock()
-	return c
 }
 
 func (c Config) Save(anchor string) error {
@@ -74,18 +80,14 @@ func (c Config) Save(anchor string) error {
 		}
 	}
 	key := filepath.Clean(anchor)
-	err := atomicfile.Write(filepath.Join(key, "vision.json"), func(w io.Writer) error { return json.NewEncoder(w).Encode(c) })
 	configCacheMu.Lock()
-	if err == nil {
-		if len(configCache) >= 32 {
-			clear(configCache)
-		}
-		configCache[key] = c
-	} else {
+	defer configCacheMu.Unlock()
+	if err := atomicfile.Write(filepath.Join(key, "vision.json"), func(w io.Writer) error { return json.NewEncoder(w).Encode(c) }); err != nil {
 		delete(configCache, key)
+		return err
 	}
-	configCacheMu.Unlock()
-	return err
+	cacheConfig(key, c)
+	return nil
 }
 func (c Config) Ready() bool { return c.Enabled && c.Validate() == nil }
 func (c Config) Validate() error {
