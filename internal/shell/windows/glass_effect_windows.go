@@ -36,7 +36,7 @@ var (
 
 // WinRT Color 按 A、R、G、B 排列，小端低字节为 alpha。
 const (
-	lightTintColor     = uintptr(0xfefcf91a) // rgba(249, 252, 254, 0.10)
+	lightTintColor     = uintptr(0xfefaf70f) // rgba(247, 250, 254, 0.06)
 	darkTintColor      = uintptr(0x241d1b1f) // rgba(27, 29, 36, 0.12)
 	lightBlurTintColor = uintptr(0xfefcf980) // 基础模糊用 50% 亮雾保证黑底可读
 	darkBlurTintColor  = uintptr(0x241d1b9e) // 深色基础模糊用 62% 暗雾保证白底可读
@@ -47,13 +47,6 @@ const (
 	lightContactShadow = uintptr(0x00000022) // rgba(0, 0, 0, 0.13)
 	darkContactShadow  = uintptr(0x00000040) // rgba(0, 0, 0, 0.25)
 )
-
-func blurSigma(dpi float32) float32 {
-	if dpi <= 0 {
-		dpi = 1
-	}
-	return min(max(26*dpi, 24), 72)
-}
 
 func isRemoteSession() bool {
 	remote, _ := win32.GetSystemMetrics(win32.SM_REMOTESESSION)
@@ -75,27 +68,6 @@ func backdropPolicy() string {
 		}
 	}
 	return ""
-}
-
-// vibrancyMatrix 将模糊提鲜后的背景线性压缩映射到高/低亮度安全区（与 macOS Vibrancy 同源），
-// 增大背景对输出的贡献，同时为正文保留对比度。Alpha 固定为 1，避免模糊层后方透出原文。
-func vibrancyMatrix(dark bool) [20]float32 {
-	if dark {
-		return [20]float32{
-			0.46, 0, 0, 0,
-			0, 0.46, 0, 0,
-			0, 0, 0.46, 0,
-			0, 0, 0, 0,
-			0.04, 0.045, 0.06, 1,
-		}
-	}
-	return [20]float32{
-		0.56, 0, 0, 0,
-		0, 0.56, 0, 0,
-		0, 0, 0.56, 0,
-		0, 0, 0, 0,
-		0.44, 0.45, 0.46, 1,
-	}
 }
 
 // Windows 只持有固定地址的接口头。属性与输入在 COM 引用归零之前独立持有。
