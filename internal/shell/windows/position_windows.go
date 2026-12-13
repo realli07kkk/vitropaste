@@ -50,7 +50,6 @@ func (a *app) position(w *window) {
 	x = max(area.Left, min(x, area.Right-width))
 	y = max(area.Top, min(y, area.Bottom-height))
 	win32.SetWindowPos(w.hwnd, 0, x, y, width, height, win32.SWP_NOACTIVATE|win32.SWP_NOZORDER)
-	w.syncShadow()
 }
 func (a *app) releaseIdle() {
 	cfg := a.session.Settings().Clipboard.Window
@@ -72,6 +71,10 @@ func (a *app) releaseIdle() {
 		if w.cancelImages != nil {
 			w.cancelImages()
 			w.cancelImages = nil
+		}
+		if w.cancelResources != nil {
+			w.cancelResources()
+			w.cancelResources = nil
 		}
 		w.controller.Close()
 		w.life.Clear()

@@ -1,17 +1,21 @@
 package ui
 
 import (
+	"bytes"
+	"container/list"
 	"context"
 	"database/sql"
 	"embed"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/a-h/templ"
@@ -31,13 +35,90 @@ import (
 //go:embed assets/*.css assets/*.js
 var files embed.FS
 
+type fileIconKey struct {
+	generation    uint64
+	platform, key string
+}
+
+type pngCacheEntry struct {
+	path string
+	data []byte
+}
+
+// 仅缓存内容寻址的只读 PNG（图标与缩略图），减少 Windows 下反复翻页触发的 NTFS 打开开销。
+// HTTP 响应头仍保持 Cache-Control: no-store，不向 WebView 磁盘缓存落盘。
+type pngCache struct {
+	mu       sync.Mutex
+	entries  map[string]*list.Element
+	order    *list.List
+	bytes    int
+	maxBytes int
+	maxCount int
+	maxItem  int
+}
+
+func newPNGCache() *pngCache {
+	return &pngCache{
+		entries:  make(map[string]*list.Element),
+		order:    list.New(),
+		maxBytes: 8 << 20,
+		maxCount: 256,
+		maxItem:  256 << 10,
+	}
+}
+
+func (c *pngCache) get(path string) ([]byte, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.entries[path]; ok {
+		c.order.MoveToFront(el)
+		return el.Value.(*pngCacheEntry).data, true
+	}
+	return nil, false
+}
+
+func (c *pngCache) put(path string, data []byte) {
+	if len(data) == 0 || len(data) > c.maxItem {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.entries[path]; ok {
+		entry := el.Value.(*pngCacheEntry)
+		c.bytes += len(data) - len(entry.data)
+		entry.data = data
+		c.order.MoveToFront(el)
+	} else {
+		el := c.order.PushFront(&pngCacheEntry{path: path, data: data})
+		c.entries[path] = el
+		c.bytes += len(data)
+	}
+	for len(c.entries) > c.maxCount || c.bytes > c.maxBytes {
+		tail := c.order.Back()
+		if tail == nil {
+			break
+		}
+		entry := c.order.Remove(tail).(*pngCacheEntry)
+		delete(c.entries, entry.path)
+		c.bytes -= len(entry.data)
+	}
+}
+
 type Router struct {
-	mux     *http.ServeMux
-	session *desktop.Session
+	mux       *http.ServeMux
+	session   *desktop.Session
+	pngs      *pngCache
+	iconMu    sync.RWMutex
+	fileIcons map[fileIconKey]string
 }
 
 func NewRouter(session *desktop.Session) *Router {
-	r := &Router{http.NewServeMux(), session}
+	r := &Router{
+		mux:       http.NewServeMux(),
+		session:   session,
+		pngs:      newPNGCache(),
+		fileIcons: make(map[fileIconKey]string),
+	}
 	for _, spec := range shell.Windows {
 		path := spec.Path
 		if path == "/" {
@@ -182,7 +263,7 @@ func (r *Router) list(w http.ResponseWriter, q *http.Request) {
 				r.linkCard(d, i, &c)
 			}
 			if i.Kind == "files" && !(i.Sensitive && s.Config.Clipboard.Sensitive.RedactSecrets) {
-				c.Files, c.ExtraFiles = fileChips(q.Context(), d, i, max(1, int(s.Config.Clipboard.Display.FileMaxCount)))
+				c.Files, c.ExtraFiles = r.fileChips(q.Context(), d, i, max(1, int(s.Config.Clipboard.Display.FileMaxCount)))
 				if len(c.Files) == 1 && c.ExtraFiles == 0 && c.Files[0].Image != "" {
 					file := c.Files[0]
 					c.Image, c.Title = file.Image+"?thumbnail=1", file.Name
@@ -331,7 +412,32 @@ func (r *Router) image(w http.ResponseWriter, q *http.Request) {
 		return clipboard.ImagePath(d.Layout.Resources(), i.Content, false)
 	})
 }
-func fileChips(ctx context.Context, d *library.Data, item storage.ListItem, limit int) ([]pages.FileChip, int) {
+func (r *Router) fileIconName(ctx context.Context, d *library.Data, platform, key string) (string, error) {
+	ck := fileIconKey{generation: d.Generation, platform: platform, key: key}
+	r.iconMu.RLock()
+	if name, ok := r.fileIcons[ck]; ok {
+		r.iconMu.RUnlock()
+		return name, nil
+	}
+	r.iconMu.RUnlock()
+
+	name, err := d.Store.FileIcon(ctx, key, platform)
+	if err != nil {
+		return "", err
+	}
+	r.iconMu.Lock()
+	for existing := range r.fileIcons {
+		if existing.generation != d.Generation {
+			delete(r.fileIcons, existing)
+		}
+	}
+	if len(r.fileIcons) < 512 {
+		r.fileIcons[ck] = name
+	}
+	r.iconMu.Unlock()
+	return name, nil
+}
+func (r *Router) fileChips(ctx context.Context, d *library.Data, item storage.ListItem, limit int) ([]pages.FileChip, int) {
 	files := historyFiles{id: item.ID, platform: item.Platform, paths: clipboard.FilePaths(item.DisplayContent), types: strings.Split(item.FileTypes, ",")}
 	chips := make([]pages.FileChip, min(limit, len(files.paths)))
 	for i := range chips {
@@ -342,7 +448,7 @@ func fileChips(ctx context.Context, d *library.Data, item storage.ListItem, limi
 		} else if key == "" {
 			key = "file"
 		}
-		if _, err := d.Store.FileIcon(ctx, key, item.Platform); err == nil {
+		if _, err := r.fileIconName(ctx, d, item.Platform, key); err == nil {
 			chip.IconURL = "/file-icon?platform=" + url.QueryEscape(item.Platform) + "&key=" + url.QueryEscape(key)
 		}
 		chips[i] = chip
@@ -356,26 +462,16 @@ func (r *Router) fileIcon(w http.ResponseWriter, q *http.Request) {
 		http.NotFound(w, q)
 		return
 	}
-	err := r.session.Library.With(func(d *library.Data) error {
-		name, err := d.Store.FileIcon(q.Context(), key, platform)
+	r.servePNG(w, q, func(ctx context.Context, d *library.Data) (string, error) {
+		name, err := r.fileIconName(ctx, d, platform, key)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if filepath.Base(name) != name || !filepath.IsLocal(name) || !strings.HasSuffix(name, ".png") {
-			return sql.ErrNoRows
+			return "", sql.ErrNoRows
 		}
-		f, err := os.Open(filepath.Join(d.Layout.Resources(), "file-icons", name))
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		w.Header().Set("Content-Type", "image/png")
-		http.ServeContent(w, q, name, time.Time{}, f)
-		return nil
+		return filepath.Join(d.Layout.Resources(), "file-icons", name), nil
 	})
-	if err != nil {
-		http.NotFound(w, q)
-	}
 }
 func (r *Router) icon(w http.ResponseWriter, q *http.Request) {
 	r.servePNG(w, q, func(ctx context.Context, d *library.Data) (string, error) {
@@ -390,11 +486,22 @@ func (r *Router) icon(w http.ResponseWriter, q *http.Request) {
 	})
 }
 func (r *Router) servePNG(w http.ResponseWriter, q *http.Request, locate func(context.Context, *library.Data) (string, error)) {
+	var path string
 	err := r.session.Library.With(func(d *library.Data) error {
-		path, err := locate(q.Context(), d)
-		if err != nil {
-			return err
-		}
+		var err error
+		path, err = locate(q.Context(), d)
+		return err
+	})
+	if err != nil {
+		http.NotFound(w, q)
+		return
+	}
+	if data, ok := r.pngs.get(path); ok {
+		w.Header().Set("Content-Type", "image/png")
+		http.ServeContent(w, q, "image.png", time.Time{}, bytes.NewReader(data))
+		return
+	}
+	err = r.session.Library.With(func(d *library.Data) error {
 		f, err := os.Open(path)
 		if err != nil {
 			return err
@@ -406,6 +513,18 @@ func (r *Router) servePNG(w http.ResponseWriter, q *http.Request, locate func(co
 		}
 		if !stat.Mode().IsRegular() {
 			return fmt.Errorf("invalid local image")
+		}
+		if stat.Size() > 0 && stat.Size() <= int64(r.pngs.maxItem) {
+			data, err := io.ReadAll(io.LimitReader(f, int64(r.pngs.maxItem)+1))
+			if err != nil {
+				return err
+			}
+			if len(data) <= r.pngs.maxItem {
+				r.pngs.put(path, data)
+			}
+			w.Header().Set("Content-Type", "image/png")
+			http.ServeContent(w, q, "image.png", time.Time{}, bytes.NewReader(data))
+			return nil
 		}
 		w.Header().Set("Content-Type", "image/png")
 		http.ServeContent(w, q, "image.png", stat.ModTime(), f)

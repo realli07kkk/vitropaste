@@ -35,4 +35,36 @@ func TestRichClipboardWireFormats(t *testing.T) {
 	if color.NRGBAModel.Convert(decoded.At(1, 0)) != (color.NRGBA{R: 127, B: 200, A: 255}) {
 		t.Fatal("bitmap changed")
 	}
+
+	// 不透明 RGBA/NRGBA 走零二次分配快路径，结果仍须像素级准确。
+	opaque := image.NewNRGBA(image.Rect(0, 0, 4, 3))
+	for y := 0; y < 3; y++ {
+		for x := 0; x < 4; x++ {
+			opaque.SetNRGBA(x, y, color.NRGBA{R: uint8(20 * x), G: uint8(40 * y), B: 180, A: 255})
+		}
+	}
+	var obuf bytes.Buffer
+	if err := png.Encode(&obuf, opaque); err != nil {
+		t.Fatal(err)
+	}
+	odib, err := pngDIB(obuf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	owire, err := dibPNG(odib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	odec, err := png.Decode(bytes.NewReader(owire))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for y := 0; y < 3; y++ {
+		for x := 0; x < 4; x++ {
+			want := opaque.NRGBAAt(x, y)
+			if got := color.NRGBAModel.Convert(odec.At(x, y)); got != want {
+				t.Fatalf("opaque pixel (%d,%d) = %v, want %v", x, y, got, want)
+			}
+		}
+	}
 }

@@ -91,26 +91,51 @@ func Target() win32.HWND {
 	}
 	return h
 }
-func Paste(target win32.HWND) error {
+func BeginPaste(target win32.HWND) error {
 	if target == 0 || win32.IsWindow(target) == 0 {
 		return errors.New("目标窗口已关闭")
 	}
 	if win32.GetForegroundWindow() != target {
 		win32.SetForegroundWindow(target)
 	}
-	for deadline := time.Now().Add(180 * time.Millisecond); win32.GetAsyncKeyState(int32(win32.VK_MENU)) < 0; {
-		if time.Now().After(deadline) {
-			return errors.New("请松开 Alt 后再粘贴")
-		}
-		time.Sleep(10 * time.Millisecond)
+	return nil
+}
+
+// TryPaste 在不阻塞消息循环的前提下检查 Alt 松开与目标焦点；
+// 返回 done=false 表示可继续通过定时器重试，done=true 表示已完成或失败。
+func TryPaste(target win32.HWND, now, altDeadline, focusDeadline time.Time) (done bool, err error) {
+	if target == 0 || win32.IsWindow(target) == 0 {
+		return true, errors.New("目标窗口已关闭")
 	}
-	for n := 0; n < 26; n++ {
-		if win32.GetForegroundWindow() == target {
-			return PasteFocused(target)
+	if win32.GetAsyncKeyState(int32(win32.VK_MENU)) < 0 {
+		if now.After(altDeadline) {
+			return true, errors.New("请松开 Alt 后再粘贴")
 		}
-		time.Sleep(20 * time.Millisecond)
+		return false, nil
 	}
-	return errors.New("目标窗口未获得焦点")
+	if win32.GetForegroundWindow() == target {
+		return true, PasteFocused(target)
+	}
+	if now.After(focusDeadline) {
+		return true, errors.New("目标窗口未获得焦点")
+	}
+	return false, nil
+}
+
+func Paste(target win32.HWND) error {
+	if err := BeginPaste(target); err != nil {
+		return err
+	}
+	now := time.Now()
+	altDeadline := now.Add(180 * time.Millisecond)
+	focusDeadline := now.Add(520 * time.Millisecond)
+	for {
+		done, err := TryPaste(target, time.Now(), altDeadline, focusDeadline)
+		if done {
+			return err
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
 }
 
 func PasteFocused(target win32.HWND) error {

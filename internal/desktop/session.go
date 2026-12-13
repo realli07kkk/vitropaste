@@ -33,6 +33,10 @@ type Session struct {
 	Primary                                *instance.Primary
 	Launch                                 instance.Request
 	PendingBackup                          string
+	geometry                               geometryStore
+	inboxMu                                sync.Mutex
+	inboxPending                           []instance.Request
+	inboxBusy                              atomic.Bool
 	nextCheck, lastCleanup, lastCacheSweep time.Time
 	maintenance                            atomic.Bool
 	lastPolicy                             settings.History
@@ -43,25 +47,41 @@ func NewSession(lib *library.Library, p *instance.Primary, launch instance.Reque
 	lib.With(func(d *library.Data) error { config = filepath.Join(d.Layout.Anchor, "plugins.json"); return nil })
 	return &Session{Plugins: plugins.Open(config), Engine: &Engine{Library: lib}, Primary: p, Launch: launch, PendingBackup: launch.Backup}
 }
+func (s *Session) deliverInbox(show func(instance.Request)) {
+	s.inboxMu.Lock()
+	pending := s.inboxPending
+	s.inboxPending = nil
+	s.inboxMu.Unlock()
+	for _, r := range pending {
+		if r.Backup != "" {
+			s.PendingBackup = r.Backup
+		}
+		show(r)
+	}
+}
 func (s *Session) Tick(show func(instance.Request)) {
 	now := time.Now()
 	s.finishCaption(now)
 	s.pollTransfer()
+	s.deliverInbox(show)
 	if now.Before(s.nextCheck) {
 		return
 	}
 	s.nextCheck = now.Add(500 * time.Millisecond)
 	s.autoUpdate()
-	if s.Primary != nil {
-		if err := s.Primary.Drain(func(r instance.Request) error {
-			if r.Backup != "" {
-				s.PendingBackup = r.Backup
+	if s.Primary != nil && !s.inboxBusy.Swap(true) {
+		primary := s.Primary
+		go func() {
+			defer s.inboxBusy.Store(false)
+			if err := primary.Drain(func(r instance.Request) error {
+				s.inboxMu.Lock()
+				s.inboxPending = append(s.inboxPending, r)
+				s.inboxMu.Unlock()
+				return nil
+			}); err != nil {
+				slog.Error("read launch request", "error", err)
 			}
-			show(r)
-			return nil
-		}); err != nil {
-			slog.Error("read launch request", "error", err)
-		}
+		}()
 	}
 	if s.maintenance.Load() {
 		return

@@ -419,6 +419,7 @@ function refresh(reset=false) {
   if (reset) resetList();
   window.htmx?.trigger(document.body,"refreshHistory");
 }
+let lastMaskAbove = null, lastMaskBelow = null, lastFadeTop = "", lastFadeBottom = "", lastScrollerWidth = 0;
 function updateScrollMask() {
   const above = scroller.scrollTop > 1, below = scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop > 1;
   let top = 18, bottom = 24;
@@ -429,13 +430,15 @@ function updateScrollMask() {
       bottom = Math.min(bottom,Math.max(0,view.bottom-r.bottom-6));
     }
   }
-  scroller.style.setProperty("--fade-top",(above ? top : 0)+"px");
-  scroller.style.setProperty("--fade-bottom",(below ? bottom : 0)+"px");
-  scroller.toggleAttribute("data-above",above);
-  scroller.toggleAttribute("data-below",below);
+  const fadeTop = (above ? top : 0)+"px", fadeBottom = (below ? bottom : 0)+"px";
+  if (fadeTop !== lastFadeTop) { scroller.style.setProperty("--fade-top",fadeTop); lastFadeTop = fadeTop; }
+  if (fadeBottom !== lastFadeBottom) { scroller.style.setProperty("--fade-bottom",fadeBottom); lastFadeBottom = fadeBottom; }
+  if (above !== lastMaskAbove) { scroller.toggleAttribute("data-above",above); lastMaskAbove = above; }
+  if (below !== lastMaskBelow) { scroller.toggleAttribute("data-below",below); lastMaskBelow = below; }
 }
 // 先统一测量再折叠，保留收藏、AI 和更多，其他动作仍可由菜单访问。
 function fitActions() {
+  lastScrollerWidth = scroller.clientWidth;
   const actions = [...scroller.querySelectorAll(".record-actions")];
   for (const group of actions) for (const b of group.children) b.hidden = false;
   const hidden = [];
@@ -451,7 +454,11 @@ function fitActions() {
   }
   for (const b of hidden) b.hidden = true;
 }
-if (scroller) new ResizeObserver(()=>{updateScrollMask();fitActions();}).observe(scroller);
+if (scroller) new ResizeObserver(()=>{
+  glintRect = null;
+  updateScrollMask();
+  if (scroller.clientWidth !== lastScrollerWidth) fitActions();
+}).observe(scroller);
 function layout() {
   const r=$(".range");if(!r||!scroller)return;
   const total=Number(r.dataset.total),offset=Number(r.dataset.offset),cards=[...r.querySelectorAll(".record")];
@@ -579,6 +586,7 @@ scroller?.addEventListener("scroll",()=>{
  if (scrollFrame) return;
  scrollFrame=requestAnimationFrame(()=>{
  scrollFrame=0;
+  glintRect = null;
   updateScrollMask();
   const r=$(".range");if(!r)return;
   if (previewKind === "hover" || !visibleRow(activeRow)) closePreview();
@@ -1005,12 +1013,13 @@ function decorate(){
   });
 }
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-let glintFrame = 0, glintTarget, pointerX = 0, pointerY = 0;
+let glintFrame = 0, glintTarget, glintRect = null, pointerX = 0, pointerY = 0;
 function clearGlint() {
   cancelAnimationFrame(glintFrame);
   glintFrame = 0;
   glintTarget?.classList.remove("reflecting");
   glintTarget = null;
+  glintRect = null;
 }
 scroller?.addEventListener("pointermove", event => {
   if (event.pointerType !== "mouse" || event.buttons || $("#confirm").open || !currentResults()) return;
@@ -1031,10 +1040,10 @@ scroller?.addEventListener("pointermove", event => {
   if (!glintFrame) glintFrame = requestAnimationFrame(() => {
     glintFrame = 0;
     if (!card.isConnected || card !== activeRow) return;
-    const r = card.getBoundingClientRect();
+    const r = glintRect || (glintRect = card.getBoundingClientRect());
     const y = Math.min(1,Math.max(0,(pointerY-r.top)/r.height));
     card.style.setProperty("--mx",Math.max(0,Math.min(r.width,pointerX-r.left))+"px");
-    card.style.setProperty("--glint-width",(72+28*y)+"px");
+    card.style.setProperty("--glint-scale",String(.72+.28*y));
     card.style.setProperty("--glint-opacity",String(1-.7*y));
     card.classList.add("reflecting");
   });

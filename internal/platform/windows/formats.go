@@ -97,16 +97,18 @@ func dibPNG(dib []byte) ([]byte, error) {
 	if width <= 0 || height <= 0 || stride <= 0 || height > int64(len(dib)-offset)/stride {
 		return nil, errors.New("invalid bitmap dimensions")
 	}
-	file := make([]byte, 14)
+	file := make([]byte, 14+len(dib))
 	copy(file, "BM")
 	le.PutUint32(file[2:], uint32(14+len(dib)))
 	le.PutUint32(file[10:], uint32(offset+14))
-	im, err := bmp.Decode(bytes.NewReader(append(file, dib...)))
+	copy(file[14:], dib)
+	im, err := bmp.Decode(bytes.NewReader(file))
 	if err != nil {
 		return nil, err
 	}
 	var b bytes.Buffer
-	err = png.Encode(&b, im)
+	enc := png.Encoder{CompressionLevel: png.BestSpeed}
+	err = enc.Encode(&b, im)
 	return b.Bytes(), err
 }
 func pngDIB(data []byte) ([]byte, error) {
@@ -125,14 +127,30 @@ func pngDIB(data []byte) ([]byte, error) {
 	le.PutUint16(buf[12:], 1)
 	le.PutUint16(buf[14:], 24)
 	le.PutUint32(buf[20:], uint32(h*stride))
-	opaque := image.NewRGBA(b)
-	draw.Draw(opaque, b, image.White, image.Point{}, draw.Src)
-	draw.Draw(opaque, b, im, b.Min, draw.Over)
+	var pix []byte
+	var srcStride int
+	switch src := im.(type) {
+	case *image.RGBA:
+		if src.Opaque() {
+			pix, srcStride = src.Pix, src.Stride
+		}
+	case *image.NRGBA:
+		if src.Opaque() {
+			pix, srcStride = src.Pix, src.Stride
+		}
+	}
+	if pix == nil {
+		opaque := image.NewRGBA(b)
+		draw.Draw(opaque, b, image.White, image.Point{}, draw.Src)
+		draw.Draw(opaque, b, im, b.Min, draw.Over)
+		pix, srcStride = opaque.Pix, opaque.Stride
+	}
 	for y := 0; y < h; y++ {
 		row := buf[40+(h-y-1)*stride:]
+		srcRow := pix[y*srcStride:]
 		for x := 0; x < w; x++ {
-			i := y*opaque.Stride + x*4
-			row[3*x], row[3*x+1], row[3*x+2] = opaque.Pix[i+2], opaque.Pix[i+1], opaque.Pix[i]
+			i := x * 4
+			row[3*x], row[3*x+1], row[3*x+2] = srcRow[i+2], srcRow[i+1], srcRow[i]
 		}
 	}
 	return buf, nil

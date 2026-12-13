@@ -55,11 +55,16 @@ func blurSigma(dpi float32) float32 {
 	return min(max(26*dpi, 24), 72)
 }
 
+func isRemoteSession() bool {
+	remote, _ := win32.GetSystemMetrics(win32.SM_REMOTESESSION)
+	return remote != 0
+}
+
 // backdropPolicy 返回当前会话禁止背景采样的原因，空字符串表示允许尝试。
 // RDP 远程会话或系统关闭透明效果时，DWM 仍可能对 HostBackdrop 返回 S_OK 但输出纯黑，
 // 需主动切到高质感柔雾底板，避免浅色模式被黑底混成灰暗泥色。
 func backdropPolicy() string {
-	if remote, _ := win32.GetSystemMetrics(win32.SM_REMOTESESSION); remote != 0 {
+	if isRemoteSession() {
 		return "remote-session"
 	}
 	k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, registry.QUERY_VALUE)
@@ -246,7 +251,8 @@ func glassEffect(c *winrt.ICompositor, host *winrt.ICompositionBrush, dpi float3
 	param := factory[winrt.ICompositionEffectSourceParameterFactory]("Windows.UI.Composition.CompositionEffectSourceParameter", &winrt.IID_ICompositionEffectSourceParameterFactory)
 	name := winrt.NewHStr("Backdrop")
 	p := create[winrt.ICompositionEffectSourceParameter]("Create source parameter", param.Vtbl().Create, param, name.Ptr)
-	stage := effect(gaussianBlur, []*win32.IUnknown{floatValue(blurSigma(dpi)), uintValue(1), uintValue(1)}, qi[win32.IUnknown](p, &iidSource))
+	// 大半径高斯模糊使用 SPEED（0）降采样优化，画质几乎一致但显著降低拖拽和滚动时的 DWM GPU 开销。
+	stage := effect(gaussianBlur, []*win32.IUnknown{floatValue(blurSigma(dpi)), uintValue(0), uintValue(1)}, qi[win32.IUnknown](p, &iidSource))
 	if vibrancy {
 		sat := float32(1.85)
 		if dark {

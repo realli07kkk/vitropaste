@@ -6,8 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"github.com/realli07kkk/vitropaste/internal/core/i18n"
 	native "github.com/realli07kkk/vitropaste/internal/platform/windows"
 	"net/http"
 	"net/http/httptest"
@@ -22,7 +20,11 @@ import (
 	"github.com/zzl/go-win32api/v2/win32"
 )
 
-const fileResponseMessage = win32.WM_APP + 21
+const uiCallbackMessage = win32.WM_APP + 21
+
+func isStaticAsset(origin, uri string) bool {
+	return strings.HasPrefix(uri, origin+"/assets/")
+}
 
 func (w *window) initialize(env *wv2.ICoreWebView2Environment, e3 *wv2.ICoreWebView2Environment3) {
 	if w.initializing || w.view != nil {
@@ -106,31 +108,39 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 			check("get request", int32(args.GetRequest(&req)))
 			defer req.Release()
 			method, uri := comString(req.GetMethod), comString(req.GetUri)
-			if !shell.BackgroundImage(shell.WindowsOrigin, uri) {
+			if isStaticAsset(shell.WindowsOrigin, uri) {
+				// 静态 JS/CSS 来自内存 embed.FS，无锁无盘 I/O，直接同步返回。
 				respond(env, args, shell.Resource(w.app.router, shell.WindowsOrigin, method, uri))
 				return
 			}
-			// 后台只生成响应字节。WebView2 的对象均在窗口线程使用并释放。
+			// 动态片段、图标与图片全部异步生成响应字节，避免在 Win32 UI 线程阻塞消息循环与低级钩子。
 			var deferral *wv2.ICoreWebView2Deferral
 			check("GetDeferral", int32(args.GetDeferral(&deferral)))
 			args.AddRef()
 			view := w.view
-			if w.cancelImages == nil {
-				w.imageCtx, w.cancelImages = context.WithCancel(context.Background())
+			var ctx context.Context
+			if shell.BackgroundImage(shell.WindowsOrigin, uri) {
+				if w.cancelImages == nil {
+					w.imageCtx, w.cancelImages = context.WithCancel(context.Background())
+				}
+				ctx = w.imageCtx
+			} else {
+				if w.cancelResources == nil {
+					w.resourceCtx, w.cancelResources = context.WithCancel(context.Background())
+				}
+				ctx = w.resourceCtx
 			}
-			ctx := w.imageCtx
 			go func() {
 				rec := shell.ResourceContext(ctx, w.app.router, shell.WindowsOrigin, method, uri)
-				w.app.fileResponses <- func() {
+				w.app.postUI(func() {
 					defer args.Release()
 					defer deferral.Release()
 					defer deferral.Complete()
 					if ctx.Err() == nil && w.view == view {
-						// 页面已切换或请求已取消时，放弃这张预览。
+						// 页面已切换或请求已取消时，放弃这次响应。
 						_ = checked(func() { respond(env, args, rec) })
 					}
-				}
-				win32.PostMessage(w.hwnd, fileResponseMessage, 0, 0)
+				})
 			}()
 		})
 	}, true)
@@ -179,6 +189,7 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 					w.app.report(w, err)
 				}
 			case "copy", "paste":
+				w.app.cancelPaste()
 				cfg := w.app.session.Settings().Clipboard.Content
 				plain := m.Plain
 				target := w.app.target
@@ -196,17 +207,9 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 				if err == nil {
 					if m.Action == "paste" {
 						w.app.hideClipboard()
-						err = native.Paste(target)
-						if err == nil && next != nil {
-							w.app.session.ScheduleCaption(next, w.app.board, func() bool { return native.Target() == target }, func() error { return native.PasteFocused(target) })
-							win32.SetTimer(w.app.clipboard.hwnd, captionTimer, uint32(desktop.CaptionDelay.Milliseconds()), 0)
-						}
-						if err != nil {
-							lang := i18n.Language(w.app.session.Settings().Appearance.Language)
-							w.app.show(w.app.clipboard)
-							w.app.report(w.app.clipboard, fmt.Errorf("%s · %w", lang.Text("已复制，未能粘贴到目标窗口", "Copied, but could not paste into the target window"), err))
-							return
-						}
+						w.app.changed()
+						w.app.beginPaste(target, next)
+						return
 					} else if cfg.CopyThenHideWindow {
 						w.app.hideClipboard()
 					}
@@ -267,7 +270,7 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 				data, _ := json.Marshal(m.ID)
 				w.app.clipboard.Emit(shell.Clipboard, "openPreview", data)
 			case "window":
-				w.app.show(w.app.byLabel(m.Window))
+				w.app.show(w.app.ensureWindow(m.Window))
 			case "editBegin":
 				if w.label == shell.Clipboard || w.label == shell.ContextMenu {
 					w.edit(true)
@@ -325,7 +328,7 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 						win32.ShowWindow(w.hwnd, win32.SW_HIDE)
 					}
 					if r.Show != "" {
-						w.app.show(w.app.byLabel(r.Show))
+						w.app.show(w.app.ensureWindow(r.Show))
 					}
 				})
 			}

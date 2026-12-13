@@ -528,11 +528,15 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .record-glint {
   position: absolute;
   pointer-events: none;
-  inset: 0;
-  border-radius: inherit;
+  left: 0;
+  top: 0;
+  width: 200px;
+  height: 1px;
   opacity: 0;
-  background: radial-gradient(var(--glint-width, 86px) 12px at var(--mx, -120px) 0, var(--glint), transparent);
-  clip-path: inset(0 0 calc(100% - 1px) 0);
+  background: radial-gradient(100px 12px at 50% 0, var(--glint), transparent);
+  transform: translate3d(calc(var(--mx, -120px) - 100px), 0, 0) scaleX(var(--glint-scale, .86));
+  transform-origin: center top;
+  will-change: transform, opacity;
   transition: opacity .1s ease;
 }
 .record.selected.reflecting .record-glint { opacity: var(--glint-opacity); }

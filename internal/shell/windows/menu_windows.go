@@ -29,6 +29,7 @@ func (a *app) byLabel(label shell.WindowLabel) *window {
 }
 func (a *app) installSystem() error {
 	a.initHooks()
+	a.startClipboardWorker()
 	h := a.clipboard.hwnd
 	cfg := a.session.Settings()
 	if cfg.Appearance.Theme != "auto" {
@@ -54,28 +55,26 @@ func (a *app) installSystem() error {
 	if cfg.General.TrayIcon {
 		win32.Shell_NotifyIconW(win32.NIM_ADD, &a.tray)
 	}
-	if err := native.SyncAdminTask(cfg.General.RunAsAdmin); err != nil {
-		slog.Warn("admin task sync", "error", err)
-	}
-	if err := native.SetAutoStart(cfg.General.AutoStart); err != nil {
-		slog.Warn("autostart sync", "error", err)
-	}
+	a.scheduleSystemSync(cfg.General.AutoStart, cfg.General.RunAsAdmin, false)
 	return nil
 }
 func (a *app) removeSystem() {
+	a.cancelPaste()
+	a.stopClipboardWorker()
 	a.shortcuts.Pause(a.bindKey)
 	a.hooks.close()
 	h := a.clipboard.hwnd
 	win32.RemoveClipboardFormatListener(h)
 	win32.KillTimer(h, 1)
-	win32.KillTimer(h, retryTimer)
 	win32.KillTimer(h, captionTimer)
+	win32.KillTimer(h, pasteTimer)
 	for i := int32(1); i <= 3; i++ {
 		win32.UnregisterHotKey(h, i)
 	}
 	win32.Shell_NotifyIconW(win32.NIM_DELETE, &a.tray)
 }
 func (a *app) show(w *window) {
+	a.cancelPaste()
 	if a.session != nil {
 		a.session.CancelCaption()
 	}
@@ -84,11 +83,11 @@ func (a *app) show(w *window) {
 	}
 	if w.label == shell.Clipboard && win32.IsWindowVisible(w.hwnd) == 0 {
 		if h := native.Target(); h != 0 {
-			a.target = h
+			a.setTarget(h)
 		}
 	} else if !native.ValidTarget(a.target) {
 		if h := native.Target(); h != 0 {
-			a.target = h
+			a.setTarget(h)
 		}
 	}
 	w.requested = true
@@ -105,14 +104,16 @@ func (a *app) show(w *window) {
 			a.hooks.set(true, false)
 		}
 		ex, _ := win32.GetWindowLongPtrW(w.hwnd, win32.GWL_EXSTYLE)
-		win32.SetWindowLongPtrW(w.hwnd, win32.GWL_EXSTYLE, ex|uintptr(win32.WS_EX_NOACTIVATE))
+		if ex&uintptr(win32.WS_EX_NOACTIVATE) == 0 {
+			win32.SetWindowLongPtrW(w.hwnd, win32.GWL_EXSTYLE, ex|uintptr(win32.WS_EX_NOACTIVATE))
+		}
 		win32.SetWindowPos(w.hwnd, win32.HWND_TOPMOST, 0, 0, 0, 0, win32.SWP_NOSIZE|win32.SWP_NOMOVE|win32.SWP_NOACTIVATE|win32.SWP_SHOWWINDOW)
 	} else {
 		a.hideClipboard()
 		win32.ShowWindow(w.hwnd, win32.SW_SHOW)
 		win32.SetForegroundWindow(w.hwnd)
 	}
-	w.syncShadow()
+	w.syncShadowVisible(true, true)
 	if w.view != nil {
 		if w.ready {
 			w.Emit(w.label, "visible", json.RawMessage("true"))
@@ -171,7 +172,7 @@ func (a *app) trayEvent(m uint32) {
 		var pt win32.POINT
 		win32.GetCursorPos(&pt)
 		if h := native.Target(); h != 0 {
-			a.target = h
+			a.setTarget(h)
 		}
 		win32.SetForegroundWindow(a.clipboard.hwnd)
 		id, _ := win32.TrackPopupMenu(menu, win32.TPM_RETURNCMD|win32.TPM_RIGHTBUTTON, pt.X, pt.Y, 0, a.clipboard.hwnd, nil)
@@ -179,7 +180,7 @@ func (a *app) trayEvent(m uint32) {
 		case 1:
 			a.show(a.clipboard)
 		case 2:
-			a.show(a.byLabel(shell.Preference))
+			a.show(a.ensureWindow(shell.Preference))
 		case 3:
 			a.session.Pause(!a.session.Paused())
 			a.syncPause()
@@ -199,7 +200,7 @@ func (w *window) edit(on bool) {
 			return
 		}
 		if h := native.Target(); h != 0 {
-			w.app.target = h
+			w.app.setTarget(h)
 		}
 		win32.SetWindowLongPtrW(w.hwnd, win32.GWL_EXSTYLE, ex&^uintptr(win32.WS_EX_NOACTIVATE))
 		win32.SetForegroundWindow(w.hwnd)
@@ -252,12 +253,71 @@ func (a *app) refreshPreferences(notify *window) {
 	} else {
 		win32.Shell_NotifyIconW(win32.NIM_DELETE, &a.tray)
 	}
-	if err := native.SetAutoStart(cfg.General.AutoStart); err != nil {
-		a.report(a.clipboard, err)
+	a.scheduleSystemSync(cfg.General.AutoStart, cfg.General.RunAsAdmin, true)
+}
+
+func (a *app) scheduleSystemSync(autoStart, runAsAdmin, reportErrors bool) {
+	a.sysMu.Lock()
+	autoChanged := a.lastAutoStart == nil || *a.lastAutoStart != autoStart
+	adminChanged := a.lastRunAsAdmin == nil || *a.lastRunAsAdmin != runAsAdmin
+	if !autoChanged && !adminChanged {
+		a.sysMu.Unlock()
+		return
 	}
-	if err := native.SyncAdminTask(cfg.General.RunAsAdmin); err != nil {
-		a.report(a.clipboard, err)
+	if autoChanged {
+		v := autoStart
+		a.lastAutoStart = &v
+		a.sysWantAuto = &v
 	}
+	if adminChanged {
+		v := runAsAdmin
+		a.lastRunAsAdmin = &v
+		a.sysWantAdmin = &v
+	}
+	a.sysReport = a.sysReport || reportErrors
+	if a.sysSyncBusy {
+		a.sysMu.Unlock()
+		return
+	}
+	a.sysSyncBusy = true
+	a.sysMu.Unlock()
+
+	go func() {
+		for {
+			a.sysMu.Lock()
+			wantAuto := a.sysWantAuto
+			wantAdmin := a.sysWantAdmin
+			report := a.sysReport
+			a.sysWantAuto = nil
+			a.sysWantAdmin = nil
+			a.sysReport = false
+			if wantAuto == nil && wantAdmin == nil {
+				a.sysSyncBusy = false
+				a.sysMu.Unlock()
+				return
+			}
+			a.sysMu.Unlock()
+
+			if wantAuto != nil {
+				if err := native.SetAutoStart(*wantAuto); err != nil {
+					if report {
+						a.postUI(func() { a.report(a.clipboard, err) })
+					} else {
+						slog.Warn("autostart sync", "error", err)
+					}
+				}
+			}
+			if wantAdmin != nil {
+				if err := native.SyncAdminTask(*wantAdmin); err != nil {
+					if report {
+						a.postUI(func() { a.report(a.clipboard, err) })
+					} else {
+						slog.Warn("admin task sync", "error", err)
+					}
+				}
+			}
+		}
+	}()
 }
 
 func (a *app) taskbar(visible bool) {

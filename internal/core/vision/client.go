@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/realli07kkk/vitropaste/internal/atomicfile"
@@ -35,15 +36,34 @@ type Config struct {
 	Paste   string `json:"paste"`
 }
 
+var (
+	configCacheMu sync.RWMutex
+	configCache   = make(map[string]Config)
+)
+
 func Load(anchor string) Config {
+	key := filepath.Clean(anchor)
+	configCacheMu.RLock()
+	if cached, ok := configCache[key]; ok {
+		configCacheMu.RUnlock()
+		return cached
+	}
+	configCacheMu.RUnlock()
+
 	c := Config{API: "responses", BaseURL: DefaultBaseURL, Model: DefaultModel, Prompt: DefaultPrompt, Paste: "sequence"}
-	data, err := os.ReadFile(filepath.Join(anchor, "vision.json"))
+	data, err := os.ReadFile(filepath.Join(key, "vision.json"))
 	if err == nil {
 		next := c
 		if json.Unmarshal(data, &next) == nil {
-			return next
+			c = next
 		}
 	}
+	configCacheMu.Lock()
+	if len(configCache) >= 32 {
+		clear(configCache)
+	}
+	configCache[key] = c
+	configCacheMu.Unlock()
 	return c
 }
 
@@ -53,7 +73,19 @@ func (c Config) Save(anchor string) error {
 			return err
 		}
 	}
-	return atomicfile.Write(filepath.Join(anchor, "vision.json"), func(w io.Writer) error { return json.NewEncoder(w).Encode(c) })
+	key := filepath.Clean(anchor)
+	err := atomicfile.Write(filepath.Join(key, "vision.json"), func(w io.Writer) error { return json.NewEncoder(w).Encode(c) })
+	configCacheMu.Lock()
+	if err == nil {
+		if len(configCache) >= 32 {
+			clear(configCache)
+		}
+		configCache[key] = c
+	} else {
+		delete(configCache, key)
+	}
+	configCacheMu.Unlock()
+	return err
 }
 func (c Config) Ready() bool { return c.Enabled && c.Validate() == nil }
 func (c Config) Validate() error {

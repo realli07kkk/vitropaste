@@ -292,6 +292,10 @@ func (s *scene) refreshBrush(dpi float32, force, show bool) {
 	if dpi <= 0 {
 		dpi = 1
 	}
+	// 正常重显且已绑定完整实时材质、DPI 未变、会话形态未变时，跳过注册表查询与材质重建。
+	if show && !force && dpi == s.blurDPI && s.material == materialVibrancy && isRemoteSession() == (s.policy == "remote-session") {
+		return
+	}
 	policy := backdropPolicy()
 	now := time.Now()
 	reset := force || dpi != s.blurDPI || policy != s.policy

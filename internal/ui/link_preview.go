@@ -1,10 +1,10 @@
 package ui
 
 import (
+	"context"
 	"database/sql"
 	"encoding/hex"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -32,13 +32,13 @@ func (r *Router) linkCard(d *library.Data, i storage.ListItem, c *pages.Card) {
 // 路由只接受记录 ID，磁盘名须为程序生成的 PNG 内容哈希。
 func (r *Router) linkImage(cover bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, q *http.Request) {
-		err := r.session.Library.With(func(d *library.Data) error {
+		r.servePNG(w, q, func(ctx context.Context, d *library.Data) (string, error) {
 			if !d.Settings.Snapshot().Clipboard.Content.FetchLinkMetadata {
-				return sql.ErrNoRows
+				return "", sql.ErrNoRows
 			}
-			icon, thumb, err := d.Store.LinkImageFiles(q.Context(), q.PathValue("id"))
+			icon, thumb, err := d.Store.LinkImageFiles(ctx, q.PathValue("id"))
 			if err != nil {
-				return err
+				return "", err
 			}
 			dir, name := "link-icons", icon
 			if cover {
@@ -46,22 +46,12 @@ func (r *Router) linkImage(cover bool) http.HandlerFunc {
 			}
 			digest, ok := strings.CutSuffix(name, ".png")
 			if !ok || len(digest) != 64 {
-				return sql.ErrNoRows
+				return "", sql.ErrNoRows
 			}
 			if _, err := hex.DecodeString(digest); err != nil {
-				return sql.ErrNoRows
+				return "", sql.ErrNoRows
 			}
-			f, err := os.Open(filepath.Join(d.Layout.Resources(), dir, name))
-			if err != nil {
-				return err
-			}
-			defer f.Close()
-			w.Header().Set("Content-Type", "image/png")
-			http.ServeContent(w, q, name, time.Time{}, f)
-			return nil
+			return filepath.Join(d.Layout.Resources(), dir, name), nil
 		})
-		if err != nil {
-			http.NotFound(w, q)
-		}
 	}
 }

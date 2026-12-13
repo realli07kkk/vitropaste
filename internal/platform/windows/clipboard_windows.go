@@ -37,25 +37,200 @@ func NewBoard(h win32.HWND) (*Board, error) {
 	return b, nil
 }
 func (b *Board) Sequence() uint64 { return uint64(win32.GetClipboardSequenceNumber()) }
-func (b *Board) Read(c settings.Capture) (platform.Payload, error) {
-	if ok, err := win32.OpenClipboard(b.owner); ok == 0 {
-		return platform.Payload{}, err
+type clipboardSnapshot struct {
+	text, html, rtf []byte
+	files           []string
+	png             []byte
+	dibs            [][]byte
+}
+
+func (s *clipboardSnapshot) Text(format string, _ uint64) (string, error) {
+	var data []byte
+	switch format {
+	case "html":
+		data = s.html
+		if len(data) == 0 {
+			return "", nil
+		}
+		return parseHTML(data), nil
+	case "rtf":
+		data = s.rtf
+		if len(data) == 0 {
+			return "", nil
+		}
+		return string(bytes.TrimRight(data, "\x00")), nil
+	default:
+		data = s.text
+		if len(data) == 0 {
+			return "", nil
+		}
+		units := make([]uint16, 0, len(data)/2)
+		for len(data) >= 2 {
+			u := binary.LittleEndian.Uint16(data)
+			if u == 0 {
+				break
+			}
+			units = append(units, u)
+			data = data[2:]
+		}
+		return string(utf16.Decode(units)), nil
+	}
+}
+
+func (s *clipboardSnapshot) Files() ([]clipboard.File, error) {
+	if len(s.files) == 0 {
+		return nil, nil
+	}
+	out := make([]clipboard.File, 0, len(s.files))
+	for _, path := range s.files {
+		dir := false
+		if !clipboard.NetworkPath(path) {
+			st, err := os.Stat(path)
+			dir = err == nil && st.IsDir()
+		}
+		out = append(out, clipboard.File{Path: path, Directory: dir})
+	}
+	return out, nil
+}
+
+func (s *clipboardSnapshot) Image(_ uint64) ([]byte, error) {
+	if len(s.png) > 0 {
+		return s.png, nil
+	}
+	for _, dib := range s.dibs {
+		if len(dib) > 0 {
+			if png, err := dibPNG(dib); err == nil {
+				return png, nil
+			}
+		}
+	}
+	return nil, nil
+}
+
+func (b *Board) snapshot(c settings.Capture) (snap clipboardSnapshot, concealed, skip bool, err error) {
+	// 只读采集不需要绑定窗口句柄，可在后台线程调用，且复制原始字节后立即关闭剪贴板。
+	if ok, e := win32.OpenClipboard(0); ok == 0 {
+		return snap, false, false, e
 	}
 	defer win32.CloseClipboard()
 	if ok, _ := win32.IsClipboardFormatAvailable(b.ignore); ok != 0 {
-		return platform.Payload{}, nil
+		return snap, false, true, nil
 	}
 	history, err := readMem(b.history, 64)
 	if err != nil {
-		return platform.Payload{}, err
+		return snap, false, false, err
 	}
 	hasHistory, _ := win32.IsClipboardFormatAvailable(b.history)
 	if hasHistory != 0 && (len(history) < 4 || binary.LittleEndian.Uint32(history) == 0) {
-		return platform.Payload{}, nil
+		return snap, false, true, nil
 	}
-	concealed, _ := win32.IsClipboardFormatAvailable(b.excluded)
-	p, err := platform.Select(c, b)
-	p.Concealed = concealed != 0
+	exc, _ := win32.IsClipboardFormatAvailable(b.excluded)
+	concealed = exc != 0
+
+	textLimit := uint64(c.MaxTextMB) << 20
+	imageLimit := uint64(c.MaxImageMB) << 20
+	var readPlain bool
+	var plainText string
+	for _, kind := range c.OrderedKinds() {
+		switch kind {
+		case "files":
+			if !c.Files {
+				continue
+			}
+			if snap.files, err = readDropFiles(); err != nil {
+				return snap, false, false, err
+			}
+			if len(snap.files) > 0 {
+				return snap, concealed, false, nil
+			}
+		case "image":
+			if !c.Image {
+				continue
+			}
+			if snap.png, err = readMem(b.png, imageLimit); err != nil {
+				return snap, false, false, err
+			}
+			if len(snap.png) > 0 {
+				return snap, concealed, false, nil
+			}
+			for _, id := range []uint32{17, 8} {
+				dib, err := readMem(id, imageLimit*8)
+				if err != nil {
+					return snap, false, false, err
+				}
+				if len(dib) > 0 {
+					snap.dibs = append(snap.dibs, dib)
+				}
+			}
+		case "text", "html", "rtf":
+			if (kind == "text" && !c.Text) || (kind == "html" && !c.HTML) || (kind == "rtf" && !c.RTF) {
+				continue
+			}
+			if !readPlain {
+				plainLimit := textLimit
+				if plainLimit > 0 {
+					plainLimit = 2*plainLimit + 2
+				}
+				if snap.text, err = readMem(13, plainLimit); err != nil {
+					return snap, false, false, err
+				}
+				plainText, _ = snap.Text("text", 0)
+				readPlain = true
+			}
+			if len(bytes.TrimSpace([]byte(plainText))) == 0 {
+				continue
+			}
+			switch kind {
+			case "html":
+				if snap.html, err = readMem(b.html, textLimit); err != nil {
+					return snap, false, false, err
+				}
+				if len(bytes.TrimSpace([]byte(parseHTML(snap.html)))) == 0 {
+					continue
+				}
+			case "rtf":
+				if snap.rtf, err = readMem(b.rtf, textLimit); err != nil {
+					return snap, false, false, err
+				}
+				if len(bytes.TrimSpace(bytes.TrimRight(snap.rtf, "\x00"))) == 0 {
+					continue
+				}
+			}
+			return snap, concealed, false, nil
+		}
+	}
+	return snap, concealed, false, nil
+}
+
+func readDropFiles() ([]string, error) {
+	if ok, _ := win32.IsClipboardFormatAvailable(15); ok == 0 {
+		return nil, nil
+	}
+	h, err := win32.GetClipboardData(15)
+	if h == 0 {
+		return nil, err
+	}
+	drop := win32.HDROP(h)
+	count := win32.DragQueryFileW(drop, math.MaxUint32, nil, 0)
+	out := make([]string, 0, count)
+	for i := uint32(0); i < count; i++ {
+		n := win32.DragQueryFileW(drop, i, nil, 0)
+		p := make([]uint16, n+1)
+		if win32.DragQueryFileW(drop, i, &p[0], n+1) == 0 {
+			continue
+		}
+		out = append(out, windows.UTF16ToString(p))
+	}
+	return out, nil
+}
+
+func (b *Board) Read(c settings.Capture) (platform.Payload, error) {
+	snap, concealed, skip, err := b.snapshot(c)
+	if err != nil || skip {
+		return platform.Payload{}, err
+	}
+	p, err := platform.Select(c, &snap)
+	p.Concealed = concealed
 	return p, err
 }
 func readMem(format uint32, limit uint64) ([]byte, error) {
@@ -76,83 +251,6 @@ func readMem(format uint32, limit uint64) ([]byte, error) {
 	}
 	defer win32.GlobalUnlock(win32.HGLOBAL(h))
 	return bytes.Clone(unsafe.Slice((*byte)(p), int(n))), nil
-}
-func (b *Board) Text(format string, limit uint64) (string, error) {
-	id := uint32(13)
-	switch format {
-	case "html":
-		id = b.html
-	case "rtf":
-		id = b.rtf
-	}
-	if format == "text" && limit > 0 {
-		limit = 2*limit + 2
-	}
-	data, err := readMem(id, limit)
-	if err != nil || len(data) == 0 {
-		return "", err
-	}
-	if format == "html" {
-		return parseHTML(data), nil
-	}
-	if format == "rtf" {
-		return string(bytes.TrimRight(data, "\x00")), nil
-	}
-	units := make([]uint16, 0, len(data)/2)
-	for len(data) >= 2 {
-		u := binary.LittleEndian.Uint16(data)
-		if u == 0 {
-			break
-		}
-		units = append(units, u)
-		data = data[2:]
-	}
-	return string(utf16.Decode(units)), nil
-}
-func (b *Board) Files() ([]clipboard.File, error) {
-	if ok, _ := win32.IsClipboardFormatAvailable(15); ok == 0 {
-		return nil, nil
-	}
-	h, err := win32.GetClipboardData(15)
-	if h == 0 {
-		return nil, err
-	}
-	drop := win32.HDROP(h)
-	count := win32.DragQueryFileW(drop, math.MaxUint32, nil, 0)
-	var out []clipboard.File
-	for i := uint32(0); i < count; i++ {
-		n := win32.DragQueryFileW(drop, i, nil, 0)
-		p := make([]uint16, n+1)
-		if win32.DragQueryFileW(drop, i, &p[0], n+1) == 0 {
-			continue
-		}
-		path := windows.UTF16ToString(p)
-		dir := false
-		if !clipboard.NetworkPath(path) {
-			st, err := os.Stat(path)
-			dir = err == nil && st.IsDir()
-		}
-		out = append(out, clipboard.File{Path: path, Directory: dir})
-	}
-	return out, nil
-}
-func (b *Board) Image(limit uint64) ([]byte, error) {
-	data, err := readMem(b.png, limit)
-	if err != nil || len(data) > 0 {
-		return data, err
-	}
-	for _, id := range []uint32{17, 8} {
-		dib, err := readMem(id, limit*8)
-		if err != nil {
-			return nil, err
-		}
-		if len(dib) > 0 {
-			if png, err := dibPNG(dib); err == nil {
-				return png, nil
-			}
-		}
-	}
-	return nil, nil
 }
 func wide(text string) []byte {
 	units := utf16.Encode([]rune(text))
@@ -206,16 +304,29 @@ func (b *Board) Foreground() storage.Origin {
 	o := storage.Origin{Platform: "windows"}
 	var pid uint32
 	win32.GetWindowThreadProcessId(win32.GetForegroundWindow(), &pid)
+	if pid == 0 {
+		return o
+	}
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
 		return o
 	}
 	defer windows.CloseHandle(h)
-	path := make([]uint16, 32768)
-	n := uint32(len(path))
-	if windows.QueryFullProcessImageName(h, 0, &path[0], &n) == nil {
-		exe := windows.UTF16ToString(path[:n])
+	var stack [1024]uint16
+	n := uint32(len(stack))
+	err = windows.QueryFullProcessImageName(h, 0, &stack[0], &n)
+	if err == nil {
+		exe := windows.UTF16ToString(stack[:n])
 		o.App = &storage.SourceApp{ID: exe, Name: filepath.Base(exe)}
+		return o
+	}
+	if errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) {
+		path := make([]uint16, 32768)
+		n = uint32(len(path))
+		if windows.QueryFullProcessImageName(h, 0, &path[0], &n) == nil {
+			exe := windows.UTF16ToString(path[:n])
+			o.App = &storage.SourceApp{ID: exe, Name: filepath.Base(exe)}
+		}
 	}
 	return o
 }

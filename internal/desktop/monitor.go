@@ -23,12 +23,29 @@ type clipboardMonitor struct {
 }
 
 func (s *Session) PollClipboard(b platform.Board, now time.Time) (changed bool, retry time.Duration, err error) {
+	return s.pollClipboard(b, b.Sequence(), nil, now)
+}
+
+// PollClipboardOrigin 允许调用方在收到系统剪贴板事件瞬间捕获来源应用，再在后台串行读取。
+func (s *Session) PollClipboardOrigin(b platform.Board, seq uint64, origin storage.Origin, now time.Time) (changed bool, retry time.Duration, err error) {
+	return s.pollClipboard(b, seq, &origin, now)
+}
+
+func (s *Session) pollClipboard(b platform.Board, seq uint64, preset *storage.Origin, now time.Time) (changed bool, retry time.Duration, err error) {
 	m := &s.monitor
-	seq := b.Sequence()
+	cur := b.Sequence()
+	if cur != seq {
+		seq = cur
+		preset = nil
+	}
 	if !m.seen || m.seq != seq {
 		*m = clipboardMonitor{seen: true, seq: seq}
 		if !s.Paused() {
-			m.origin = b.Foreground()
+			if preset != nil {
+				m.origin = *preset
+			} else {
+				m.origin = b.Foreground()
+			}
 		}
 	}
 	if m.done || s.Paused() {
