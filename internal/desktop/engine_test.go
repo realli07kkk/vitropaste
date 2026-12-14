@@ -301,7 +301,7 @@ func TestClipboardMonitor(t *testing.T) {
 func TestAutomaticHistoryLimitNotifies(t *testing.T) {
 	s, b, _ := testSession(t)
 	s.lastCleanup = time.Now()
-	if _, err := s.Apply(t.Context(), shell.Preference, shell.Message{Action: "settings", Patch: []byte(`{"clipboard":{"history":{"maxCount":1}}}`)}); err != nil {
+	if _, err := s.Apply(t.Context(), shell.Preference, shell.Message{Action: "settings", Patch: []byte(`{"update":{"autoCheck":false},"clipboard":{"history":{"maxCount":1}}}`)}); err != nil {
 		t.Fatal(err)
 	}
 	s.lastPolicy = s.Settings().Clipboard.History
@@ -424,7 +424,7 @@ func TestTransferDispatch(t *testing.T) {
 
 func TestAutomaticRetention(t *testing.T) {
 	s, _, _ := testSession(t)
-	if _, err := s.Apply(t.Context(), shell.Preference, shell.Message{Action: "settings", Patch: []byte(`{"clipboard":{"history":{"retention":{"unit":"hours","value":2},"cleanupIntervalHours":0}}}`)}); err != nil {
+	if _, err := s.Apply(t.Context(), shell.Preference, shell.Message{Action: "settings", Patch: []byte(`{"update":{"autoCheck":false},"clipboard":{"history":{"retention":{"unit":"hours","value":2},"cleanupIntervalHours":0}}}`)}); err != nil {
 		t.Fatal(err)
 	}
 	s.lastPolicy = s.Settings().Clipboard.History

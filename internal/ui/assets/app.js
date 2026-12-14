@@ -199,7 +199,7 @@ function receive({name,payload}) {
       form.setAttribute("aria-busy",String(payload));
       for (const control of form.elements) control.disabled = payload;
     }
-    for (const b of document.querySelectorAll("[data-action=resetLocation],[data-action=clear],[data-action=finish]")) b.disabled = payload;
+    for (const b of document.querySelectorAll("[data-action=resetLocation],[data-action=clear],[data-action=finish],[data-action=collectLogs]")) b.disabled = payload;
     if (payload) toast(en ? "Working on your data…" : "正在处理数据…");
     else toast(en ? "Data operation finished" : "数据操作已结束");
   }

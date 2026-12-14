@@ -237,6 +237,9 @@ async page => {
   check(await page.locator("#build-info").evaluate(el=>el.textContent.includes("Go") && el.scrollWidth<=el.clientWidth),"build info layout");
   await page.locator('[data-action="checkUpdate"]').click();
   check(await page.evaluate(()=>sent.some(m=>m.action==="checkUpdate")),"update action from build tab");
+  const collectLogs = page.locator('[data-action="collectLogs"]');
+  await collectLogs.click();
+  check(await page.evaluate(()=>sent.some(m=>m.action==="collectLogs" && !m.path && !m.password)),"collect logs from build tab");
   await page.locator("#build-tab").press("ArrowLeft");
   check(await page.locator("#settings-tab").getAttribute("aria-selected")==="true" &&
         await page.locator("#vision-form [name=password]").inputValue()==="test-test-test","settings lost on tab change");
@@ -269,7 +272,11 @@ async page => {
   for (const busy of [true,false]) {
     await page.evaluate(payload=>window.dispatchEvent(new CustomEvent("vitropaste",{detail:{name:"transferBusy",payload}})),busy);
     check(await page.locator("#exportPath").isDisabled()===busy && await page.locator("#importPath").isDisabled()===busy,"transfer controls");
+    check(await collectLogs.isDisabled()===busy,"log collection during transfer");
   }
+  await page.goto(new URL("/update",page.url()).href);
+  check(await page.locator('[data-setting="update.autoCheck"]').isChecked() &&
+        await page.locator('[data-setting="update.frequency"]').inputValue()==="daily","daily update defaults");
   check(!errors.length,"browser exceptions");
   return "history checks passed";
 }

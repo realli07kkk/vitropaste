@@ -30,6 +30,37 @@ func waitUpdate(t *testing.T, s *Session) UpdateStatus {
 	return UpdateStatus{}
 }
 
+func TestDailyAutoCheck(t *testing.T) {
+	s, _, _ := testSession(t)
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	http.DefaultTransport = updateTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("[]"))}, nil
+	})
+	setLastCheck := func(age time.Duration) {
+		t.Helper()
+		last := time.Now().Add(-age).UTC().Format(time.RFC3339)
+		patch := fmt.Sprintf(`{"update":{"lastCheckedAt":%q}}`, last)
+		if _, err := s.Apply(t.Context(), shell.Update, shell.Message{Action: "settings", Patch: []byte(patch)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setLastCheck(23 * time.Hour)
+	s.autoUpdate()
+	if status := s.PollUpdate(); status != nil {
+		t.Fatal("24 小时内不应重复检查", status)
+	}
+	setLastCheck(25 * time.Hour)
+	s.autoUpdate()
+	if status := waitUpdate(t, s); status.Available || status.Present {
+		t.Fatal(status)
+	}
+	last, err := time.Parse(time.RFC3339, *s.Settings().Update.LastCheckedAt)
+	if err != nil || time.Since(last) > time.Minute {
+		t.Fatal("到期后应自动检查并记录时间", last, err)
+	}
+}
+
 func TestCheckUpdateFromPreferences(t *testing.T) {
 	s, _, _ := testSession(t)
 	if _, err := s.Apply(t.Context(), shell.Preference, shell.Message{Action: "downloadUpdate"}); err == nil {

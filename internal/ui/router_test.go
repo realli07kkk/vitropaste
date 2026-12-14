@@ -40,6 +40,7 @@ func TestMemoryRoutes(t *testing.T) {
 			{"GET", "/", 200, "text/html", `class="search-clear"`},
 			{"GET", "/preference", 200, "text/html", `class="shortcut-recorder"`},
 			{"GET", "/preference", 200, "text/html", `data-action="checkUpdate"`},
+			{"GET", "/preference", 200, "text/html", `data-action="collectLogs"`},
 			{"GET", "/preference", 200, "text/html", `aria-controls="build-info"`},
 			{"GET", "/preference", 200, "text/html", runtime.Version()},
 			{"GET", "/preference", 200, "text/html", runtime.GOOS + "/" + runtime.GOARCH},

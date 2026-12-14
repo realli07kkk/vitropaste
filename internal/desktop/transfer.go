@@ -22,7 +22,7 @@ func (s *Session) TransferActive(label shell.WindowLabel) bool {
 
 func (s *Session) Dispatch(w shell.Window, label shell.WindowLabel, m shell.Message, finish func(Outcome, error)) {
 	switch m.Action {
-	case "import", "export", "legacy", "move", "resetLocation":
+	case "import", "export", "legacy", "move", "resetLocation", "collectLogs":
 	default:
 		result, err := s.Apply(context.Background(), label, m)
 		finish(result, err)

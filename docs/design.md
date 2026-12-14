@@ -129,7 +129,8 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 ### 4.2 独立次级窗口（`.dialog-page`）
 - 偏好设置、首次设置、软件更新窗口沿用 `@brand`（纯 CSS 层叠标 `.brand::before` + `VitroPaste` + `.window-title`）与三段式 `header / section / footer` 布局，`section` 不加滚动边缘渐隐。
 - 偏好设置在标题栏与滚动区之间固定显示「应用设置」和「构建信息」页签，外圆角 `12px`、内边距 `3px`、按钮圆角 `9px`。默认显示应用设置，支持点击、左右方向键和 Home / End 切换。两个面板独立滚动，切换时保留表单内容和折叠状态，底部操作始终可用。构建信息只读，完整 Git 提交编号可选取，构建时间带本地时区偏移。
-- 在偏好设置点击「检查更新」时打开软件更新窗口并立即查询。检查进度、结果和纯文本发布说明显示在当前版本下方，保留换行。检查和下载期间禁用重复操作。手动检查完成时不重新激活窗口，自动检查只在发现未跳过的可用更新时弹窗。
+- 在偏好设置点击「检查更新」时打开软件更新窗口并立即查询。检查进度、结果和纯文本发布说明显示在当前版本下方，保留换行。检查和下载期间禁用重复操作。手动检查完成时不重新激活窗口。新安装默认每天自动检查一次正式版，只在发现未跳过的可用更新时弹窗。
+- 偏好设置底部的「收集日志」在两个页签都可用。点击后在后台将最近 14 天内仍保留的运行日志压缩为 ZIP，保存到桌面。收集期间与备份、导入和迁移共用忙碌状态，完成后通过底部提示条显示文件名或失败原因。
 - **平台标题栏适配**：macOS 下 `.dialog-page header` 固定 `padding-left: 82px` 避让系统红黄绿窗口按钮，并隐藏内置 `[data-action=close]`；Windows 下显示内置 `×` 关闭按钮。两端的 `.dialog-page header` 空白区均支持 `dragPanel` 拖拽。
 
 ### 4.3 图标一致性契约
@@ -246,7 +247,7 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
   - macOS：`clipboard` 与 `context-menu` 使用非激活 `VitroPasteKeyPanel`（`makeKeyWindow` 支持悬停跟踪与搜索键入而不抢占前台应用激活态）；面板可见期间注册本地 + 全局 `NSEvent` monitor，点击剪贴板家族窗体之外即收起面板及子浮窗。
   - Windows：`clipboard` 为 `WS_EX_NOACTIVATE` 非激活浮窗，常态通过 `WH_KEYBOARD_LL` 转发导航键、通过 `WH_MOUSE_LL` 监测外部点击收起，并通过 `EVENT_SYSTEM_FOREGROUND` 持续追踪最近外部应用窗口（过滤任务栏与系统壳窗口）以保证托盘呼出及右键菜单粘贴准确命中目标应用；次级窗口标题栏（避开右侧关闭按钮）与主面板左侧拖拽标/上缘留白直走原生 `HTCAPTION` 拖动，工具栏其余空白区由非模态鼠标捕获接管；点击或聚焦输入控件时通过 `editBegin` / `editEnd` 切换编辑态。
 - 非激活的 Windows 主面板支持 `Ctrl+F` 和无修饰的 `/` 进入编辑态。两端在开始写回前锁定有效的外部目标。Windows 在后台准备图片、富文本和系统内存，发布前复核任务、库版本、记录、目标和剪贴板序号。等待 Alt 释放或焦点切换时以及发送 Ctrl+V 前复核写回序号。发生变化或超时则取消粘贴。原生粘贴失败时重新显示面板并明确内容是否已经复制。中键按下、释放和按键状态一并转发。
-- **轻量模式**：开启 `lightweightMode` 时，除主面板外的窗口隐藏满 `idleDestroySeconds`（最小 `5s`，默认 `60s`）后自动释放（macOS 销毁窗体，Windows 释放 WebView2 控制器）。后台备份、导入或迁移期间保留发起窗口，完成后恢复空闲回收。自定义目录不可用时，面板和偏好页显示临时位置及恢复指引。
+- **轻量模式**：开启 `lightweightMode` 时，除主面板外的窗口隐藏满 `idleDestroySeconds`（最小 `5s`，默认 `60s`）后自动释放（macOS 销毁窗体，Windows 释放 WebView2 控制器）。后台备份、导入、迁移或收集日志期间保留发起窗口，完成后恢复空闲回收。自定义目录不可用时，面板和偏好页显示临时位置及恢复指引。
 
 ### 6.6 安全与无障碍边界
 - 严守既有 CSP（`default-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'`、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`、HTMX `allowEval: false`），无内联样式与内联脚本；双端内存资源处理器严格校验同源（`vitropaste://app` / `https://vitropaste.local`）。

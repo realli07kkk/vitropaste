@@ -29,6 +29,7 @@ type Layout struct {
 func (l Layout) Database() string  { return filepath.Join(l.Root, "db", "clipboard.db") }
 func (l Layout) Resources() string { return filepath.Join(l.Root, "resources") }
 func (l Layout) Settings() string  { return filepath.Join(l.Root, "config", "settings.json") }
+func (l Layout) Logs() string      { return filepath.Join(l.Anchor, "logs") }
 func (l Layout) CustomRoot(parent string) string {
 	return filepath.Join(parent, "VitroPasteData", l.Environment)
 }

@@ -6,9 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 
 	"github.com/realli07kkk/vitropaste/internal/core/clipboard"
+	"github.com/realli07kkk/vitropaste/internal/core/i18n"
+	"github.com/realli07kkk/vitropaste/internal/core/paths"
+	"github.com/realli07kkk/vitropaste/internal/core/runlog"
 	"github.com/realli07kkk/vitropaste/internal/library"
 	"github.com/realli07kkk/vitropaste/internal/shell"
 	"github.com/realli07kkk/vitropaste/internal/storage"
@@ -79,6 +83,34 @@ func (s *Session) Apply(ctx context.Context, label shell.WindowLabel, m shell.Me
 		}
 		result.Settings = err == nil && m.Action != "finish"
 		return result, err
+	case "collectLogs":
+		if label != shell.Preference {
+			return result, errors.New("log collection requires preferences")
+		}
+		var dir string
+		var lang i18n.Language
+		if err := s.Library.With(func(d *library.Data) error {
+			dir = d.Layout.Logs()
+			lang = i18n.Language(d.Settings.Snapshot().Appearance.Language)
+			return nil
+		}); err != nil {
+			return result, err
+		}
+		desktop, err := paths.Desktop()
+		if err != nil {
+			return result, errors.New(lang.Text("无法定位桌面文件夹。", "Could not locate your Desktop folder."))
+		}
+		path, err := runlog.Export(ctx, dir, desktop)
+		switch {
+		case errors.Is(err, runlog.ErrNoLogs):
+			return result, errors.New(lang.Text("暂无可收集的运行日志。", "No recent logs to collect."))
+		case errors.Is(err, os.ErrPermission):
+			return result, errors.New(lang.Text("无法收集日志，请检查日志和桌面文件夹的访问权限。", "Check access to the logs and Desktop folders."))
+		case err != nil:
+			return result, fmt.Errorf("%s %w", lang.Text("收集日志失败。", "Could not collect logs."), err)
+		}
+		result.Notice = fmt.Sprintf(lang.Text("已将 %s 保存到桌面", "Saved %s to your Desktop"), filepath.Base(path))
+		return result, nil
 	case "export", "import", "move", "resetLocation":
 		if label != shell.Preference && label != shell.Onboarding {
 			return result, errors.New("invalid data window")

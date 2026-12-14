@@ -35,6 +35,27 @@ func TestDeletePolicy(t *testing.T) {
 	}
 }
 
+func TestUpdateDefaultsAndSavedPreference(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	s, err := Open(path, "zh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u := s.Snapshot().Update; !u.AutoCheck || u.Frequency != "daily" || u.IncludeBeta || u.IncludeNightly {
+		t.Fatalf("新安装应每天自动检查正式版，实际为 %+v", u)
+	}
+	if err := s.Update([]byte(`{"update":{"autoCheck":false,"frequency":"weekly"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(path, "zh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u := reopened.Snapshot().Update; u.AutoCheck || u.Frequency != "weekly" {
+		t.Fatalf("已有更新偏好被覆盖 %+v", u)
+	}
+}
+
 func TestUpdates(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config", "settings.json")
 	s, err := Open(path, "en_US.UTF-8")

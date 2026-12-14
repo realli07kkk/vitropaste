@@ -705,6 +705,9 @@ templ preferences(s Screen) {
 			<button data-action="checkUpdate" data-window={ string(shell.Update) }>
 				{ s.T("检查更新","Check for updates") }
 			</button>
+			<button type="button" data-action="collectLogs" title={ s.T("将最近 14 天的运行日志打包为 ZIP 并保存到桌面", "Save the last 14 days of logs to your Desktop as a ZIP file") }>
+				{ s.T("收集日志","Collect logs") }
+			</button>
 			<button data-action="quit">
 				{ s.T("退出应用","Quit app") }
 			</button>

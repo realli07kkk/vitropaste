@@ -6,16 +6,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"gopkg.in/natefinch/lumberjack.v2"
 	"log"
 	"log/slog"
 	"net/http"
 	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 
 	"github.com/realli07kkk/vitropaste/internal/core/paths"
+	"github.com/realli07kkk/vitropaste/internal/core/runlog"
 	"github.com/realli07kkk/vitropaste/internal/desktop"
 	"github.com/realli07kkk/vitropaste/internal/instance"
 	"github.com/realli07kkk/vitropaste/internal/library"
@@ -42,12 +41,10 @@ func launch(args []string) error {
 	if err != nil || elevated {
 		return err
 	}
-	logDir := filepath.Join(layout.Anchor, "logs")
-	if err = os.MkdirAll(logDir, 0700); err != nil {
+	logFile, err := runlog.Open(layout.Logs())
+	if err != nil {
 		return err
 	}
-	logPath := filepath.Join(logDir, "vitropaste.log")
-	logFile := &lumberjack.Logger{Filename: logPath, MaxSize: 5, MaxBackups: 3, MaxAge: 14}
 	defer logFile.Close()
 	slog.SetDefault(slog.New(slog.NewTextHandler(logFile, nil)))
 	request, err := instance.Arguments(args)
@@ -59,6 +56,7 @@ func launch(args []string) error {
 		return err
 	}
 	defer primary.Close()
+	slog.Info("application started", "version", desktop.Version, "os", runtime.GOOS, "arch", runtime.GOARCH)
 	var lib *library.Library
 	var session *desktop.Session
 	defer func() {

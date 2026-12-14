@@ -178,7 +178,8 @@ func Defaults(locale string) Settings {
 	return Settings{
 		General: General{TrayIcon: true}, Appearance: Appearance{Theme: "auto", Language: language},
 		Shortcuts:  Shortcuts{OpenClipboard: "Alt+C", OpenPreference: "Alt+X"},
-		Onboarding: Onboarding{LegacyImport: LegacyImport{ImportTypes: []string{}}}, Update: Update{Frequency: "daily"},
+		Onboarding: Onboarding{LegacyImport: LegacyImport{ImportTypes: []string{}}},
+		Update:     Update{AutoCheck: true, Frequency: "daily"},
 		Clipboard: Clipboard{
 			Capture:   Capture{Text: true, HTML: true, RTF: true, Image: true, Files: true, MaxTextMB: 4, MaxImageMB: 100, Order: slices.Clone(formats)},
 			Sensitive: Sensitive{CollectSecrets: true, RedactSecrets: true}, Filters: Filters{ExcludedAppIDs: excluded},
