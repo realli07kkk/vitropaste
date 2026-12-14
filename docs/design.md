@@ -74,7 +74,7 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 
 ### 3.1 原生层着色与合成
 - **macOS**（`app_darwin.go`）：
-  - 优先使用 `NSGlassEffectView`（`style = 0`）；前端解析实际明暗后通过 `glassTint` 同步着色，浅色 `tintColor` 为纯净亮雾 `sRGB(0.98, 0.99, 1.0, 0.12)`，深色保持 `nil`。
+  - 优先使用 `NSGlassEffectView`（`style = 0`）。前端解析实际明暗后通过 `glassTint` 同步着色，浅色 `tintColor` 为 `sRGB(0.96, 0.97, 0.99, 0.06)`，深色保持 `nil`。
   - 旧系统回退使用 `NSVisualEffectView`（`material = 13` HUDWindow、`blendingMode = 0` behindWindow、`state = 1` active）。
   - `WKWebView` 关闭背景绘制（`drawsBackground = false`）并使用 `nonPersistentDataStore`；外观随偏好同步为 `NSAppearanceNameAqua`、`NSAppearanceNameDarkAqua` 或系统默认（`nil`）。
 - **Windows**（`glass_effect_windows.go`、`compositor_windows.go`、`webview_windows.go`）：
@@ -92,10 +92,10 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 
 ### 3.2 CSS 平台 Token 与对比度分层
 - **面板底雾（`--panel`）**：
-  - **macOS（默认 `:root` / `:root[data-theme="dark"]`）**：依托系统自适应 vibrancy，浅色叠加左上镜面高光（`30%` 白径向）与 `32% → 26%` 极轻纯白雾；深色叠加 `7%` 微亮径向与 `32% → 40%` 暗雾。
+  - **macOS（默认 `:root` / `:root[data-theme="dark"]`）** 浅色使用左上 `12%` 白色径向高光与中性银灰渐变（`rgb(188 196 206 / 32%)` → `rgb(176 184 196 / 30%)`）。窗后为纯白时，面板为选中行和聚焦搜索框留出亮度差。深色叠加 `7%` 微亮径向与 `32% → 40%` 暗雾。
   - **Windows（`:root[data-platform="windows"]`）**：原生层确认已绑定实时笔刷后，浅色面板使用左上 `14%` 高光与 `8%` 白 → `10%` 冷雾，避免白底网页过曝同时保留窗后色彩透出。实色回退层使用 `46%` 高光与 `24% → 16%` 白雾。深色使用 `26% → 34%` 暗雾，实时玻璃的高光为 `4%`，实色回退为 `10%`。
 - **选中行玻璃层（`--row-selected`）**：
-  - 浅色 macOS 为 `39% → 19%` 亮玻璃渐变。Windows 实时玻璃使用 `50% → 28%`（普通悬停 `18%`），冷银实色底上的选中行使用 `92% → 78%`。
+  - 浅色 macOS 为 `54% → 32%` 亮玻璃渐变（普通悬停 `12%`）。Windows 实时玻璃使用 `50% → 28%`（普通悬停 `18%`），冷银实色底上的选中行使用 `92% → 78%`。
   - 深色 macOS 为 `15.5% → 9.5%` 亮雾，Windows 实时玻璃为 `8% → 5%`，普通悬停为 `2.5%`，实色回退为 `17% → 10%`。
 - **文本与信息层级阶梯**：
   - 浅色（macOS）：`--ink` `88%` > `--source-ink` `72%` > `--timestamp` `62%` > `--muted` `50%` > `--muted-soft` `38%`（均为黑色不透明度）；Windows 端为补偿透明合成下的灰度抗锯齿分别上调至 `90% / 78% / 66% / 58% / 50%`，并将正文与次级文本字重统一为 `400`、标题强调为 `600`，避免 `Segoe UI Variable` 可变字重与微软雅黑粗细割裂。
@@ -104,7 +104,7 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 - **次级浮层与独立窗口底面**：
   - `--island` 用于浮层、菜单、弹窗与折叠组（浅色 `90% → 84%` 亮磨砂，深色 `74% → 64%` 暗磨砂）；
   - `--chrome-top` / `--chrome-bottom` 仅用于独立次级窗口（`.dialog-page`）的 `header` / `footer`（分别配合 `blur(22px)` / `blur(20px)`），主面板 `.toolbar` 保持完全透明底面。
-- **镜面边缘**：窗口外框以极轻 `1px` `--outer-edge` 与 `main::after`（`z-index: 4`）的 `1px` 镂空渐变 `--shell-rim` 勾勒；卡片/选中行通过 `::before` 镂空 `--rim` 勾勒。macOS 浅色选中行顶部内高光 60%，Windows 实时浅色为 76%，镜面边缘从 88% 过渡到中段 30% 并补强 12% 冷灰底边，外框与壳体镜面边分别使用 16% 与 11% 冷灰反差以在纯白背景上保持轮廓，实色回退保留 96% 的顶部高光。
+- **镜面边缘** 由窗口外框的 `1px` `--outer-edge` 与 `main::after`（`z-index: 4`）的 `1px` 镂空渐变 `--shell-rim` 勾勒。卡片和选中行通过 `::before` 镂空 `--rim` 勾勒。macOS 浅色选中行使用 72% 顶部内高光、20% 强调色细边和 10% 冷灰投影。Windows 实时浅色顶部内高光为 76%，镜面边缘从 88% 过渡到中段 30% 并补强 12% 冷灰底边，外框与壳体镜面边分别使用 16% 与 11% 冷灰反差以在纯白背景上保持轮廓，实色回退保留 96% 的顶部高光。
 
 ### 3.3 语义色
 - 主强调色 `--accent`：浅色 `#007AFF` / 深色 `#0A84FF`（焦点环、选中态微光、置顶态、菜单高亮、分组激活、暂停态）。

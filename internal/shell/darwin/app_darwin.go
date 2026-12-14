@@ -333,7 +333,7 @@ func (a *app) command(w *window, m shell.Message) {
 		if objc.GetClass("NSGlassEffectView") != 0 {
 			var tint id
 			if !m.Dark {
-				tint = msg(objc.ClassID("NSColor"), "colorWithSRGBRed:green:blue:alpha:", 0.98, 0.99, 1.0, 0.12)
+				tint = msg(objc.ClassID("NSColor"), "colorWithSRGBRed:green:blue:alpha:", 0.96, 0.97, 0.99, 0.06)
 			}
 			msg(w.glass, "setTintColor:", tint)
 		}

@@ -13,7 +13,8 @@
   --star: #E59A00;
   --danger: #E53935;
   --danger-bg: rgb(255 59 48 / 11%);
-  --panel: radial-gradient(120% 72% at 14% 0%, rgb(255 255 255 / 30%), transparent 60%), linear-gradient(180deg, rgb(255 255 255 / 32%), rgb(247 249 252 / 26%));
+  /* macOS 浅色玻璃在白底上可接近纯白，留出选中行和搜索框的高光。 */
+  --panel: radial-gradient(120% 72% at 14% 0%, rgb(255 255 255 / 12%), transparent 60%), linear-gradient(180deg, rgb(188 196 206 / 32%), rgb(176 184 196 / 30%));
   --chrome-top: linear-gradient(180deg, rgb(255 255 255 / 54%), rgb(248 250 253 / 32%));
   --chrome-bottom: linear-gradient(0deg, rgb(255 255 255 / 54%), rgb(248 250 253 / 32%));
   --divider: rgb(0 0 0 / 7%);
@@ -34,8 +35,8 @@
   --focus-ring: rgb(0 122 255 / 65%);
   --outer-edge: rgb(0 0 0 / 10%);
   --row-hover: rgb(255 255 255 / 12%);
-  --row-selected: linear-gradient(180deg, rgb(255 255 255 / 39%), rgb(250 253 255 / 19%));
-  --row-selected-shadow: inset 0 1px 0 rgb(255 255 255 / 60%), 0 0 0 0.5px rgb(0 122 255 / 18%), 0 2px 6px rgb(23 47 49 / 8%);
+  --row-selected: linear-gradient(180deg, rgb(255 255 255 / 54%), rgb(250 253 255 / 32%));
+  --row-selected-shadow: inset 0 1px 0 rgb(255 255 255 / 72%), 0 0 0 0.5px rgb(0 122 255 / 20%), 0 2px 8px rgb(15 23 42 / 10%);
   --scroll-mask: linear-gradient(180deg, transparent, rgb(0 0 0 / 72%) 8px, black 18px, black calc(100% - 24px), rgb(0 0 0 / 42%) calc(100% - 8px), transparent);
   --island: linear-gradient(165deg, rgb(255 255 255 / 90%), rgb(246 248 252 / 84%));
   --shell-rim: linear-gradient(145deg, rgb(255 255 255 / 86%), rgb(255 255 255 / 24%) 38%, rgb(0 0 0 / 4%) 74%, rgb(255 255 255 / 44%));

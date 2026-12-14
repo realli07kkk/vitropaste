@@ -43,7 +43,40 @@ async page => {
   await page.keyboard.press("ArrowDown");
   await page.waitForTimeout(200);
   await page.screenshot({path:"light.png"});
+  // 用白底模拟最亮的原生玻璃，取同一条记录右侧空白处，避免文字和阴影影响亮度。
+  await index(1);
+  const previous = await page.evaluate(()=>{
+    const el=document.documentElement;
+    const state={platform:el.dataset.platform,theme:el.dataset.theme,background:el.style.background};
+    Object.assign(el.dataset,{platform:"darwin",theme:"light"});
+    el.style.background="white";
+    return state;
+  });
+  const clip=await row(1).evaluate(el=>{
+    const r=el.getBoundingClientRect();
+    return {x:Math.floor(r.right-80),y:Math.floor(r.top+r.height/2),width:4,height:4};
+  });
+  const sampleRow=async()=>{
+    const png=await page.screenshot({clip,animations:"disabled"});
+    return page.evaluate(async bytes=>{
+      const bitmap=await createImageBitmap(new Blob([new Uint8Array(bytes)],{type:"image/png"}));
+      const ctx=document.createElement("canvas").getContext("2d");
+      ctx.drawImage(bitmap,0,0,1,1);
+      const [r,g,b]=ctx.getImageData(0,0,1,1).data;
+      return (r+g+b)/3;
+    },Array.from(png));
+  };
+  const selectedLight=await sampleRow();
   await page.keyboard.press("ArrowUp");
+  await index(0);
+  const panelLight=await sampleRow();
+  check(panelLight>=225 && panelLight<=240 && selectedLight-panelLight>=6,
+    "macOS white backdrop: panel="+panelLight+" selected="+selectedLight);
+  await page.evaluate(({platform,theme,background})=>{
+    const el=document.documentElement;
+    Object.assign(el.dataset,{platform,theme});
+    el.style.background=background;
+  },previous);
   check(await page.locator(".record-actions:not([inert])").count()===1,"action scopes");
   check(await page.locator("p.monospace").first().evaluate(p=>getComputedStyle(p).fontSize)==="12.5px","monospace");
   await page.keyboard.press("Space");
