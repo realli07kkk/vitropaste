@@ -39,6 +39,18 @@ func NewBoard(h win32.HWND) (*Board, error) {
 }
 func (b *Board) Sequence() uint64 { return uint64(win32.GetClipboardSequenceNumber()) }
 
+func (b *Board) closeClipboard() error {
+	if ok, err := win32.CloseClipboard(); ok == 0 {
+		return err
+	}
+	return nil
+}
+
+func (b *Board) ownsClipboard() bool {
+	owner, _ := win32.GetClipboardOwner()
+	return owner != 0 && owner == b.owner
+}
+
 type clipboardSnapshot struct {
 	text, html, rtf []byte
 	files           []string
@@ -314,21 +326,20 @@ func (p *PreparedClipboard) Publish(expected uint64) (uint64, error) {
 	if ok, err := win32.OpenClipboard(p.board.owner); ok == 0 {
 		return 0, err
 	}
-	defer win32.CloseClipboard()
-	if expected != p.board.Sequence() {
-		return 0, errClipboardChanged
-	}
+	return publishOpened(p.board, expected, p.writeFormats)
+}
+
+func (p *PreparedClipboard) writeFormats() error {
 	if ok, err := win32.EmptyClipboard(); ok == 0 {
-		return 0, err
+		return err
 	}
 	for i, f := range p.formats {
 		if h, err := win32.SetClipboardData(f.id, win32.HANDLE(f.mem)); h == 0 {
-			return 0, err
+			return err
 		}
 		p.formats[i].mem = 0
 	}
-	// 在释放剪贴板前读取序号，避免把其他应用的新内容当成本次写回。
-	return p.board.Sequence(), nil
+	return nil
 }
 
 func (b *Board) Write(p platform.Payload) error {
