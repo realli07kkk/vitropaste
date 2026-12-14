@@ -4,7 +4,7 @@ Unicode True
 
 !define SETUP_REVISION 1
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\VitroPaste"
-Name "VitroPaste 0.1.3 R${SETUP_REVISION}"
+Name "VitroPaste 1.0.0 R${SETUP_REVISION}"
 OutFile "${OUTFILE}"
 InstallDir "$LOCALAPPDATA\Programs\VitroPaste"
 InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
@@ -15,10 +15,10 @@ ManifestDPIAware true
 ManifestDPIAwareness PerMonitorV2,PerMonitor
 ManifestSupportedOS all
 BrandingText " "
-VIProductVersion "0.1.3.${SETUP_REVISION}"
+VIProductVersion "1.0.0.${SETUP_REVISION}"
 VIAddVersionKey /LANG=1033 "ProductName" "VitroPaste"
 VIAddVersionKey /LANG=1033 "FileDescription" "VitroPaste installer"
-VIAddVersionKey /LANG=1033 "FileVersion" "0.1.3.${SETUP_REVISION}"
+VIAddVersionKey /LANG=1033 "FileVersion" "1.0.0.${SETUP_REVISION}"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "VitroPaste contributors"
 
 !define MUI_ICON "${SOURCE}/icon.ico"
@@ -131,7 +131,7 @@ Section
   WriteRegStr HKCU "Software\Classes\VitroPaste.Backup" "" "VitroPaste backup"
   WriteRegStr HKCU "Software\Classes\VitroPaste.Backup\shell\open\command" "" '"$INSTDIR\vitropaste.exe" "%1"'
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "VitroPaste"
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "0.1.3.${SETUP_REVISION}"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "1.0.0.${SETUP_REVISION}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
