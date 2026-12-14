@@ -2,6 +2,7 @@ package ui_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
@@ -21,6 +22,7 @@ import (
 	"github.com/realli07kkk/vitropaste/internal/desktop"
 	"github.com/realli07kkk/vitropaste/internal/instance"
 	"github.com/realli07kkk/vitropaste/internal/library"
+	"github.com/realli07kkk/vitropaste/internal/shell"
 	"github.com/realli07kkk/vitropaste/internal/storage"
 	"github.com/realli07kkk/vitropaste/internal/ui"
 )
@@ -45,7 +47,7 @@ func TestBrowserHistory(t *testing.T) {
 	if err := cfg.Save(layout.Anchor); err != nil {
 		t.Fatal(err)
 	}
-	var selected string
+	var selected, imageID, imageHash string
 	if err = lib.With(func(d *library.Data) error {
 		if err := d.Settings.Update([]byte(`{"clipboard":{"content":{"fetchLinkMetadata":false}}}`)); err != nil {
 			return err
@@ -126,15 +128,8 @@ func TestBrowserHistory(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		hash := strings.TrimSuffix(img.Content, ".png")
-		if err = d.Store.TrackImage(ctx, r.ID, 0, hash); err != nil {
-			return err
-		}
-		if err = d.Store.SaveDescription(ctx, r.ID, storage.ImageDescription{Hash: hash, Text: "蓝绿色渐变的横向图片，右侧逐渐变亮。"}); err != nil {
-			return err
-		}
-		note := "封面草稿"
-		return d.Store.SetNote(ctx, r.ID, &note)
+		imageID, imageHash = r.ID, strings.TrimSuffix(img.Content, ".png")
+		return d.Store.TrackImage(ctx, imageID, 0, imageHash)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -142,6 +137,21 @@ func TestBrowserHistory(t *testing.T) {
 	session.Select(selected)
 	mux := http.NewServeMux()
 	mux.Handle("/", ui.NewRouter(session))
+	// 让浏览器真实导出的图层经过桌面合成，再核对像素，不发布到系统剪贴板。
+	mux.HandleFunc("POST /fixture/markup", func(w http.ResponseWriter, r *http.Request) {
+		var m shell.Message
+		if err := json.NewDecoder(r.Body).Decode(&m); err != nil || !m.IsMarkup() {
+			http.Error(w, "invalid markup", 400)
+			return
+		}
+		write, err := session.PrepareWrite(r.Context(), m)
+		if err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Write(write.Payload.PNG)
+	})
 	mux.HandleFunc("POST /fixture/select", func(w http.ResponseWriter, r *http.Request) {
 		session.Select(r.URL.Query().Get("id"))
 	})
@@ -198,6 +208,24 @@ func TestBrowserHistory(t *testing.T) {
 	}
 	session.Select(selected)
 	run("goto", server.URL)
+	markup, err := filepath.Abs("testdata/markup.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := run("run-code", "--filename="+markup); !strings.Contains(result, `"markup checks passed"`) {
+		t.Fatal(result)
+	}
+	// 先验证只有标注与 AI 入口的预览，再验证已有描述时的操作区。
+	if err = lib.With(func(d *library.Data) error {
+		if err := d.Store.SaveDescription(ctx, imageID, storage.ImageDescription{Hash: imageHash, Text: "蓝绿色渐变的横向图片，右侧逐渐变亮。"}); err != nil {
+			return err
+		}
+		note := "封面草稿"
+		return d.Store.SetNote(ctx, imageID, &note)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	run("goto", server.URL)
 	out := run("run-code", "--filename="+script)
 	if !strings.Contains(out, `### Result`+"\n"+`"history checks passed"`) {
 		t.Fatal(out)
@@ -213,7 +241,7 @@ func TestBrowserHistory(t *testing.T) {
 		if err := os.MkdirAll(dest, 0700); err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"light.png", "dark.png", "narrow.png", "files.png", "file-preview.png", "vision.png", "vision-settings.png"} {
+		for _, name := range []string{"light.png", "dark.png", "narrow.png", "files.png", "file-preview.png", "vision.png", "vision-settings.png", "markup.png", "markup-narrow.png", "preview-actions.png"} {
 			shot, err := os.ReadFile(filepath.Join(dir, name))
 			if err != nil {
 				t.Fatal(err)

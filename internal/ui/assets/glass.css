@@ -269,7 +269,6 @@ button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px
 #preview:not([hidden]) { animation: preview-in .125s cubic-bezier(.16, 1, .3, 1); }
 #preview:has(.preview-image) { width: fit-content; max-width: calc(100% - 32px); padding: 6px; }
 #preview:has(.preview-image) > small { display: none; }
-#preview-mode { font-size: 12px; }
 
 [hidden], output:empty { display: none !important; }
 .meta, .actions { display: flex; align-items: center; gap: 8px; }
@@ -1148,9 +1147,115 @@ details { border-radius: 12px; }
 }
 #preview:has(.vision-detail) .preview-image { margin-inline: auto; max-height: max(120px, calc(100vh - 195px)); }
 .vision-detail .actions { gap: 5px; }
-.vision-detail button { padding: 4px 9px; font-size: 12px; }
+.vision-detail button, .markup-open { padding: 4px 9px; font-size: 12px; }
 .vision-text { margin: 0 0 10px; color: var(--ink); font-size: 13.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .vision-offline, .vision-error:not(:empty) { display: block; font-size: 12px; margin-bottom: 6px; }
 .vision-offline { color: var(--muted); }
 .vision-error { color: var(--danger); }
+
+/* 图片操作共用一行，随原图宽度对齐；窄窗可横向滚动到其余描述操作。 */
+.image-controls {
+  margin: 6px 2px 0;
+  width: auto;
+  max-width: 640px;
+}
+.image-controls:has(.vision-text) { min-width: min(510px, calc(100vw - 74px)); }
+.image-controls > .actions {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px;
+  white-space: nowrap;
+}
+.image-controls > .actions > * { flex: none; }
+.markup-open { display: inline-flex; align-items: center; gap: 5px; margin-inline-start: auto; }
+.image-controls button:focus-visible { outline-offset: 0; }
+.markup-open svg, #markup svg {
+  width: 16px; height: 16px;
+  fill: none; stroke: currentColor;
+  stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
+}
+.markup-open svg { width: 14px; height: 14px; }
+#preview:has(.markup-open) > .preview-image { margin: auto; max-height: calc(100vh - 100px); }
+#preview:has(.markup-open):has(.vision-text) > .preview-image { max-height: max(120px, calc(100vh - 195px)); }
+[data-window=clipboard-preview] .markup-open, [data-window=clipboard-preview] .image-controls:not(.vision-detail) { display: none; }
+
+#markup {
+  width: calc(100% - 16px);
+  height: calc(100% - 16px);
+  max-width: none; max-height: none;
+  margin: auto;
+  padding: 6px;
+  border-radius: 14px;
+  overflow: hidden;
+}
+#markup[open] { display: grid; grid-template-rows: auto minmax(0,1fr) auto; gap: 6px; }
+#markup::backdrop { background: rgb(0 0 0 / 10%); }
+.markup-options, .markup-style, .markup-tools, .markup-sizes, .markup-colors, .markup-footer, .markup-actions {
+  display: flex; align-items: center; gap: 2px;
+}
+.markup-options { flex-wrap: wrap; gap: 4px 18px; justify-content: center; }
+.markup-tools button, .markup-sizes button, .markup-colors button {
+  display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  background: transparent; border: none; border-radius: 8px; box-shadow: none; color: var(--source-ink);
+}
+#markup button:not(:disabled):not(.markup-primary):hover { background: var(--control-hover); color: var(--ink); }
+#markup button[data-mark=delete]:not(:disabled):hover { color: var(--danger); background: var(--danger-bg); }
+#markup :is(.markup-tools,.markup-sizes) [aria-pressed=true] { color: var(--accent); background: var(--control-active); }
+#markup [data-mark=mosaic] svg { fill: currentColor; stroke-width: 0; }
+.markup-colors { gap: 0; }
+.markup-colors button { width: 26px; }
+.markup-colors button::before {
+  content: ""; width: 16px; height: 16px;
+  background: var(--mark-color); border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 12%);
+}
+.markup-colors button[aria-pressed=true]::before { outline: 1.5px solid var(--mark-color); outline-offset: 2px; }
+[data-ink=red] { --mark-color: #ff3b30; }
+[data-ink=orange] { --mark-color: #ff9500; }
+[data-ink=yellow] { --mark-color: #ffcc00; }
+[data-ink=green] { --mark-color: #28c76f; }
+[data-ink=blue] { --mark-color: #007aff; }
+[data-ink=white] { --mark-color: #ffffff; }
+[data-ink=black] { --mark-color: #17181a; }
+.markup-sizes { margin-left: 10px; }
+.markup-sizes button::before { content: ""; background: currentColor; width: 16px; height: 1.5px; border-radius: 4px; }
+.markup-sizes [data-size="1"]::before { height: 3px; }
+.markup-sizes [data-size="2"]::before { height: 6px; }
+.markup-stage {
+  display: grid; place-items: center;
+  min-width: 0; min-height: 0;
+  border-radius: 8px; background: var(--search-bg); overflow: hidden;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.markup-stage:focus { outline: none; }
+.markup-stage:focus-visible { box-shadow: inset 0 0 0 1px var(--focus-ring); }
+.markup-stage .canvas-container {
+  background: repeating-conic-gradient(var(--control-hover) 0 25%,transparent 0 50%) 0/16px 16px;
+  box-shadow: 0 0 0 1px var(--divider);
+}
+.markup-footer { justify-content: space-between; gap: 8px; }
+.markup-tools [data-mark=reset] {
+  display: flex; justify-content: center; width: auto; gap: 5px; padding-inline: 7px; white-space: nowrap;
+}
+@media (max-width: 480px) {
+  :lang(en) .markup-tools [data-mark=reset] span { display: none; }
+}
+@media (max-width: 410px) {
+  .markup-tools [data-mark=reset] span { display: none; }
+}
+.markup-hint { color: var(--source-ink); font-size: 12px; text-align: center; }
+.markup-actions { gap: 6px; padding-right: 2px; }
+.markup-actions button { white-space: nowrap; min-height: 29px; }
+.markup-actions [data-mark=cancel] { background: transparent; box-shadow: none; border-color: transparent; }
+.markup-primary { color: white; background: var(--accent); border-color: transparent; }
+.markup-primary:hover { background: var(--accent); filter: brightness(1.08); }
+@media (max-width: 570px) {
+  .markup-hint { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (max-width: 380px) {
+  .markup-actions button { padding-inline: 8px; }
+  .markup-tools button, .markup-sizes button { width: 27px; height: 28px; }
+  .markup-colors button { width: 23px; }
+}

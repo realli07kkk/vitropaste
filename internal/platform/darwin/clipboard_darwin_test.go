@@ -2,6 +2,7 @@ package darwin
 
 import (
 	"bytes"
+	"encoding/base64"
 	"github.com/go-macos/objc"
 	"github.com/realli07kkk/vitropaste/internal/core/clipboard"
 	"github.com/realli07kkk/vitropaste/internal/core/paths"
@@ -11,6 +12,8 @@ import (
 	"github.com/realli07kkk/vitropaste/internal/library"
 	"github.com/realli07kkk/vitropaste/internal/platform"
 	"github.com/realli07kkk/vitropaste/internal/shell"
+	"image"
+	"image/color"
 	"image/png"
 	"os"
 	"os/exec"
@@ -116,6 +119,76 @@ func TestPrivatePasteboard(t *testing.T) {
 		}
 		if pid := FrontPID(); pid > 0 && input.FrontWindow(pid) == 0 {
 			t.Log("当前前台应用没有可用窗口，连续粘贴将停止")
+		}
+	})
+}
+
+// 验证实际 NSPasteboard 上只有合成 PNG，不碰用户的通用剪贴板或向其它应用发按键。
+func TestPrivatePasteboardMarkup(t *testing.T) {
+	if os.Getenv("VITROPASTE_NATIVE_TEST") != "1" {
+		t.Skip("requires a macOS desktop session")
+	}
+	ctx := t.Context()
+	layout, err := paths.Resolve(t.TempDir(), "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := library.Open(ctx, layout, "zh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	engine := desktop.Engine{Library: lib}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := objc.Load(objc.AppKit); err != nil {
+		t.Fatal(err)
+	}
+	objc.AutoreleasePool(func() {
+		board := &Board{send(class("NSPasteboard"), "pasteboardWithUniqueName")}
+		defer send(board.pb, "releaseGlobally")
+		img := image.NewNRGBA(image.Rect(0, 0, 200, 100))
+		var original, layer bytes.Buffer
+		if err := png.Encode(&original, img); err != nil {
+			t.Fatal(err)
+		}
+		if err := board.Write(platform.Payload{Kind: clipboard.Image, PNG: original.Bytes()}); err != nil {
+			t.Fatal(err)
+		}
+		record, err := engine.Capture(ctx, board)
+		if err != nil || record.ID == "" {
+			t.Fatal(record, err)
+		}
+		red := color.NRGBA{R: 255, A: 255}
+		img.SetNRGBA(129, 57, red)
+		if err := png.Encode(&layer, img); err != nil {
+			t.Fatal(err)
+		}
+		msg := shell.Message{ID: record.ID, Action: "paste", Mode: "annotated", Markup: &shell.ImageMarkup{
+			Source: desktop.MarkupSource(1, clipboard.PNGName(original.Bytes())),
+			Layer:  base64.StdEncoding.EncodeToString(layer.Bytes()),
+		}}
+		prepared, err := engine.PrepareWrite(ctx, msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, caption, err := engine.TryPublish(ctx, prepared, func() (uint64, error) {
+			err := board.Write(prepared.Payload)
+			return board.Sequence(), err
+		})
+		if err != nil || caption != nil {
+			t.Fatal(caption, err)
+		}
+		got, err := board.Read(settings.Defaults("zh").Clipboard.Capture)
+		if err != nil || got.Kind != clipboard.Image || !bytes.Equal(got.PNG, prepared.Payload.PNG) {
+			t.Fatal("图片写回失败", err)
+		}
+		out, err := png.Decode(bytes.NewReader(got.PNG))
+		if err != nil || out.Bounds() != img.Bounds() || color.NRGBAModel.Convert(out.At(129, 57)) != red {
+			t.Fatal("标注丢失", err)
+		}
+		if r, err := engine.Capture(ctx, board); err != nil || r.ID != "" {
+			t.Fatal("重复入库", r, err)
 		}
 	})
 }

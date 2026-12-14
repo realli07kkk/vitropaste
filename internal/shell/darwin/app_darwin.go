@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -38,22 +37,23 @@ type window struct {
 	label              shell.WindowLabel
 }
 type app struct {
-	shortcuts     desktop.ShortcutBindings
-	outside       outsideClicks
-	pasteGranted  *bool
-	lastIdleCheck time.Time
-	recording     bool
-	delegate      id
-	windows       map[shell.WindowLabel]*window
-	handler       id
-	router        http.Handler
-	dark          *bool
-	session       *desktop.Session
-	board         *native.Board
-	input         *native.Input
-	keys          *native.Hotkeys
-	status        id
-	target        int32
+	shortcuts       desktop.ShortcutBindings
+	outside         outsideClicks
+	pasteGranted    *bool
+	lastIdleCheck   time.Time
+	recording       bool
+	delegate        id
+	windows         map[shell.WindowLabel]*window
+	handler         id
+	router          http.Handler
+	dark            *bool
+	session         *desktop.Session
+	board           *native.Board
+	input           *native.Input
+	keys            *native.Hotkeys
+	status          id
+	target          int32
+	preparingMarkup bool
 }
 
 func Run(start desktop.Startup) error {
@@ -284,6 +284,10 @@ func (a *app) command(w *window, m shell.Message) {
 			a.report(w, err)
 		}
 	case "copy", "paste":
+		if m.IsMarkup() {
+			a.startMarkup(w, m)
+			return
+		}
 		plain := m.Plain
 		cfg := a.session.Settings().Clipboard.Content
 		target := a.target
@@ -298,30 +302,10 @@ func (a *app) command(w *window, m shell.Message) {
 		}
 		m.Plain = plain
 		next, err := a.session.WriteAction(context.Background(), a.board, m)
-		if err == nil {
-			if m.Action == "paste" {
-				panel := a.windows[shell.Clipboard]
-				err = a.input.Paste(target, panel.panel)
-				if err == nil && next != nil {
-					win := a.input.FrontWindow(target)
-					a.session.ScheduleCaption(next, a.board, func() bool { return win != 0 && a.input.FrontWindow(target) == win }, func() error { return a.input.PasteFocused(target) })
-					time.AfterFunc(desktop.CaptionDelay, func() { objc.DispatchMain(a.session.FinishCaption) })
-				}
-				if !objc.Send[bool](panel.panel, sel("isVisible")) {
-					a.hide(panel)
-				}
-				if err != nil {
-					a.show(shell.Clipboard)
-					a.report(panel, fmt.Errorf("已复制，未能粘贴到目标应用 · %w", err))
-					return
-				}
-			} else if cfg.CopyThenHideWindow {
-				a.hide(a.windows[shell.Clipboard])
-			}
-		}
 		if err != nil {
 			a.report(w, err)
 		} else {
+			a.finishWrite(m.Action, target, next, cfg.CopyThenHideWindow)
 			a.changed()
 		}
 	case "installUpdate":

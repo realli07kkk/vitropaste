@@ -18,12 +18,16 @@ templ Page(s Screen) {
 			<title>VitroPaste</title>
 			<link rel="stylesheet" href="/assets/glass.css"/>
 			<script defer src="/assets/htmx.min.js"></script>
+			if s.Label == shell.Clipboard {
+				<script defer src="/assets/markup.js"></script>
+			}
 			<script defer src="/assets/app.js"></script>
 		</head>
 		<body>
 			switch s.Label {
 				case shell.Clipboard:
 					@clipboardPage(s)
+					@markupDialog(s)
 				case shell.Preview:
 					<article id="preview" class="card" hx-get="/fragments/preview" hx-trigger="visible from:body, selection from:body" hx-sync="this:replace"></article>
 				case shell.Preference:
@@ -147,7 +151,7 @@ templ Rows(l List) {
 			</div>
 		}
 		for _,c:=range l.Cards {
-			<article class="card record" data-masked={ strconv.FormatBool(c.Sensitive && l.Config.Clipboard.Sensitive.RedactSecrets) } tabindex="-1" data-has-note={ strconv.FormatBool(c.Note != "") } data-id={ c.ID } data-kind={ c.Kind } data-delete={ strconv.FormatBool(c.DeleteAllowed) } data-confirm-delete={ confirmText(l.Screen, c.DeleteConfirm) } data-pinned={ strconv.FormatBool(c.Pinned) } data-favorite={ strconv.FormatBool(c.Favorite) } draggable="true">
+			<article class="card record" data-masked={ strconv.FormatBool(c.Sensitive && l.Config.Clipboard.Sensitive.RedactSecrets) } tabindex="-1" data-has-note={ strconv.FormatBool(c.Note != "") } data-id={ c.ID } data-kind={ c.Kind } data-previewable={ strconv.FormatBool(l.CanPreview(c)) } data-delete={ strconv.FormatBool(c.DeleteAllowed) } data-confirm-delete={ confirmText(l.Screen, c.DeleteConfirm) } data-pinned={ strconv.FormatBool(c.Pinned) } data-favorite={ strconv.FormatBool(c.Favorite) } draggable="true">
 				<span class="record-fill" aria-hidden="true"></span>
 				<span class="record-glint" aria-hidden="true"></span>
 				<div class="record-body">
@@ -325,7 +329,7 @@ templ PreviewContent(d Detail) {
 		}
 		if d.Card.Image!="" {
 			<img class="preview-image" src={ d.Card.Image } alt={ d.T("图片预览", "Image preview") }/>
-			@description(d,d.Card.AI)
+			@imageControls(d,d.Card.AI)
 		} else if len(d.Card.Files) > 0 {
 			<div class="rich file-preview">
 				for _, f := range d.Card.Files {
@@ -335,7 +339,7 @@ templ PreviewContent(d Detail) {
 						}
 						<pre>{ f.Path }</pre>
 						if f.Image!="" {
-							@description(d,f.AI)
+							@imageControls(d,f.AI)
 						}
 					</div>
 				}
@@ -350,18 +354,60 @@ templ PreviewContent(d Detail) {
 		}
 		if d.Masked {
 			<button id="reveal" data-id={ d.Card.ID }>{ d.T("按住显示原文","Hold to reveal") }</button>
-		} else if d.Card.Kind=="text" {
-			<select id="preview-mode" aria-label={ d.T("预览方式", "Preview mode") }>
-				for _,o:=range []Choice{{"formatted",d.T("格式化","Formatted")},{"source",d.T("原文","Source")},{"markdown","Markdown"}} {
-					if o.Value!="source" || d.Config.Clipboard.Content.ShowOriginalPreview {
-						<option value={ o.Value } selected?={ d.Mode==o.Value }>
-							{ o.Label }
-						</option>
-					}
-				}
-			</select>
 		}
 	}
+}
+
+templ markupButton(value, label, path string) {
+	<button type="button" data-mark={ value } title={ label } aria-label={ label }>
+		<svg viewBox="0 0 24 24" aria-hidden="true"><path d={ path }></path></svg>
+	</button>
+}
+
+templ markupDialog(s Screen) {
+	<dialog id="markup" aria-label={ s.T("标注图片","Annotate image") }>
+		<div class="markup-options">
+			<div class="markup-tools" role="group" aria-label={ s.T("标注工具","Tools") }>
+				@markupButton("select", s.T("选择与移动","Select and move"), "M4 3l16 9-7 1 4 7-3 1.5-4-7L5 20z")
+				@markupButton("rect", s.T("矩形","Rectangle"), "M3.5 5.5h17v13h-17z")
+				@markupButton("ellipse", s.T("椭圆","Ellipse"), "M21 12a9 7 0 1 1-18 0 9 7 0 1 1 18 0")
+				@markupButton("arrow", s.T("箭头","Arrow"), "M4 20 20 4M9 4h11v11")
+				@markupButton("pen", s.T("画笔","Pen"), "M8.5 13.5 17 4a2.2 2.2 0 1 1 3 3l-9.5 8.5M8.5 13.5c-5-.5-2.5 5-6 6.5 6.5 1.5 9.5-1 8-4.5z")
+				@markupButton("text", s.T("文字","Text"), "M4.5 8V4h15v4M12 4v16M8 20h8")
+				@markupButton("mosaic", s.T("马赛克","Mosaic"), "M3 3h6v6H3zM15 3h6v6h-6zM9 9h6v6H9zM3 15h6v6H3zM15 15h6v6h-6z")
+			</div>
+			<div class="markup-style">
+				<div class="markup-colors" role="group" aria-label={ s.T("颜色","Color") }>
+					for _, c := range []Choice{{"red",s.T("红色","Red")},{"orange",s.T("橙色","Orange")},{"yellow",s.T("黄色","Yellow")},{"green",s.T("绿色","Green")},{"blue",s.T("蓝色","Blue")},{"white",s.T("白色","White")},{"black",s.T("黑色","Black")}} {
+						<button data-ink={ c.Value } title={ c.Label } aria-label={ c.Label }></button>
+					}
+				</div>
+				<div class="markup-sizes" role="group" aria-label={ s.T("线宽或字号","Stroke or text size") }>
+					for _, c := range []Choice{{"0",s.T("细线 / 小字","Thin / Small")},{"1",s.T("中线 / 中字","Medium")},{"2",s.T("粗线 / 大字","Thick / Large")}} {
+						<button data-size={ c.Value } title={ c.Label } aria-label={ c.Label }></button>
+					}
+				</div>
+			</div>
+		</div>
+		<div class="markup-stage" tabindex="0" role="group" aria-label={ s.T("标注画布","Annotation canvas") } autofocus></div>
+		<div class="markup-footer">
+			<div class="markup-tools">
+				@markupButton("undo", s.T("撤销","Undo"), "M4 10h10a6 6 0 1 1 0 12h-3M10 4l-6 6 6 6")
+				@markupButton("redo", s.T("重做","Redo"), "M20 10H10a6 6 0 1 0 0 12h3M14 4l6 6-6 6")
+				@markupButton("delete", s.T("删除选中标注","Delete selected annotation"), "M3.5 6h17M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7")
+				<button type="button" data-mark="reset" disabled title={ s.T("还原原图","Restore original") } aria-label={ s.T("还原原图","Restore original") }>
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 4v6h6M4 10a8.5 8.5 0 1 1 .8 6"></path></svg>
+					<span>{ s.T("还原原图","Restore original") }</span>
+				</button>
+			</div>
+			<output class="markup-hint" aria-live="polite"></output>
+			<div class="markup-actions">
+				<button data-mark="cancel">{ s.T("取消","Cancel") }</button>
+				<button data-mark="copy">{ s.T("复制","Copy") }</button>
+				<button data-mark="paste" class="markup-primary">{ s.T("粘贴","Paste") }</button>
+			</div>
+		</div>
+	</dialog>
 }
 
 templ menu(d Detail, sub bool) {
@@ -380,7 +426,9 @@ templ menu(d Detail, sub bool) {
 				</button>
 			}
 		} else {
-			<button data-action="preview">{ d.T("预览","Preview") }</button>
+			if d.CanPreview(d.Card) {
+				<button data-action="preview">{ d.T("预览","Preview") }</button>
+			}
 			<button data-action="paste">
 				{ d.T("粘贴","Paste") }
 			</button>
@@ -798,14 +846,23 @@ templ visionButton(s Screen,a ImageAI,chip bool) {
 	</button>
 }
 
-templ description(d Detail,a ImageAI) {
-	if a.Available || a.Text!="" || a.Busy {
-		<div class="vision-detail" data-id={ d.Card.ID } data-vision-index={ strconv.Itoa(a.Index) }>
-			<small class="vision-offline" hidden>{ d.T("原文件暂不可用，以下为已保存的描述。","Source file unavailable. Showing the saved description.") }</small>
+templ imageControls(d Detail,a ImageAI) {
+	{{ hasAI := a.Available || a.Text != "" || a.Busy }}
+	if d.MarkupSource != "" || hasAI {
+		<div class={ templ.KV("vision-detail",hasAI),templ.KV("image-controls",d.MarkupSource!="") } data-id={ d.Card.ID } data-vision-index={ strconv.Itoa(a.Index) }>
+			if len(d.Card.Files) > 0 {
+				<small class="vision-offline" hidden>{ d.T("原文件暂不可用，以下为已保存的描述。","Source file unavailable. Showing the saved description.") }</small>
+			}
 			if a.Text!="" {
 				<p class="vision-text">{ a.Text }</p>
 			}
 			<div class="actions">
+				if d.MarkupSource != "" {
+					<button class="markup-open" data-action="markup" data-source={ d.MarkupSource }>
+						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4M4 16l4 4"></path></svg>
+						{ d.T("标注图片","Annotate") }
+					</button>
+				}
 				if a.Busy {
 					<small aria-live="polite">{ d.T("正在理解图片…","Analyzing image…") }</small>
 					<button data-action="visionCancel">{ d.T("取消","Cancel") }</button>

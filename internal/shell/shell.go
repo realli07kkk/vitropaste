@@ -2,6 +2,7 @@ package shell
 
 import (
 	"encoding/json"
+	"image"
 	"math"
 	"net/url"
 )
@@ -63,6 +64,30 @@ type Message struct {
 	Plain                              bool
 	Rect                               Rect
 	Dark                               bool
+	Markup                             *ImageMarkup
+}
+
+// 标注只传透明图层和原图像素坐标，不从页面接收原图路径。
+type ImageMarkup struct {
+	Source   string
+	Original bool
+	Layer    string
+	Mosaics  []image.Rectangle
+}
+
+func (m Message) IsMarkup() bool {
+	return m.Mode == "annotated" || m.Markup != nil
+}
+
+// 结果只解除对应请求的忙碌状态；具体错误沿用原生通知与权限提示。
+func (m Message) MarkupResult(w Window, success bool) {
+	if m.IsMarkup() {
+		data, _ := json.Marshal(struct {
+			RequestID string
+			Success   bool
+		}{m.RequestID, success})
+		w.Emit(Clipboard, "markupResult", data)
+	}
 }
 
 func Event(name string, payload json.RawMessage) ([]byte, error) {

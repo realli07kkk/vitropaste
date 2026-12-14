@@ -40,17 +40,24 @@ async page => {
   await send("visionEditResult",{RequestID:request.requestID,Notice:"保存失败"});
   check(await input.isVisible()&&await input.inputValue()==="编辑中的文字","failure destroyed draft");
   await page.locator("[data-action=visionEditCancel]").click();
-  await page.keyboard.press("Escape");
+  // 再点同一条记录也能关掉预览，迟到的后台刷新不能重新打开它。
+  const delayed=await stall("preview");
+  await send("historyChanged");
+  await delayed.waiting;
+  await row(0).click({position:{x:55,y:22}});
+  delayed.release();
+  await page.waitForFunction(()=>!document.querySelector(".htmx-settling,.htmx-request"));
+  check(!await page.locator("#preview").isVisible() && !(await pastes()).length,"list click failed to dismiss preview");
   await page.mouse.move(2,2);
-  await row(0).focus();
+  await q.focus();
   for(let i=0;i<5;i++)await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("Space");
-  await page.locator("#preview .rich").filter({hasText:"synthetic visibility test"}).waitFor();
+  await page.locator("#selection-status").filter({hasText:"synthetic visibility test"}).waitFor({state:"attached"});
   const promoted=page.locator('.record[data-id="'+await row(5).getAttribute("data-id")+'"]');
   check(await page.evaluate(async()=> (await fetch("/fixture/mask",{method:"POST"})).ok),"mask fixture");
   await send("historyChanged");
   await promoted.filter({hasText:"敏感内容已遮盖"}).waitFor();
-  check(!(await page.locator("#preview").textContent()).includes("synthetic visibility test"),"stale sensitive preview");
+  check(!(await page.locator("#preview").textContent()).includes("synthetic visibility test") &&
+    !(await page.locator("#selection-status").textContent()).includes("synthetic visibility test"),"stale sensitive content");
   if(await page.locator("#preview").isVisible())await page.keyboard.press("Escape");
   await page.waitForFunction(()=>!document.querySelector(".htmx-settling"));
   await promoted.focus();
@@ -98,11 +105,11 @@ async page => {
     if (kind==="image") {
       await page.locator("[data-action=visionEditOpen]").click();
       await input.fill("敏感草稿");
-    }
+    } else check(!await page.locator(".markup-open").count(),"offered annotation for a file");
     check(await page.evaluate(async id=>(await fetch("/fixture/mask?id="+id,{method:"POST"})).ok,id),"promote "+kind);
     await send("historyChanged");
     await page.locator('.record[data-id="'+id+'"][data-masked=true]').waitFor();
-    check(!await page.locator("#preview img,#preview textarea").count(),"revealed "+kind);
+    check(!await page.locator("#preview img,#preview textarea,.markup-open").count(),"revealed "+kind);
   }
   await send("navigation","focusSearch");
   check(await page.evaluate(()=>document.activeElement.name==="q"),"native search navigation");

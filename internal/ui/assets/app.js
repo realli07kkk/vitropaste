@@ -11,6 +11,7 @@ let openID = 0, menuID = "", menuRequest, frameSent = false, framePending = 0, f
 let historyDirty = true, loadedOffset = "", loadedDay = "";
 const rowMarkup = new WeakMap();
 let previewID = "", previewKind = "", previewRequest, dismissTimer;
+let markup = null;
 let activeRow = null, selectedIndex = 0, category = "all", hiddenQuery = "";
 let restoring = false, panelHidden = false, composing = false;
 let searchDirty = false, historyRequest = null, queuedEnter = null, scrollFrame = 0;
@@ -119,6 +120,7 @@ function applyOpenFilters() {
 if (panel) applyOpenFilters();
 updateTooltips();
 function closePreview(cancelHover = true) {
+  markup?.close();
   if (cancelHover) clearTimeout(hoverTimer);
   clearTimeout(dismissTimer);
   dismissTimer = null;
@@ -131,12 +133,13 @@ function closePreview(cancelHover = true) {
     preview.replaceChildren();
   }
 }
-async function loadPreview(mode = "", imageIndex) {
+async function loadPreview(imageIndex) {
+  if (markup) return;
   previewRequest?.abort();
   const controller = new AbortController();
   previewRequest = controller;
   try {
-    const query = new URLSearchParams({id:previewID, mode});
+    const query = new URLSearchParams({id:previewID});
     const doc = await readDocument("/fragments/preview?" + query, controller.signal);
     if (controller.signal.aborted || preview.querySelector(".vision-editor:not([hidden])")) return;
     if (doc.querySelector("[data-preview-id]")?.dataset.previewId !== previewID) { closePreview(); return; }
@@ -155,13 +158,13 @@ async function loadPreview(mode = "", imageIndex) {
 function openPreview(id, kind = "manual", imageIndex) {
   if (!panel || !id || !currentResults()) return;
   const row = rowByID(id);
-  if (!row || !visibleRow(row)) return;
+  if (row?.dataset.previewable !== "true" || !visibleRow(row)) return;
   closePreview();
   pick(id);
   previewID = id;
   previewKind = kind;
   send({action:"selectPreview", id});
-  loadPreview("", imageIndex);
+  loadPreview(imageIndex);
 }
 function scheduleDismiss() {
   if (previewKind === "hover" && !dismissTimer) dismissTimer = setTimeout(() => closePreview(false), 240);
@@ -172,6 +175,7 @@ function keepPreview() {
 }
 function receive({name,payload}) {
   if (name === "visible" || name === "hidden") {
+    if (markup) closePreview();
     cancelAnimationFrame(framePending);
     framePending = 0;
     clearTimeout(frameFallback);
@@ -187,6 +191,7 @@ function receive({name,payload}) {
   if (name === "liveBackdrop") root.dataset.liveBackdrop = String(payload === true);
   if (name === "appearance") theme(payload);
   if (name === "notice") toast(String(payload));
+  if (name === "markupResult") markup?.result(payload);
   if (name === "transferBusy") {
     const commands = ["export","import","move","legacy"];
     for (const form of document.querySelectorAll("form[data-command]")) {
@@ -441,6 +446,7 @@ async function updateLanguage(language) {
     });
   }
   if(filters){
+    $("#markup").replaceWith(doc.querySelector("#markup"));
     for (const button of panel.querySelectorAll(".toolbar button")) {
       const source = doc.querySelector(`.toolbar [data-action="${button.dataset.action}"]`);
       for (const attr of ["aria-label", "title", "data-resume"]) {
@@ -514,7 +520,7 @@ function pick(id) {
     activateRow(row,true);
   }
   if (previewKind === "manual" && previewID !== selected) {
-    if (row) {
+    if (row?.dataset.previewable === "true" && row.dataset.masked !== "true") {
       // 方向键可能将选中行带出视口，先定位再为新记录加载预览。
       focusRecord(row);
       openPreview(selected);
@@ -650,7 +656,7 @@ document.addEventListener("htmx:beforeSwap", e => {
     return;
   }
   restoreRecordFocus = !!document.activeElement.closest(".record");
-  followSelection = (restoreRecordFocus || previewKind === "manual") && visibleRow(activeRow);
+  followSelection = !markup && (restoreRecordFocus || previewKind === "manual") && visibleRow(activeRow);
   if (e.detail.shouldSwap && patchRows(e.detail.xhr)) {
     e.detail.shouldSwap = false;
     decorate();
@@ -703,7 +709,7 @@ function finishHistory(xhr) {
   renderedQuery = requestQueries.get(xhr);
   layout();
   frameReady();
-  if (previewID && !Array.from(scroller.querySelectorAll(".record")).some(row => row.dataset.id === previewID)) closePreview();
+  if (previewID && rowByID(previewID)?.dataset.previewable !== "true") closePreview();
   const queued = queuedEnter === xhr;
   if (queued) queuedEnter = null;
   if (checkHistory && currentResults()) {
@@ -758,7 +764,7 @@ scroller?.addEventListener("scroll",()=>{
   glintRect = null;
   updateScrollMask();
   const r=$(".range");if(!r)return;
-  if (previewKind === "hover" || !visibleRow(activeRow)) closePreview();
+  if (!markup && (previewKind === "hover" || !visibleRow(activeRow))) closePreview();
   else clearTimeout(hoverTimer);
   if (panelHidden || searchDirty || restoring || pendingIndex !== null) return;
   const first=Math.floor(scroller.scrollTop/rangeHeight),offset=Number(r.dataset.offset),count=r.querySelectorAll(".record").length;
@@ -838,6 +844,18 @@ async function act(b) {
   if (action==="toggleFavorites") {
     filters.tab.value = filters.tab.value === "favorite" ? category : "favorite";
     changeFilters();
+    return;
+  }
+  if (action==="markup") {
+    if (markup || !panel || id !== previewID || id !== selected || !b.isConnected ||
+        preview.querySelector("[data-preview-id]")?.dataset.previewId !== id) return;
+    keepPreview();
+    previewKind = "manual";
+    queuedEnter = null;
+    previewRequest?.abort();
+    markup = new MarkupEditor($("#markup"), preview.querySelector(".preview-image"), id, b.dataset.source,
+      () => { markup = null; });
+    markup.open();
     return;
   }
   const mode = b.dataset.mode || $(".menu")?.dataset.tab || currentTab;
@@ -1014,6 +1032,7 @@ function executeKey(key) {
   return false;
 }
 function navigate(key){
+  if (markup) { markup.key(key); return true; }
   if ($("#confirm").open || panelHidden || composing) return false;
   if(key==="Escape"){if(previewID)closePreview();else send({action:"close"});return true;}
   if(!panel)return false;
@@ -1067,8 +1086,10 @@ document.addEventListener("pointerdown",e=>{
   if(editing(e.target))send({action:"editBegin"});
 });
 document.addEventListener("focusin",e=>{if(editing(e.target))send({action:"editBegin"});});
-document.addEventListener("focusout",e=>{if(editing(e.target)&&!editing(e.relatedTarget))send({action:"editEnd"});});
-document.addEventListener("keydown",e=>{if(panel && !e.isComposing && !$("#confirm").open && ((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="f" || e.key==="/"&&!editing(e.target))){e.preventDefault();filters.q.focus();return;}
+document.addEventListener("focusout",e=>{if(!markup&&editing(e.target)&&!editing(e.relatedTarget))send({action:"editEnd"});});
+document.addEventListener("keydown",e=>{
+ if (markup) return;
+ if(panel && !e.isComposing && !$("#confirm").open && ((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="f" || e.key==="/"&&!editing(e.target))){e.preventDefault();filters.q.focus();return;}
  if(e.isComposing||e.keyCode===229||$("#confirm").open||e.metaKey||e.ctrlKey||e.altKey)return;
   if(e.target.closest("button,a") && ["Enter"," "].includes(e.key))return;
   if(editing(e.target)&&!(e.target===filters?.q&&["ArrowDown","ArrowUp","Escape","Enter"].includes(e.key)))return;if(e.repeat&&["Enter"," ","Delete","Backspace"].includes(e.key)){e.preventDefault();return;}if(navigate(e.key))e.preventDefault();});
@@ -1088,8 +1109,7 @@ function sendSetting(path, value) {
   send({action: "settings", patch});
 }
 document.addEventListener("change",e=>{
-  const el=e.target;if(el.id==="preview-mode" && panel){loadPreview(el.value);return;}
-  if(el.id==="preview-mode"){htmx.ajax("GET","/fragments/preview?mode="+encodeURIComponent(el.value),{target:"#preview",swap:"innerHTML"});return;}
+  const el=e.target;
   if (el.id === "density") {
     const lines = $('[data-setting="clipboard.display.textMaxLines"]');
     lines.closest("label").hidden = el.value !== "custom";
@@ -1246,7 +1266,12 @@ scroller?.addEventListener("pointermove", event => {
   });
 });
 scroller?.addEventListener("pointerleave", clearGlint);
-document.addEventListener("pointerdown",()=>{clearGlint(); clearTimeout(hoverTimer);},true);
+document.addEventListener("pointerdown",e=>{
+  clearGlint();
+  clearTimeout(hoverTimer);
+  // 点击列表先收起旧预览，随后仍按用户的单击、双击偏好处理该行。
+  if (e.button===0 && previewID && !markup && scroller.contains(e.target)) closePreview();
+},true);
 reducedMotion.addEventListener("change", clearGlint);
 let revealRequest, concealedBody;
 function endReveal(){

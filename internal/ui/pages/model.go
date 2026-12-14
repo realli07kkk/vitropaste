@@ -84,8 +84,15 @@ type List struct {
 	Offset, Height int
 	EmptyFilter    string
 }
+
+// 文字和链接直接在列表展示。被遮盖的记录仍需保留按住查看原文的入口。
+func (s Screen) CanPreview(c Card) bool {
+	return c.Kind == "image" || c.Kind == "files" || (c.Sensitive && s.Config.Clipboard.Sensitive.RedactSecrets)
+}
+
 type Detail struct {
-	Masked bool
+	Masked       bool
+	MarkupSource string
 	Screen
 	Card                               Card
 	Body, Original, Mode, GroupID, Tab string
@@ -181,7 +188,6 @@ func (s Screen) Fields() []Section {
 		number("clipboard.display.imageMaxHeight", t("缩略图最大高度（受行高限制）", "Maximum thumbnail height (within row)"), uint32(cb.Display.ImageMaxHeight)),
 		number("clipboard.display.fileMaxCount", t("文件展示数量", "Visible files"), uint32(cb.Display.FileMaxCount)),
 		choose("clipboard.preview.hoverDelayMs", t("预览延迟", "Preview delay"), cb.Preview.HoverDelayMS, "ms300", "300 ms", "ms500", "500 ms", "ms1000", "1000 ms"),
-		check("clipboard.content.showOriginalPreview", t("提供原文预览", "Offer source preview"), cb.Content.ShowOriginalPreview),
 		choose("clipboard.content.middleClick", t("中键行为", "Middle click"), cb.Content.MiddleClick, "disabled", t("仅选中", "Select only"), "singleClickPaste", t("粘贴", "Paste"), "singleClickCopy", t("复制", "Copy"), "singleClickPastePlain", t("粘贴纯文本", "Paste plain text"), "singleClickCopyPlain", t("复制纯文本", "Copy plain text")),
 		check("clipboard.content.deleteFavoriteConfirm", t("删除收藏时确认", "Confirm deletion of favorites"), cb.Content.DeleteFavoriteConfirm),
 		check("clipboard.content.deletePinnedConfirm", t("删除置顶时确认", "Confirm deletion of pinned records"), cb.Content.DeletePinnedConfirm),

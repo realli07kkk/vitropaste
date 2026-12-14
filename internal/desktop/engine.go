@@ -201,6 +201,9 @@ func (e *Engine) prepareWrite(ctx context.Context, d *library.Data, m shell.Mess
 		return err
 	}
 	w.item, w.generation = item, d.Generation
+	if m.IsMarkup() {
+		return prepareMarkup(ctx, d, item, m, w)
+	}
 	if m.Action == "copy" && m.Mode == "description" {
 		if item.Sensitive || (item.Kind != clipboard.Files && item.Kind != clipboard.Image) {
 			return errSource

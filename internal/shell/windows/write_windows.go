@@ -22,12 +22,18 @@ func (a *app) stopWrite() {
 
 // 耗时准备串行执行，取消旧任务后不会同时解码多张原图。仅 UI 线程操作窗口和系统剪贴板。
 func (a *app) startWrite(w *window, m shell.Message) {
+	if m.IsMarkup() && (w != a.clipboard || m.OpenID != w.opening.OpenID || m.ID != a.session.Selected() || m.RequestID == "") {
+		m.MarkupResult(w, false)
+		a.report(w, errors.New("图片预览已失效，请重新打开"))
+		return
+	}
 	a.stopWrite()
 	a.cancelPaste()
 	a.session.CancelCaption()
 	a.clipboard.trace("write_requested")
 	target := a.target
 	if m.Action == "paste" && !native.ValidTarget(target) {
+		m.MarkupResult(w, false)
 		a.report(w, errors.New("没有可粘贴的外部窗口"))
 		return
 	}
@@ -48,6 +54,7 @@ func (a *app) startWrite(w *window, m shell.Message) {
 			a.postUI(func() {
 				if ctx.Err() == nil {
 					a.stopWrite()
+					m.MarkupResult(w, false)
 					a.report(w, err)
 				}
 			})
@@ -84,13 +91,21 @@ func (a *app) startWrite(w *window, m shell.Message) {
 				a.stopWrite()
 				return
 			}
+			if m.IsMarkup() && m.ID != a.session.Selected() {
+				a.stopWrite()
+				m.MarkupResult(w, false)
+				a.report(w, errors.New("图片预览已失效，请重新打开"))
+				return
+			}
 			if a.board.Sequence() != before {
 				a.stopWrite()
+				m.MarkupResult(w, false)
 				a.report(w, errors.New("剪贴板内容已变化，已取消写回"))
 				return
 			}
 			if m.Action == "paste" && (a.target != target || !native.ValidTarget(target)) {
 				a.stopWrite()
+				m.MarkupResult(w, false)
 				a.report(w, errors.New("粘贴目标已改变"))
 				return
 			}
@@ -108,6 +123,7 @@ func (a *app) startWrite(w *window, m shell.Message) {
 			}
 			a.cancelWrite = nil
 			published <- err == nil
+			m.MarkupResult(w, err == nil)
 			if err != nil {
 				a.report(w, err)
 				return

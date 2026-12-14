@@ -58,6 +58,7 @@ with out.open('w') as f:
         for p in sorted(pathlib.Path(folder).glob('LICEN[SC]E*')):
             if p.is_file(): f.write(name+'\n'+p.read_text(errors='replace')+'\n\n')
     f.write('HTMX\n'+pathlib.Path('internal/ui/assets/htmx.LICENSE').read_text())
+    f.write('\n\nFabric.js 7.4.0\n'+pathlib.Path('internal/ui/assets/fabric.LICENSE').read_text())
 PY
 app="$out/VitroPaste.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$work/Icon.iconset"

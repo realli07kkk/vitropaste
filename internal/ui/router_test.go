@@ -50,6 +50,8 @@ func TestMemoryRoutes(t *testing.T) {
 			{"GET", "/fragments/preview", 200, "text/html", "选一条记录即可预览"},
 			{"GET", "/assets/glass.css", 200, "text/css", "-webkit-search-cancel-button"},
 			{"GET", "/assets/app.js", 200, "javascript", "compositionend"},
+			{"GET", "/assets/markup.js", 200, "javascript", "MarkupEditor"},
+			{"GET", "/assets/fabric.min.js", 200, "javascript", "7.4.0"},
 			{"GET", "/assets/htmx.min.js", 200, "javascript", "htmx"},
 			{"HEAD", "/", 200, "text/html", ""},
 			{"GET", "/missing", 404, "text/plain", ""},

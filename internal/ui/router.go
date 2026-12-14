@@ -143,7 +143,7 @@ func NewRouter(session *desktop.Session) *Router {
 	r.mux.HandleFunc("GET /link-icon/{id}", r.linkImage(false))
 	r.mux.HandleFunc("GET /link-thumb/{id}", r.linkImage(true))
 	r.mux.HandleFunc("GET /file-icon", r.fileIcon)
-	for _, name := range []string{"glass.css", "app.js", "htmx.min.js"} {
+	for _, name := range []string{"glass.css", "app.js", "htmx.min.js", "markup.js", "fabric.min.js"} {
 		path := "assets/" + name
 		r.mux.HandleFunc("GET /"+path, func(w http.ResponseWriter, q *http.Request) { http.ServeFileFS(w, q, files, path) })
 	}
@@ -349,6 +349,9 @@ func (r *Router) detail(w http.ResponseWriter, q *http.Request, label shell.Wind
 					}
 					if i.Kind == clipboard.Image {
 						m.Card.Image = "/image/" + i.ID
+						if label == shell.Preview && !i.Sensitive {
+							m.MarkupSource = desktop.MarkupSource(d.Generation, i.Content)
+						}
 						if m.Masked && reveal {
 							m.Card.Image += "?reveal=1"
 						}

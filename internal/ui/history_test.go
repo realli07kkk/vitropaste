@@ -66,6 +66,9 @@ func TestRealHistorySurfaces(t *testing.T) {
 	}
 	s.Select(id)
 	menu := get("/fragments/context-menu")
+	if !strings.Contains(menu, `data-action="preview"`) {
+		t.Fatal("masked record lost its hold-to-reveal entry")
+	}
 	if strings.Contains(menu, note) || strings.Contains(menu, `data-action="editNote"`) || strings.Contains(menu, `id="note"`) {
 		t.Error("masked note editor exposed")
 	}
@@ -105,6 +108,11 @@ func TestRealHistorySurfaces(t *testing.T) {
 	}
 	if !strings.Contains(get("/fragments/context-menu"), note) {
 		t.Fatal("note lost")
+	}
+	if strings.Contains(get("/fragments/context-menu"), `data-action="preview"`) ||
+		strings.Contains(get("/fragments/preview"), `id="preview-mode"`) ||
+		strings.Contains(get("/preference"), "showOriginalPreview") {
+		t.Fatal("text preview controls still available")
 	}
 	if _, err := s.Apply(ctx, shell.ContextMenu, shell.Message{Action: "note", ID: id}); err != nil {
 		t.Fatal(err)
