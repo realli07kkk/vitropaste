@@ -19,11 +19,24 @@
 
 ## 构建与验证
 
-- Go 版本以 `go.mod` 为准。保持 `CGO_ENABLED=0`，Makefile 已设置该变量。
+- Go 版本以 `go.mod` 为准。保持 `CGO_ENABLED=0`，macOS 的 Makefile 已设置该变量，Windows 在 PowerShell 中显式设置。
 - `dist/` 根目录只保留最新一套标准发布产物。复测用临时目录构建，验包后更新根目录对应产物及 `SHA256SUMS`，交付链接指向根目录。
-- 修改 `screens.templ` 后执行 `make generate`，将生成的 `screens_templ.go` 一并提交。直接编辑生成文件的改动会在下次生成时丢失。
-- 提交前运行 `make check`。它交叉编译 macOS 和 Windows 的 amd64、arm64 四个目标，并在当前主机执行 `go vet` 和单元测试。
+- 修改 `screens.templ` 后，macOS 执行 `make generate`，Windows 执行 `go generate ./internal/ui`，将生成的 `screens_templ.go` 一并提交。直接编辑生成文件的改动会在下次生成时丢失。
+- macOS 提交前运行 `make check`。它交叉编译 macOS 和 Windows 的 amd64、arm64 四个目标，并在当前主机执行 `go vet` 和单元测试。Windows 本地构建按下节执行。
 - 改动原生剪贴板时，可在 macOS 桌面会话运行 `VITROPASTE_NATIVE_TEST=1 CGO_ENABLED=0 go test -count=1 ./internal/platform/darwin`。测试使用独立命名剪贴板。涉及窗口命中、拖动、缩放或系统授权时，交付说明应区分已编译的平台和实际运行过的平台。
+
+### Windows 本地构建（PowerShell）
+
+Windows 本地构建无需 Make。在仓库根目录打开 PowerShell，直接用 `go build` 构建开发版。
+
+```powershell
+$env:CGO_ENABLED = "0"
+go build -o .\vitropaste.exe ./cmd/vitropaste
+```
+
+- 默认构建本机架构，产物为仓库根目录的 `vitropaste.exe`，使用 `dev` 数据目录。需要指定架构时，在构建前设置 `$env:GOARCH = "amd64"` 或 `$env:GOARCH = "arm64"`。
+- 仅编译无需 WebView2。启动界面前，确保已安装 Microsoft Edge WebView2 Runtime，并将同架构的 `WebView2Loader.dll` 放在 `vitropaste.exe` 旁，再运行 `.\vitropaste.exe`。
+- 缺少 DLL 时，按 `build/release.sh` 中的地址和 SHA-256 下载并校验 `Microsoft.Web.WebView2` NuGet 包，按 ZIP 解压。amd64 取 `build/native/x64/WebView2Loader.dll`，arm64 取 `build/native/arm64/WebView2Loader.dll`。
 
 ## macOS 本地替换与签名
 
