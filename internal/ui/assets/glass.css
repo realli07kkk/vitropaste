@@ -913,6 +913,45 @@ section .record.selected::before { opacity: 1; }
 }
 .dialog-page { background: var(--panel); font-size: 13.5px; }
 .dialog-page section { mask-image: none; -webkit-mask-image: none; padding: 16px 22px; }
+.preferences { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.preference-tabs {
+  justify-self: center;
+  display: flex;
+  margin-top: 14px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--search-bg);
+}
+.preference-tabs button {
+  min-width: 108px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--source-ink);
+}
+.preference-tabs button:hover { background: var(--control-hover); }
+.preference-tabs [aria-selected=true] {
+  background: var(--button);
+  box-shadow: var(--button-shadow);
+  color: var(--ink);
+  font-weight: 600;
+}
+#build-info:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -3px; }
+#build-info .card { margin: 0; padding: 18px 20px 10px; }
+#build-info dl { margin: 10px 0 0; }
+#build-info dl > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 20px;
+  padding: 10px 0;
+  border-top: 1px solid var(--divider);
+}
+#build-info dt { flex: none; color: var(--source-ink); }
+#build-info dd { margin: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#build-info code { font: 12px ui-monospace, Menlo, Consolas, monospace; -webkit-user-select: all; user-select: all; }
+#release:not(:empty) { margin-bottom: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .window-title { font-weight: 600; font-size: 14px; }
 details { border-bottom: 1px solid var(--divider); padding: 12px 14px; margin-bottom: 10px; }
 summary { font-weight: 600; cursor: pointer; font-size: 14.5px; }

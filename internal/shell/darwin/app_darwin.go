@@ -575,8 +575,10 @@ func (a *app) tick() {
 			a.show(shell.Clipboard)
 		}
 	})
-	if u := a.session.PollUpdate(); u != nil && u.Present {
-		a.show(shell.Update)
+	if u := a.session.PollUpdate(); u != nil {
+		if u.Present {
+			a.show(shell.Update)
+		}
 		w := a.windows[shell.Update]
 		if w != nil {
 			data, _ := json.Marshal(u)

@@ -1,4 +1,4 @@
-// Package update verifies a signed release manifest and the digest of the selected installer.
+// Package update 从 GitHub Releases 或自定义签名清单选取更新并校验安装包。
 package update
 
 import (
@@ -24,7 +24,7 @@ import (
 	"golang.org/x/mod/semver"
 )
 
-// 发布方在构建时注入公钥及渠道地址，签名私钥不进入应用。
+// 仅自定义签名源需要在构建时注入公钥和渠道地址。
 var PublicKey, StableURL, BetaURL, NightlyURL string
 
 type Asset struct {
@@ -47,9 +47,13 @@ type Client struct {
 }
 
 func Configured() (Client, error) {
-	key, err := base64.StdEncoding.DecodeString(PublicKey)
-	if err != nil || len(key) != ed25519.PublicKeySize {
-		return Client{}, errors.New("release verification key is not configured")
+	var key ed25519.PublicKey
+	if PublicKey != "" || StableURL != "" || BetaURL != "" || NightlyURL != "" {
+		var err error
+		key, err = base64.StdEncoding.DecodeString(PublicKey)
+		if err != nil || len(key) != ed25519.PublicKeySize {
+			return Client{}, errors.New("release verification key is not configured")
+		}
 	}
 	return Client{key, &http.Client{Timeout: 3 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		if len(via) > 8 || r.URL.Scheme != "https" {
@@ -58,6 +62,21 @@ func Configured() (Client, error) {
 		return nil
 	}}, runtime.GOOS + "-" + runtime.GOARCH}, nil
 }
+
+func (c Client) CheckChannels(ctx context.Context, current string, beta, nightly bool) (*Release, error) {
+	if len(c.Key) == 0 {
+		return c.checkGitHub(ctx, current, beta, nightly)
+	}
+	feeds := []string{StableURL}
+	if beta {
+		feeds = append(feeds, BetaURL)
+	}
+	if nightly {
+		feeds = append(feeds, NightlyURL)
+	}
+	return c.Check(ctx, current, feeds)
+}
+
 func (c Client) get(ctx context.Context, address string) (io.ReadCloser, error) {
 	u, err := url.Parse(address)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
@@ -66,6 +85,10 @@ func (c Client) get(ctx context.Context, address string) (io.ReadCloser, error) 
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
+	}
+	if u.Host == "api.github.com" {
+		r.Header.Set("Accept", "application/vnd.github+json")
+		r.Header.Set("User-Agent", "VitroPaste")
 	}
 	resp, err := c.HTTP.Do(r)
 	if err != nil {
@@ -77,6 +100,20 @@ func (c Client) get(ctx context.Context, address string) (io.ReadCloser, error) 
 	}
 	return resp.Body, nil
 }
+
+func (c Client) readMetadata(ctx context.Context, address string, limit int64) ([]byte, error) {
+	r, err := c.get(ctx, address)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	raw, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if int64(len(raw)) > limit {
+		return nil, errors.New("update metadata too large")
+	}
+	return raw, err
+}
+
 func version(s string) string { return "v" + strings.TrimPrefix(s, "v") }
 func (c Client) Check(ctx context.Context, current string, feeds []string) (*Release, error) {
 	var best *Release
@@ -86,15 +123,10 @@ func (c Client) Check(ctx context.Context, current string, feeds []string) (*Rel
 		if feed == "" {
 			continue
 		}
-		r, err := c.get(ctx, feed)
+		raw, err := c.readMetadata(ctx, feed, 1<<20)
 		if err != nil {
 			failures = append(failures, err)
 			continue
-		}
-		raw, err := io.ReadAll(io.LimitReader(r, 1<<20+1))
-		r.Close()
-		if err != nil || len(raw) > 1<<20 {
-			return nil, errors.New("invalid update manifest size")
 		}
 		var signed Signed
 		if err = json.Unmarshal(raw, &signed); err != nil {

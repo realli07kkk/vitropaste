@@ -129,7 +129,9 @@ func (s *Session) Apply(ctx context.Context, label shell.WindowLabel, m shell.Me
 		result.Close = true
 		return result, s.SkipUpdate()
 	case "checkUpdate", "downloadUpdate":
-		if label != shell.Update {
+		if label == shell.Preference && m.Action == "checkUpdate" {
+			result.Show = shell.Update
+		} else if label != shell.Update {
 			return result, errors.New("invalid update window")
 		}
 		s.startUpdate(m.Action == "downloadUpdate", true)

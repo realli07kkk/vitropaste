@@ -18,6 +18,20 @@ import (
 type transport func(*http.Request) (*http.Response, error)
 
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestDefaultUpdateSource(t *testing.T) {
+	if _, err := Configured(); err != nil {
+		t.Fatal("默认构建应可直接检查 GitHub Releases", err)
+	}
+	// 配置过签名源的构建不能在公钥缺失时静默切换来源。
+	old := StableURL
+	t.Cleanup(func() { StableURL = old })
+	StableURL = "https://example.invalid/feed"
+	if _, err := Configured(); err == nil {
+		t.Fatal("未拒绝缺少公钥的自定义更新源")
+	}
+}
+
 func TestSignedInstaller(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

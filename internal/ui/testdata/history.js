@@ -179,6 +179,14 @@ async page => {
         await page.locator("#vision-form [name=baseURL]").inputValue()==="https://api.deepseek.com" &&
         await page.locator("#vision-form [name=model]").inputValue()==="deepseek-flash","DeepSeek defaults");
   await page.locator("#vision-form [name=password]").fill("test-test-test");
+  await page.locator("#build-tab").click();
+  check(await page.locator("#build-info").isVisible() && !await page.locator("#settings-panel").isVisible(),"build tab");
+  check(await page.locator("#build-info").evaluate(el=>el.textContent.includes("Go") && el.scrollWidth<=el.clientWidth),"build info layout");
+  await page.locator('[data-action="checkUpdate"]').click();
+  check(await page.evaluate(()=>sent.some(m=>m.action==="checkUpdate")),"update action from build tab");
+  await page.locator("#build-tab").press("ArrowLeft");
+  check(await page.locator("#settings-tab").getAttribute("aria-selected")==="true" &&
+        await page.locator("#vision-form [name=password]").inputValue()==="test-test-test","settings lost on tab change");
   await page.locator("#vision-form [data-action=visionTest]").click();
   check(await page.evaluate(()=>sent.some(m=>m.action==="visionTest" && m.patch.api==="responses"&&m.password==="test-test-test" && m.patch.enabled)),"vision connection test");
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent("vitropaste",{detail:{name:"notice",payload:"插件消息"}})));

@@ -10,6 +10,18 @@ mkdir -p "$out"
 version=0.1.3
 export CGO_ENABLED=0
 flags="-s -w -X github.com/realli07kkk/vitropaste/internal/core/paths.Environment=prod"
+# 每次打包只采集一次，确保通用应用的两个架构和两个 Windows 安装包使用相同信息。
+info=github.com/realli07kkk/vitropaste/internal/core/buildinfo
+built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+host_os=$(go env GOHOSTOS)
+host_arch=$(go env GOHOSTARCH)
+flags="$flags -X $info.builtAt=$built_at -X $info.host=$host_os/$host_arch"
+if [ -e .git ] && commit=$(git rev-parse --verify HEAD 2>/dev/null); then
+  changes=$(git status --porcelain --untracked-files=normal)
+  modified=false
+  if [ -n "$changes" ]; then modified=true; fi
+  flags="$flags -X $info.commit=$commit -X $info.modified=$modified"
+fi
 for key in PublicKey StableURL BetaURL NightlyURL; do
   case "$key" in
     PublicKey) value=${VITROPASTE_UPDATE_PUBLIC_KEY:-} ;;

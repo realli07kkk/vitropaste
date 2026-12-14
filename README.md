@@ -8,6 +8,8 @@ VitroPaste 0.1.3 是一款本地剪贴板管理器，支持 macOS 和 Windows。
 
 - **macOS 13 及以上**。将 DMG 中的 VitroPaste 拖到“应用程序”。通用二进制同时包含 Apple Silicon 和 Intel 架构。从「偏好设置 → 粘贴权限」检查授权。尚未获准时会打开系统设置，在「隐私与安全性」的「设备控制和数据访问」或「辅助功能」列表中启用应用。
 - **Windows**。运行匹配处理器架构的安装器。应用安装在当前用户目录，附带同架构的 WebView2Loader.dll，需要已安装 Microsoft Edge WebView2 Runtime。[微软运行时说明](https://developer.microsoft.com/microsoft-edge/webview2/)
+- 点击「偏好设置 → 检查更新」会立即查询 [GitHub Releases](https://github.com/realli07kkk/vitropaste/releases)，显示适用于本机的最新版本和发布说明。默认只查正式版，可在更新窗口启用 Beta、Nightly 或定期自动检查。跳过某个版本后，手动检查仍可查看它。
+- 在「偏好设置 → 构建信息」可查看应用版本、构建时间、完整 Git 提交编号、源码状态、Go 版本、构建平台和目标平台。构建时间按本地时区显示。macOS 通用包的目标平台显示当前运行的架构。
 - 默认按 **Alt+C**（Mac 上为 Option+C）呼出面板，**Alt+X** 打开偏好。点击面板外会收起剪贴板和关联浮窗。输入关键词筛选记录，方向键选择，空格预览，回车粘贴。记录菜单提供收藏、置顶、备注、分组和删除。拖动卡片可向外部应用传递文本或文件。
 - 「显示与操作」提供紧凑、标准、宽松和自定义密度。滚动离开所选记录后，第一次按回车只会重新定位。主动预览随方向键切换，鼠标移开不会关闭。收藏切换保留原有类别。
 - 历史类别包括文本、图片、链接和文件。从访达或资源管理器复制的图片文件归入「文件」，支持缩略图、悬停和空格预览，粘贴或拖出时保留原文件。预览依赖原文件和系统解码能力。原图移走或无法读取时，仍可查看路径，复制、编辑或移除之前保存的描述。
@@ -46,9 +48,21 @@ CGO_ENABLED=0 go test -run '^$' -bench BenchmarkSearch50k ./internal/storage
 
 在 macOS 安装 Go、Python 3 和 makensis 后运行 `make release`。产物位于 `dist/`，包括通用应用、DMG、两种 Windows 安装器和 SHA-256 校验文件。脚本对固定版本微软 SDK 校验摘要，只分发 loader 及许可证。已有 SDK 包可通过 `WEBVIEW2_PACKAGE` 指定。
 
+`make release` 和 `make release-local` 在打包开始时统一记录 UTC 时间、构建平台和 Git 状态。工作区有未提交改动时，提交编号指向构建所基于的 HEAD。Go 版本和目标平台取自可执行文件内嵌的工具链信息。未通过打包脚本构建或缺少 Git 元数据时，对应字段显示「未记录」。
+
 本地长期测试建议运行 `make release-local`，它使用钥匙串中的 Apple Development 证书签名，不进行公证或时间戳上传。后续更新应使用同一签名身份，避免先前的隐私授权因临时签名随构建变化而失效。普通 `make release` 未指定身份时仍采用 ad-hoc 签名。对外分发时可设置 `MAC_SIGN_IDENTITY` 和 `NOTARY_PROFILE` 完成 Developer ID 签名和公证。Developer ID 加固构建使用 wazero 解释器，本地开发构建使用其编译器。Windows Authenticode 可通过 `WINDOWS_PFX`、`WINDOWS_PFX_PASSWORD_FILE` 和 `WINDOWS_TIMESTAMP_URL` 配合 osslsigncode 启用。
 
-发布方可在构建时注入 `VITROPASTE_UPDATE_PUBLIC_KEY`（Base64 Ed25519 公钥），以及 `VITROPASTE_STABLE_URL`、`VITROPASTE_BETA_URL`、`VITROPASTE_NIGHTLY_URL`。HTTPS 清单中的 `payload` 包含 `version`、`notes` 和按 `darwin-arm64` 等目标标识组织的 `assets`（各含 `url`、`sha256`）。`signature` 为对原始 payload JSON 字节签名后的 Base64 值。验证签名后才接受新版，下载和打开安装器均会验证摘要。
+默认更新源为本仓库的 GitHub Releases。发布时使用语义版本标签（如 `v0.2.0` 或 `0.2.0`），并上传打包脚本生成的安装器和 `SHA256SUMS`。应用跳过草稿，按版本号选取比本机更新且含匹配安装包的最高版本。`-nightly` 开头的预发布后缀归入 Nightly，其他预发布后缀或 GitHub 标记的预发布版归入 Beta。
+
+| 运行平台 | 安装包文件名（以 0.2.0 为例） |
+| --- | --- |
+| macOS Apple Silicon / Intel | `VitroPaste-0.2.0-macOS.dmg`，如有 `macOS-arm64.dmg` 或 `macOS-amd64.dmg` 后缀的对应架构包则优先使用 |
+| Windows x64 | `VitroPaste-0.2.0-windows-amd64-setup.exe` |
+| Windows ARM64 | `VitroPaste-0.2.0-windows-arm64-setup.exe` |
+
+应用优先使用 GitHub 提供的 SHA-256 摘要。附件没有摘要时，读取同一 Release 的 `SHA256SUMS` 中对应文件名的校验值。没有有效校验值时不提供下载。下载完成和打开安装器前都会验证摘要。
+
+如需沿用自定义签名源，构建时注入 `VITROPASTE_UPDATE_PUBLIC_KEY`（Base64 Ed25519 公钥）和相应渠道地址 `VITROPASTE_STABLE_URL`、`VITROPASTE_BETA_URL`、`VITROPASTE_NIGHTLY_URL`。HTTPS 清单中的 `payload` 包含 `version`、`notes` 和按 `darwin-arm64` 等目标标识组织的 `assets`（各含 `url`、`sha256`）。`signature` 为对原始 payload JSON 字节签名后的 Base64 值。验证签名后才接受新版，自定义源配置或验证失败时不会切换到 GitHub。
 
 应用图标源文件为 `build/icon.svg`。更新图标时，先将 `build/icon.svg` 栅格化为 1024×1024 透明背景的 `build/icon.png`，再运行 `go run build/icon.go build cmd/vitropaste` 重新生成 `build/icon.ico` 及 Windows 资源对象 `cmd/vitropaste/rsrc_windows_{amd64,arm64}.syso`。
 

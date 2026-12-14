@@ -127,6 +127,8 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 
 ### 4.2 独立次级窗口（`.dialog-page`）
 - 偏好设置、首次设置、软件更新窗口沿用 `@brand`（纯 CSS 层叠标 `.brand::before` + `VitroPaste` + `.window-title`）与三段式 `header / section / footer` 布局，`section` 不加滚动边缘渐隐。
+- 偏好设置在标题栏与滚动区之间固定显示「应用设置」和「构建信息」页签，外圆角 `12px`、内边距 `3px`、按钮圆角 `9px`。默认显示应用设置，支持点击、左右方向键和 Home / End 切换。两个面板独立滚动，切换时保留表单内容和折叠状态，底部操作始终可用。构建信息只读，完整 Git 提交编号可选取，构建时间带本地时区偏移。
+- 在偏好设置点击「检查更新」时打开软件更新窗口并立即查询。检查进度、结果和纯文本发布说明显示在当前版本下方，保留换行。检查和下载期间禁用重复操作。手动检查完成时不重新激活窗口，自动检查只在发现未跳过的可用更新时弹窗。
 - **平台标题栏适配**：macOS 下 `.dialog-page header` 固定 `padding-left: 82px` 避让系统红黄绿窗口按钮，并隐藏内置 `[data-action=close]`；Windows 下显示内置 `×` 关闭按钮。两端的 `.dialog-page header` 空白区均支持 `dragPanel` 拖拽。
 
 ### 4.3 图标一致性契约

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/realli07kkk/vitropaste/internal/core/buildinfo"
 	"github.com/realli07kkk/vitropaste/internal/core/i18n"
 	"github.com/realli07kkk/vitropaste/internal/core/settings"
 	"github.com/realli07kkk/vitropaste/internal/core/vision"
@@ -13,6 +14,7 @@ import (
 )
 
 type Screen struct {
+	Build                     buildinfo.Info
 	Vision                    vision.Config
 	VisionReady, HasKey       bool
 	Plugins                   plugins.Snapshot

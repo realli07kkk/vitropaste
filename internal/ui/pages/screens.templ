@@ -510,9 +510,10 @@ templ PluginSettings(s Screen) {
 }
 
 templ preferences(s Screen) {
-	<main class="dialog-page">
+	<main class="dialog-page preferences">
 		@brand(s, s.T("偏好设置", "Preferences"))
-		<section>
+		@preferenceTabs(s)
+		<section id="settings-panel" role="tabpanel" aria-labelledby="settings-tab">
 			if runtime.GOOS=="darwin" {
 				<details><summary>{ s.T("粘贴权限","Paste permission") }</summary><p class="permission-state" aria-live="polite"></p><button data-action="permission">{ s.T("检查并授权","Check permission") }</button></details>
 			}
@@ -648,12 +649,13 @@ templ preferences(s Screen) {
 				</button>
 			</details>
 		</section>
+		@buildInfo(s)
 		<footer class="island">
 			<span>
 				VitroPaste { s.Version }
 			</span>
-			<button data-action="window" data-window={ string(shell.Update) }>
-				{ s.T("检查更新","Updates") }
+			<button data-action="checkUpdate" data-window={ string(shell.Update) }>
+				{ s.T("检查更新","Check for updates") }
 			</button>
 			<button data-action="quit">
 				{ s.T("退出应用","Quit app") }
@@ -730,11 +732,11 @@ templ updates(s Screen) {
 			<h1>
 				VitroPaste { s.Version }
 			</h1>
+			<div id="release" aria-live="polite"></div>
 			@field(s, Field{Path: "update.frequency", Label: s.T("检查频率", "Check frequency"), Type: "select", Value: s.Config.Update.Frequency, Choices: []Choice{{"daily", s.T("每天", "Daily")}, {"weekly", s.T("每周", "Weekly")}, {"monthly", s.T("每月", "Monthly")}}})
 			@field(s, Field{Path: "update.autoCheck", Label: s.T("自动检查更新", "Check automatically"), Type: "checkbox", Value: strconv.FormatBool(s.Config.Update.AutoCheck)})
 			@field(s, Field{Path: "update.includeBeta", Label: s.T("包含 Beta 版本", "Include beta releases"), Type: "checkbox", Value: strconv.FormatBool(s.Config.Update.IncludeBeta)})
 			@field(s, Field{Path: "update.includeNightly", Label: s.T("包含 Nightly 版本", "Include nightly releases"), Type: "checkbox", Value: strconv.FormatBool(s.Config.Update.IncludeNightly)})
-			<div id="release" aria-live="polite"></div>
 		</section>
 		<footer class="island">
 			<button data-action="checkUpdate">
@@ -743,7 +745,7 @@ templ updates(s Screen) {
 			<button data-action="installUpdate" hidden>{ s.T("打开安装包","Open installer") }</button>
 			<button data-action="skipUpdate" hidden>{ s.T("跳过此版本","Skip this release") }</button>
 			<button data-action="downloadUpdate" hidden>
-				{ s.T("下载已验证更新","Download verified update") }
+				{ s.T("下载并校验","Download and verify") }
 			</button>
 		</footer>
 	</main>
@@ -833,4 +835,71 @@ templ description(d Detail,a ImageAI) {
 			}
 		</div>
 	}
+}
+
+templ preferenceTabs(s Screen) {
+	<div class="preference-tabs" role="tablist" aria-label={ s.T("偏好设置", "Preferences") }>
+		<button id="settings-tab" role="tab" aria-controls="settings-panel" aria-selected="true">{ s.T("应用设置", "Settings") }</button>
+		<button id="build-tab" role="tab" aria-controls="build-info" aria-selected="false" tabindex="-1">{ s.T("构建信息", "Build info") }</button>
+	</div>
+}
+
+templ buildInfo(s Screen) {
+	<section id="build-info" role="tabpanel" aria-labelledby="build-tab" tabindex="0" hidden>
+		<div class="card">
+			<h2>VitroPaste { s.Version }</h2>
+			<dl>
+				<div>
+					<dt>{ s.T("构建时间", "Build time") }</dt>
+					<dd>
+						if s.Build.BuiltAt.IsZero() {
+							{ s.T("未记录", "Not recorded") }
+						} else {
+							{ s.Build.BuiltAt.Local().Format("2006-01-02 15:04:05 UTC-07:00") }
+						}
+					</dd>
+				</div>
+				<div>
+					<dt>{ s.T("Git 提交", "Git commit") }</dt>
+					<dd>
+						if s.Build.Commit != "" {
+							<code>{ s.Build.Commit }</code>
+						} else {
+							{ s.T("未记录", "Not recorded") }
+						}
+					</dd>
+				</div>
+				if s.Build.Commit != "" {
+					<div>
+						<dt>{ s.T("源码状态", "Source state") }</dt>
+						<dd>
+							if s.Build.Modified {
+								{ s.T("包含未提交的改动", "Includes uncommitted changes") }
+							} else {
+								{ s.T("与提交一致", "Matches commit") }
+							}
+						</dd>
+					</div>
+				}
+				<div>
+					<dt>{ s.T("Go 版本", "Go version") }</dt>
+					<dd>{ s.Build.GoVersion }</dd>
+				</div>
+				<div>
+					<dt>{ s.T("构建平台", "Build platform") }</dt>
+					<dd>
+						if s.Build.Host != "" {
+							{ s.Build.Host }
+						} else {
+							{ s.T("未记录", "Not recorded") }
+						}
+					</dd>
+				</div>
+				<div>
+					<dt>{ s.T("目标平台", "Target platform") }</dt>
+					<dd>{ s.Build.Target }</dd>
+				</div>
+			</dl>
+		</div>
+	</section>
 }

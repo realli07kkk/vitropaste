@@ -248,9 +248,18 @@ function receive({name,payload}) {
   if (name === "chosen") {
     if (payload.field === "pluginFolder" && page === "preference") {send({action:"pluginDirectory",path:payload.path});return;}
     const input=document.getElementById(payload.field);
+    if (input?.closest("#settings-panel")) selectPreferenceTab($("#settings-tab"));
     if (input) {input.value=payload.path;const group=input.closest("details");if (group) group.open=true;}
   }
-  if (name === "release") {$("#release").textContent=payload.message;const b=$('[data-action="downloadUpdate"]');if(b)b.hidden=!payload.available;$('[data-action="installUpdate"]').hidden=!payload.path;$('[data-action="skipUpdate"]').hidden=!payload.available;}
+  if (name === "release" && page === "update") {
+    const release = $("#release");
+    release.textContent = payload.message;
+    release.closest("section").scrollTop = 0;
+    $('[data-action="checkUpdate"]').disabled = payload.busy;
+    $('[data-action="downloadUpdate"]').hidden = !payload.available;
+    $('[data-action="installUpdate"]').hidden = !payload.path;
+    $('[data-action="skipUpdate"]').hidden = !payload.available;
+  }
   if (name === "paused" && panel) {
     const button = $('[data-action="pause"]');
     button.setAttribute("aria-pressed", String(payload));
@@ -370,6 +379,30 @@ function receive({name,payload}) {
 }
 window.addEventListener("vitropaste", e => receive(e.detail));
 window.chrome?.webview?.addEventListener("message", e => receive(e.data));
+const preferenceTabs = [...document.querySelectorAll(".preference-tabs [role=tab]")];
+function selectPreferenceTab(selectedTab) {
+  for (const tab of preferenceTabs) {
+    const active = tab === selectedTab;
+    tab.setAttribute("aria-selected", String(active));
+    tab.tabIndex = active ? 0 : -1;
+    document.getElementById(tab.getAttribute("aria-controls")).hidden = !active;
+  }
+}
+preferenceTabs.forEach((tab, index) => {
+  tab.addEventListener("click", () => selectPreferenceTab(tab));
+  tab.addEventListener("keydown", event => {
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+    const count = preferenceTabs.length;
+    const next = {
+      ArrowLeft: (index + count - 1) % count, ArrowRight: (index + 1) % count,
+      Home: 0, End: count - 1
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    selectPreferenceTab(preferenceTabs[next]);
+    preferenceTabs[next].focus();
+  });
+});
 const openArgs=new URLSearchParams(location.search).get("open");
 if(openArgs!==null){const nums=openArgs.split(",");document.querySelectorAll("details").forEach((d,i)=>d.open=nums.includes(String(i)));}
 function reloadPreferences() {

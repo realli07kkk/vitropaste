@@ -1030,9 +1030,12 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 			})
 		}
 		if a.session != nil {
-			if u := a.session.PollUpdate(); u != nil && u.Present {
-				w := a.ensureWindow(shell.Update)
-				a.show(w)
+			if u := a.session.PollUpdate(); u != nil {
+				w := a.byLabel(shell.Update)
+				if u.Present {
+					w = a.ensureWindow(shell.Update)
+					a.show(w)
+				}
 				if w != nil && w.view != nil {
 					data, _ := json.Marshal(u)
 					w.Emit(w.label, "release", data)

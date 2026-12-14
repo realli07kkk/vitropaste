@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/a-h/templ"
+	"github.com/realli07kkk/vitropaste/internal/core/buildinfo"
 	"github.com/realli07kkk/vitropaste/internal/core/clipboard"
 	"github.com/realli07kkk/vitropaste/internal/core/i18n"
 	"github.com/realli07kkk/vitropaste/internal/core/richtext"
@@ -172,6 +173,7 @@ func (r *Router) render(w http.ResponseWriter, q *http.Request, label shell.Wind
 			}
 		}
 		if label == shell.Preference {
+			s.Build = buildinfo.Current()
 			s.Plugins = r.session.Plugins.Snapshot()
 		}
 		component, err = fn(s, d)

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -38,6 +39,11 @@ func TestMemoryRoutes(t *testing.T) {
 		}{
 			{"GET", "/", 200, "text/html", `class="search-clear"`},
 			{"GET", "/preference", 200, "text/html", `class="shortcut-recorder"`},
+			{"GET", "/preference", 200, "text/html", `data-action="checkUpdate"`},
+			{"GET", "/preference", 200, "text/html", `aria-controls="build-info"`},
+			{"GET", "/preference", 200, "text/html", runtime.Version()},
+			{"GET", "/preference", 200, "text/html", runtime.GOOS + "/" + runtime.GOARCH},
+			{"GET", "/update", 200, "text/html", `data-action="checkUpdate"`},
 			{"GET", "/fragments/plugins", 200, "text/html", `id="pluginFolder"`},
 			{"GET", "/onboarding", 200, "text/html", `class="shortcut-recorder"`},
 			{"GET", "/preview", 200, "text/html", `id="preview"`},
