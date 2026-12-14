@@ -1,6 +1,7 @@
 package windows
 
 import (
+	"image"
 	"math"
 	"testing"
 	"time"
@@ -69,6 +70,46 @@ func TestShadowMaskMetrics(t *testing.T) {
 		}
 		if size < inset*2+4 {
 			t.Fatalf("scale=%v: mask size %v leaves insufficient stretchable center for inset %v", scale, size, inset)
+		}
+	}
+}
+
+func TestShadowExcludesPanelDuringResize(t *testing.T) {
+	// WM_WINDOWPOSCHANGING 先于 WM_SIZE，此时玻璃记录的尺寸仍是旧值。
+	old := shell.Rect{Width: 420, Height: 320}
+	for _, tc := range []struct {
+		scale    float64
+		w, h     int32
+		frame    image.Rectangle
+		cutout   image.Rectangle
+		diameter int
+	}{
+		{1, 966, 595, image.Rect(-28, -22, 994, 633), image.Rect(28, 22, 994, 617), 44},
+		{1.25, 1208, 744, image.Rect(-35, -28, 1243, 792), image.Rect(35, 28, 1243, 772), 55},
+		{1.5, 1449, 893, image.Rect(-42, -33, 1491, 950), image.Rect(42, 33, 1491, 926), 66},
+		{2, 1932, 1190, image.Rect(-56, -44, 1988, 1266), image.Rect(56, 44, 1988, 1234), 88},
+	} {
+		got := windowShadowLayout(shell.Clipboard, old, tc.scale, tc.w, tc.h)
+		if got.frame != tc.frame || got.cutout != tc.cutout || got.diameter != tc.diameter {
+			t.Errorf("scale=%g: shadow frame=%v cutout=%v diameter=%d, want %v %v %d",
+				tc.scale, got.frame, got.cutout, got.diameter, tc.frame, tc.cutout, tc.diameter)
+		}
+	}
+}
+
+func TestShadowTracksFloatingGlass(t *testing.T) {
+	r := shell.Rect{X: 4.5, Y: 6.25, Width: 199.75, Height: 83.75}
+	for _, label := range []shell.WindowLabel{shell.Preview, shell.ContextMenu, shell.ContextSubmenu} {
+		got := windowShadowLayout(label, r, 1.25, 300, 438)
+		if got.frame != image.Rect(-25, -18, 325, 471) || got.cutout != image.Rect(30, 25, 281, 131) || got.diameter != 35 {
+			t.Errorf("%s: fractional glass cutout = %+v", label, got)
+		}
+		// 同一个 HWND 内浮层可能只变位置、不改宿主尺寸。
+		moved := r
+		moved.X += 8
+		next := windowShadowLayout(label, moved, 1.25, 300, 438)
+		if next.frame != got.frame || next.cutout != got.cutout.Add(image.Pt(10, 0)) {
+			t.Errorf("%s: stale cutout after moving glass: %+v", label, next)
 		}
 	}
 }

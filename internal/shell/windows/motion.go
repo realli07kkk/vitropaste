@@ -1,6 +1,7 @@
 package windows
 
 import (
+	"image"
 	"math"
 	"time"
 
@@ -16,6 +17,28 @@ func windowShadowPadding(label shell.WindowLabel) shadowPadding {
 		return shadowPadding{left: 20, top: 14, right: 20, bottom: 26}
 	}
 	return shadowPadding{left: 28, top: 22, right: 28, bottom: 38}
+}
+
+// frame 相对主窗口，cutout 相对伴随阴影窗，均为物理像素。
+type shadowLayout struct {
+	frame, cutout image.Rectangle
+	diameter      int
+}
+
+func windowShadowLayout(label shell.WindowLabel, r shell.Rect, scale float64, width, height int32) shadowLayout {
+	pad := windowShadowPadding(label)
+	px := func(v float64) int { return int(math.Round(v * scale)) }
+	frame := image.Rect(-px(pad.left), -px(pad.top), int(width)+px(pad.right), int(height)+px(pad.bottom))
+	// 缩放时使用原生窗口即将生效的尺寸，避免上一帧的玻璃尺寸留下暗边。
+	glass := image.Rect(0, 0, int(width), int(height))
+	diameter := px(2 * shell.PanelRadius)
+	if label.FitsContent() {
+		// 浮层只覆盖宿主的一部分。按两端向外取整，包含亚像素边缘。
+		glass = image.Rect(int(math.Floor(r.X*scale)), int(math.Floor(r.Y*scale)),
+			int(math.Ceil((r.X+r.Width)*scale)), int(math.Ceil((r.Y+r.Height)*scale)))
+		diameter = px(2 * shell.PreviewRadius)
+	}
+	return shadowLayout{frame: frame, cutout: glass.Sub(frame.Min), diameter: min(diameter, glass.Dx(), glass.Dy())}
 }
 
 type cubicBezier struct {

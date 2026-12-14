@@ -45,9 +45,10 @@ type shadowState struct {
 	visible    bool
 	x, y, w, h int32
 	zAfter     win32.HWND
-	rootW      int32
-	rootH      int32
+	layout     shadowLayout
 }
+
+const shadowWindowStyle = win32.WS_EX_NOREDIRECTIONBITMAP | win32.WS_EX_LAYERED | win32.WS_EX_TRANSPARENT | win32.WS_EX_NOACTIVATE | win32.WS_EX_TOOLWINDOW
 
 type captureRequest struct {
 	seq    uint64
@@ -293,7 +294,7 @@ func (a *app) createWindow(spec shell.WindowSpec) (*window, error) {
 	var sh win32.HWND
 	if a.shadowClass != nil {
 		pad := windowShadowPadding(label)
-		sex := win32.WS_EX_NOREDIRECTIONBITMAP | win32.WS_EX_LAYERED | win32.WS_EX_TRANSPARENT | win32.WS_EX_NOACTIVATE | win32.WS_EX_TOOLWINDOW
+		sex := shadowWindowStyle
 		if !spec.Focusable {
 			sex |= win32.WS_EX_TOPMOST
 		}
@@ -541,13 +542,6 @@ func (w *window) scale() float64 {
 	}
 	return w.refreshDPI()
 }
-func (w *window) shadowPx(scale float64) (left, top, right, bottom int32) {
-	pad := windowShadowPadding(w.label)
-	return int32(math.Round(pad.left * scale)),
-		int32(math.Round(pad.top * scale)),
-		int32(math.Round(pad.right * scale)),
-		int32(math.Round(pad.bottom * scale))
-}
 func (w *window) hitClient(x, y float64) bool {
 	return hitRect(w.rect, w.label.FitsContent(), x, y)
 }
@@ -557,26 +551,56 @@ func shadowWndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) win
 	}
 	return win32.DefWindowProc(h, m, wp, lp)
 }
+
+// 在伴随窗口裁掉两层投影模糊后的内部区域，防止主窗的 HostBackdrop 再采样到自身阴影。
+func (l shadowLayout) clip(hwnd win32.HWND) bool {
+	r, d := l.cutout, int32(l.diameter)
+	hole := win32.CreateRoundRectRgn(int32(r.Min.X), int32(r.Min.Y), int32(r.Max.X), int32(r.Max.Y), d, d)
+	if hole == 0 {
+		return false
+	}
+	defer win32.DeleteObject(hole)
+	outer := win32.CreateRectRgn(0, 0, int32(l.frame.Dx()), int32(l.frame.Dy()))
+	if outer == 0 {
+		return false
+	}
+	// SetWindowRgn 成功后区域归系统所有，只有失败时才由本端释放。
+	if win32.CombineRgn(outer, outer, hole, win32.RGN_DIFF) == win32.RGN_ERROR ||
+		win32.SetWindowRgn(hwnd, outer, 1) == 0 {
+		win32.DeleteObject(outer)
+		return false
+	}
+	return true
+}
+
+func (w *window) hideShadow() {
+	if w.shadow.visible {
+		win32.ShowWindow(w.shadowHwnd, win32.SW_HIDE)
+		w.shadow.visible = false
+	}
+}
+
 func (w *window) syncShadowRect(left, top, right, bottom int32, visible, restack bool) {
 	if w.shadowHwnd == 0 || w.scene == nil || w.scene.shadowRoot == nil {
 		return
 	}
-	if !visible || !w.rect.Valid() {
-		if w.shadow.visible {
-			win32.ShowWindow(w.shadowHwnd, win32.SW_HIDE)
-			w.shadow.visible = false
-		}
+	if !visible || !w.rect.Valid() || right <= left || bottom <= top {
+		w.hideShadow()
 		return
 	}
-	pl, pt, pr, pb := w.shadowPx(w.scale())
-	sx := left - pl
-	sy := top - pt
-	sw := max(1, (right-left)+pl+pr)
-	sh := max(1, (bottom-top)+pt+pb)
-	sizeChanged := w.shadow.rootW != sw || w.shadow.rootH != sh
-	if sizeChanged {
-		w.setSize(w.shadowRoot, winrt.Vector2{X: float32(sw), Y: float32(sh)})
-		w.shadow.rootW, w.shadow.rootH = sw, sh
+	layout := windowShadowLayout(w.label, w.rect, w.scale(), right-left, bottom-top)
+	sx, sy := left+int32(layout.frame.Min.X), top+int32(layout.frame.Min.Y)
+	sw, sh := int32(layout.frame.Dx()), int32(layout.frame.Dy())
+	if w.shadow.layout != layout {
+		if !layout.clip(w.shadowHwnd) {
+			w.hideShadow()
+			slog.Warn("companion shadow clip failed", "window", w.label)
+			return
+		}
+		if w.shadow.layout.frame.Size() != layout.frame.Size() {
+			w.setSize(w.shadowRoot, winrt.Vector2{X: float32(sw), Y: float32(sh)})
+		}
+		w.shadow.layout = layout
 	}
 	flags := win32.SWP_NOACTIVATE
 	if !w.shadow.visible {
@@ -595,6 +619,7 @@ func (w *window) syncShadowRect(left, top, right, bottom int32, visible, restack
 		return
 	}
 	if ok, _ := win32.SetWindowPos(w.shadowHwnd, w.hwnd, sx, sy, sw, sh, flags); ok == 0 {
+		w.hideShadow()
 		return
 	}
 	w.shadow.visible = true
@@ -710,8 +735,8 @@ func (w *window) moveWithShadow(nx, ny int32) {
 		win32.SetWindowPos(w.hwnd, 0, nx, ny, 0, 0, win32.SWP_NOSIZE|win32.SWP_NOZORDER|win32.SWP_NOACTIVATE)
 		return
 	}
-	pl, pt, _, _ := w.shadowPx(w.scale())
-	sx, sy := nx-pl, ny-pt
+	offset := w.shadow.layout.frame.Min
+	sx, sy := nx+int32(offset.X), ny+int32(offset.Y)
 	oldScale := w.scale()
 	if hdwp, _ := win32.BeginDeferWindowPos(2); hdwp != 0 {
 		hdwp, _ = win32.DeferWindowPos(hdwp, w.hwnd, 0, nx, ny, 0, 0, win32.SWP_NOSIZE|win32.SWP_NOZORDER|win32.SWP_NOACTIVATE)

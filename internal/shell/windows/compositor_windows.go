@@ -214,8 +214,9 @@ func newScene(c *winrt.ICompositor, hwnd, shadowHwnd win32.HWND, label shell.Win
 				surface := qi[winrt.ICompositionSurface](vs, &winrt.IID_ICompositionSurface)
 				sb := create[winrt.ICompositionSurfaceBrush]("CreateSurfaceBrushWithSurface", c.Vtbl().CreateSurfaceBrushWithSurface, c, ptr(surface))
 				surfaceBrush := qi[winrt.ICompositionBrush](sb, &winrt.IID_ICompositionBrush)
-				// 优先用九宫格包装固定小尺寸圆角蒙版，缩放窗口时 0 次离屏重建纹理。
+				// 源蒙版保持实心以生成连续的边缘投影，中心在模糊后由伴随窗裁掉。
 				if err := checked(func() {
+					check("Put_Stretch mask", int32(syscallCall2(sb.Vtbl().Put_Stretch, ptr(sb), uintptr(winrt.CompositionStretch_Fill))))
 					ng := create[winrt.ICompositionNineGridBrush]("CreateNineGridBrush mask", c2.Vtbl().CreateNineGridBrush, c2)
 					check("Put_IsCenterHollow mask", int32(syscallCall2(ng.Vtbl().Put_IsCenterHollow, ptr(ng), 0)))
 					check("Put_Source mask", int32(syscallCall2(ng.Vtbl().Put_Source, ptr(ng), ptr(surfaceBrush))))

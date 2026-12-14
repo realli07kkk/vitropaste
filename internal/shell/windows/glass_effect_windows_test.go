@@ -14,6 +14,50 @@ import (
 	"github.com/zzl/go-winrtapi/winrt"
 )
 
+// 只读回隐藏测试窗的实际区域，验证 GDI 差集的方向、圆角和重复设置。
+func TestShadowWindowRegion(t *testing.T) {
+	if os.Getenv("VITROPASTE_NATIVE_TEST") != "1" {
+		t.Skip("需要 Windows 桌面会话和 VITROPASTE_NATIVE_TEST=1")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	inst, _ := win32.GetModuleHandle(nil)
+	hwnd, err := win32.CreateWindowEx(shadowWindowStyle, win32.StrToPwstr("STATIC"), nil,
+		win32.WS_POPUP, 0, 0, 1022, 655, 0, 0, inst, nil)
+	if hwnd == 0 {
+		t.Fatalf("create shadow window: %v", err)
+	}
+	defer win32.DestroyWindow(hwnd)
+	region := win32.CreateRectRgn(0, 0, 0, 0)
+	if region == 0 {
+		t.Fatal("create test region")
+	}
+	defer win32.DeleteObject(region)
+	for _, layout := range []shadowLayout{
+		windowShadowLayout(shell.Clipboard, shell.Rect{Width: 966, Height: 595}, 1, 966, 595),
+		windowShadowLayout(shell.ContextMenu, shell.Rect{X: 4, Y: 6, Width: 160, Height: 72}, 1.25, 300, 438),
+	} {
+		if !layout.clip(hwnd) || win32.GetWindowRgn(hwnd, region) != win32.COMPLEXREGION {
+			t.Fatalf("missing outer shadow region: %+v", layout)
+		}
+		r := layout.cutout
+		cx, cy := (r.Min.X+r.Max.X)/2, (r.Min.Y+r.Max.Y)/2
+		for _, p := range []struct {
+			x, y    int
+			visible bool
+		}{
+			{cx, cy, false}, {r.Min.X, cy, false}, {cx, r.Min.Y, false},
+			{r.Max.X - 1, cy, false}, {cx, r.Max.Y - 1, false},
+			{r.Min.X, r.Min.Y, true}, {cx, r.Min.Y - 1, true},
+			{r.Max.X, cy, true}, {cx, r.Max.Y, true},
+		} {
+			if got := win32.PtInRegion(region, int32(p.x), int32(p.y)) != 0; got != p.visible {
+				t.Errorf("shadow visible at (%d,%d) = %v, want %v (glass %v)", p.x, p.y, got, p.visible, r)
+			}
+		}
+	}
+}
+
 // 用真实效果工厂验证参数。固定颜色作为输入即可复现 E_INVALIDARG，无需读取用户桌面。
 func TestGlassEffectFactory(t *testing.T) {
 	if os.Getenv("VITROPASTE_NATIVE_TEST") != "1" {
