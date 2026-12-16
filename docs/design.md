@@ -4,7 +4,7 @@
 
 关联代码入口：
 - 窗口半径与规格：`internal/shell/shell.go`
-- 原生玻璃着色与合成：`internal/shell/darwin/app_darwin.go`、`internal/shell/darwin/glass_darwin.go`、`internal/shell/windows/compositor_windows.go`、`internal/shell/windows/glass_effect_windows.go`、`internal/shell/windows/animation_windows.go`、`internal/shell/windows/motion.go`
+- 原生玻璃着色与合成：`internal/shell/darwin/app_darwin.go`、`internal/shell/darwin/glass_darwin.go`、`internal/shell/windows/backdrop.go`、`internal/shell/windows/compositor_windows.go`、`internal/shell/windows/glass_effect_windows.go`、`internal/shell/windows/animation_windows.go`、`internal/shell/windows/motion.go`
 - 窗口定位、外部收起与非激活导航：`internal/shell/darwin/position_darwin.go`、`internal/shell/darwin/outside_darwin.go`、`internal/shell/windows/position_windows.go`、`internal/shell/windows/navigation_windows.go`
 - 页面结构、卡片派生与安全预览：`internal/ui/pages/screens.templ`、`internal/ui/pages/model.go`、`internal/ui/router.go`、`internal/ui/card.go`、`internal/ui/link_preview.go`、`internal/core/richtext/render.go`
 - 样式与交互：`internal/ui/assets/glass.css`、`internal/ui/assets/app.js`
@@ -80,11 +80,15 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
   - 磨砂玻璃（`frosted`）沿用旧版 Regular，浅色为 sRGB(0.96, 0.97, 0.99, 0.06)，深色保持 `nil`，保留原有 CSS 底雾。旧系统或原生玻璃创建失败时使用 `NSVisualEffectView`（`material = 13` HUDWindow、`blendingMode = 0` behindWindow、`state = 1` active），不显示不可用的样式控件，不覆盖已保存偏好。
   - 原生层分别检测私有选择器。标准玻璃用 `set_subduedState:` 抑制聚焦增亮，其他两种样式恢复 0。通透或有着色的标准玻璃用 `_setForceMainAppearance:` 保持非激活面板的着色。停用时只撤回本应用设置的覆盖。接口缺失时沿用系统外观。
   - `WKWebView` 关闭背景绘制（`drawsBackground = false`）并使用 `nonPersistentDataStore`；外观随偏好同步为 `NSAppearanceNameAqua`、`NSAppearanceNameDarkAqua` 或系统默认（`nil`）。
-- **Windows**（`glass_effect_windows.go`、`compositor_windows.go`、`webview_windows.go`）：
-  - 使用 `Windows.UI.Composition` 采样窗后内容。`vibrancy` 模式使用 `GaussianBlur(18 × DPI，限幅 16~44px)`、饱和度（浅色 1.85 / 深色 1.75）和预乘 Alpha 的 `ColorMatrix`（浅色斜率 `0.48`、偏置 `0.41/0.42/0.435` 为纯白背景预留顶部余量；深色红通道 `0.46×背景 + 0.04`）。浅色 6% / 深色 12% 的着色由独立子视觉绘制，与背景共用圆角裁切。透明 WebView2 在两者之上绘制文字和控件。
-  - 完整效果创建或绑定失败时，`blur` 模式单独模糊宿主背景，并使用浅色 50% / 深色 62% 的着色维持可读性。RDP、系统关闭透明、宿主采样不可用或基础模糊也失败时，`solid` 模式使用不透明冷银灰（`0xf2eae6ff`）或炭灰（`0x2b2421ff`）。窗口显示时复查会话策略，系统设置、合成器、DPI 或主题变化时更新材质。日志 `window backdrop` 记录窗口标签与选用模式。
-  - 系统允许采样但意外降级时，重显窗口才尝试恢复。每次至少间隔 30 秒，同一环境最多重试 3 次。环境变化或恢复完整材质后重置次数。日志包含笔刷绑定模式、策略、主题、缩放和重试次数，画面效果仍需真机验证。
-  - 实验开关 `VITROPASTE_EDGE_OPTICS=1` 仅对主面板的 `vibrancy` 生效，默认关闭。在着色层下用两个中空九宫格复用同一背景笔刷，外侧 3 DIP 的目标缩放为 1.08，向内到 8 DIP 为 1.02，中心及 WebView 保持不变。边缘创建或绑定异常时独立停用。启用前需在 100%、125%、150%、200% 缩放验证接缝、可读性与跨屏拖动，拖动帧耗时 P95 增幅目标不超过 10%。
+- **Windows**（`backdrop.go`、`glass_effect_windows.go`、`compositor_windows.go`、`webview_windows.go`）
+  - 原生层用 `Windows.UI.Composition` 采样窗后内容。完整模式 `vibrancy` 依次应用高斯模糊、饱和度与预乘 Alpha 的 `ColorMatrix`，每通道输出为斜率乘以输入再加对应的 RGB 偏置，输出 Alpha 固定为 1。独立着色层与背景共用圆角裁切。透明 WebView2 在上方绘制文字和控件。
+  - 标准玻璃（`regular`，默认）使用模糊 σ `13 × DPI`（限幅 11–34），饱和度 1.45。浅色矩阵斜率 0.40、偏置 0.49/0.50/0.51，着色 RGB(245,247,252)。深色矩阵斜率 0.30、偏置 0.038/0.04/0.05，着色 RGB(18,18,20)。
+  - 通透玻璃（`clear`）使用模糊 σ `4 × DPI`（限幅 3–12），饱和度 1.10。浅色矩阵斜率 0.48、各通道偏置 0.43，着色纯白。深色斜率 0.36、各通道偏置 0.03，着色纯黑。
+  - 磨砂玻璃（`frosted`）保留原版模糊 σ `18 × DPI`（限幅 16–44）、浅色 1.85 / 深色 1.75 的饱和度和固定着色。浅色斜率 0.48、偏置 0.41/0.42/0.435，着色 RGB(247,250,254) 约 6%。深色斜率 0.46、偏置 0.04/0.045/0.06，着色 RGB(27,29,36) 约 12%。
+  - 两端共用样式与独立滑块配置。Windows 将 0–100 线性映射为 0–30% 的额外着色 Alpha（取整到 8 位），标准默认 20，通透默认 65。拖动只更新偏好窗口的颜色笔刷，提交后同步所有原生窗口，包括隐藏或已释放 WebView 的窗口。保存失败或预览中途关闭时恢复已保存值。切换样式无需重建窗口。
+  - 完整效果绑定失败时，`blur` 保留原版强模糊和浅色 50% / 深色 62% 的固定着色。RDP、系统关闭透明、宿主采样不可用或基础模糊也失败时，`solid` 使用不透明冷银灰（`0xf2eae6ff`）或炭灰（`0x2b2421ff`）。仅在 `vibrancy` 下回报实际 `glassStyle`，其余模式回报空样式并按 `liveBackdrop` 区分基础模糊和实色。降级时隐藏调节控件，保留用户设置，恢复后重新应用。
+  - 显示窗口时复查会话策略，系统设置、合成器、DPI、样式或主题变化时更新材质。系统允许采样但意外降级时，重显窗口才尝试恢复。每次至少间隔 30 秒，同一环境最多重试 3 次。环境变化或恢复完整材质后重置次数。日志 `window backdrop` 包含窗口、绑定模式 `mode`、所选样式 `style`、策略、主题、缩放和重试次数，画面效果仍需真机验证。
+  - 实验开关 `VITROPASTE_EDGE_OPTICS=1` 仅对主面板 `vibrancy` 下的标准和通透生效，默认关闭。在着色层下用两个中空九宫格复用同一背景笔刷，外侧 3 DIP 的目标缩放为 1.08，向内到 8 DIP 为 1.02，中心及 WebView 保持不变。边缘创建或绑定异常时独立停用。启用前需在 100%、125%、150%、200% 缩放验证接缝、可读性与跨屏拖动，拖动帧耗时 P95 增幅目标不超过 10%。
   - 独立穿透的伴随窗用双层 `DropShadow` 绘制外阴影。主窗口环境影模糊半径为 `26 × DPI`、垂直偏移为 `+8 × DPI`，接触影为 `6/+1.5`，`FitsContent` 浮窗分别为 `18/+5` 与 `4/+1`。阴影透明度随深浅色同步切换。实心圆角蒙版使用固定小尺寸 `ICompositionVisualSurface`，源笔刷显式设置 `Stretch = Fill`，经 `ICompositionNineGridBrush` 拉伸。仅在物理圆角半径变化时刷新纹理，不可用时回退全尺寸或内缩阴影。
   - 两层投影模糊后，伴随窗通过 `SetWindowRgn` 从外框中扣除玻璃圆角区域，防止自身投影进入实时背景。普通窗口按目标窗口尺寸扣除，浮窗按实际内容位置与尺寸扣除，均使用物理像素。仅平移时复用裁切区域。裁切失败时隐藏伴随窗，主窗口的玻璃和输入区域保持不变。
   - Windows 在窗口创建时禁用 DWM 默认过渡（`DWMWA_TRANSITIONS_FORCEDISABLED`），预置暗色框架属性（`DWMWA_USE_IMMERSIVE_DARK_MODE`）。显示时复查系统动画开关（`SPI_GETCLIENTAREAANIMATION`）和远程会话状态，禁用动效时直接设置终态。
@@ -98,10 +102,11 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 - **面板底雾（`--panel`）**：
   - **macOS 标准与通透**仅在原生层通过 `glassStyle` 确认实际样式后启用，对应 `data-glass-style="regular"` 或 `"clear"`。浅色只保留 8% 黑色底层给选中行与搜索框留出亮度差，深色外壳完全透明。白底回归测试中，所有样式的未选中区域 RGB 均值应在 225–240 之间，选中后至少提高 6。
   - **macOS 磨砂、HUD 及尚未确认样式时**，浅色使用左上 `12%` 白色径向高光与中性银灰渐变（`rgb(188 196 206 / 32%)` → `rgb(176 184 196 / 30%)`）。深色叠加 `7%` 微亮径向与 `32% → 40%` 暗雾。
-  - **Windows（`:root[data-platform="windows"]`）**：原生层确认已绑定实时笔刷后，浅色面板使用左上 `14%` 高光与 `8%` 白 → `10%` 冷雾，避免白底网页过曝同时保留窗后色彩透出。实色回退层使用 `46%` 高光与 `24% → 16%` 白雾。深色使用 `26% → 34%` 暗雾，实时玻璃的高光为 `4%`，实色回退为 `10%`。
+  - **Windows 标准与通透**仅在原生层确认 `data-live-backdrop="true"` 且回报对应 `data-glass-style` 后启用。标准浅色仅叠加 2% 白色，通透浅色与两款深色外壳均透明。在模拟原生白底输出的回归测试中，三款玻璃的面板 RGB 均值均为 225–240，选中行中部至少提高 6。
+  - **Windows 磨砂与回退**。磨砂和基础模糊的浅色面板使用左上 `14%` 高光与 `8%` 白 → `10%` 冷雾，避免白底网页过曝同时保留窗后色彩透出。实色回退层使用 `46%` 高光与 `24% → 16%` 白雾。深色使用 `26% → 34%` 暗雾，实时玻璃的高光为 `4%`，实色回退为 `10%`。
 - **选中行玻璃层（`--row-selected`）**：
-  - 浅色 macOS 标准与通透为 `44% → 32%`（悬停 `10%`），磨砂为 `54% → 32%`（悬停 `12%`）。Windows 实时玻璃使用 `50% → 28%`（普通悬停 `18%`），冷银实色底上的选中行使用 `92% → 78%`。
-  - 深色 macOS 标准与通透为 `12% → 7%`（悬停 `4%`），磨砂为 `15.5% → 9.5%`（悬停 `5.5%`）。Windows 实时玻璃为 `8% → 5%`，普通悬停为 `2.5%`，实色回退为 `17% → 10%`。
+  - 浅色 macOS 标准与通透为 `44% → 32%`（悬停 `10%`），磨砂为 `54% → 32%`（悬停 `12%`）。Windows 标准与通透为 `44% → 32%`（悬停 `12%`），磨砂和基础模糊使用 `50% → 28%`（普通悬停 `18%`），冷银实色底上的选中行使用 `92% → 78%`。
+  - 深色 macOS 标准与通透为 `12% → 7%`（悬停 `4%`），磨砂为 `15.5% → 9.5%`（悬停 `5.5%`）。Windows 标准与通透为 `12% → 7%`（悬停 `4%`），磨砂和基础模糊为 `8% → 5%`，普通悬停为 `2.5%`，实色回退为 `17% → 10%`。
 - **文本与信息层级阶梯**：
   - 浅色（macOS）：`--ink` `88%` > `--source-ink` `72%` > `--timestamp` `62%` > `--muted` `50%` > `--muted-soft` `38%`（均为黑色不透明度）；Windows 端为补偿透明合成下的灰度抗锯齿分别上调至 `90% / 78% / 66% / 58% / 50%`，并将正文与次级文本字重统一为 `400`、标题强调为 `600`，避免 `Segoe UI Variable` 可变字重与微软雅黑粗细割裂。
   - 深色（macOS）：`--ink` `92%` > `--source-ink` `80%` > `--timestamp` `68%` > `--muted` `54%` > `--muted-soft` `38%`（均为白色不透明度）；Windows 端分别微调至 `93% / 82% / 70% / 58% / 46%`。
@@ -110,7 +115,7 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 - **次级浮层与独立窗口底面**：
   - `--island` 用于浮层、菜单、弹窗与折叠组（浅色 `90% → 84%` 亮磨砂，深色 `74% → 64%` 暗磨砂）；
   - `--chrome-top` / `--chrome-bottom` 仅用于独立次级窗口（`.dialog-page`）的 `header` / `footer`（分别配合 `blur(22px)` / `blur(20px)`），主面板 `.toolbar` 保持完全透明底面。
-- **镜面边缘** 在 macOS 标准和通透模式由系统绘制，保留透明的 1px 边框占位，关闭 CSS 壳体高光。选中行的顶部内高光为浅色 44%、深色 16%。磨砂、HUD 和 Windows 由窗口外框的 `1px` `--outer-edge` 与 `main::after`（`z-index: 4`）的 `1px` 镂空渐变 `--shell-rim` 勾勒。卡片和选中行通过 `::before` 镂空 `--rim` 勾勒。macOS 磨砂及 HUD 的浅色选中行使用 72% 顶部内高光、20% 强调色细边和 10% 冷灰投影。Windows 实时浅色顶部内高光为 76%，镜面边缘从 88% 过渡到中段 30% 并补强 12% 冷灰底边，外框与壳体镜面边分别使用 16% 与 11% 冷灰反差以在纯白背景上保持轮廓，实色回退保留 96% 的顶部高光。
+- **镜面边缘** 在 macOS 标准和通透模式由系统绘制，保留透明的 1px 边框占位，关闭 CSS 壳体高光。选中行的顶部内高光为浅色 44%、深色 16%。磨砂、HUD 和 Windows 由窗口外框的 `1px` `--outer-edge` 与 `main::after`（`z-index: 4`）的 `1px` 镂空渐变 `--shell-rim` 勾勒。卡片和选中行通过 `::before` 镂空 `--rim` 勾勒。macOS 磨砂及 HUD 的浅色选中行使用 72% 顶部内高光、20% 强调色细边和 10% 冷灰投影。Windows 标准和通透的选中行顶部内高光为浅色 54%、深色 16%，通透的壳体镜面高光比标准更亮。Windows 磨砂与基础模糊的浅色顶部内高光为 76%，镜面边缘从 88% 过渡到中段 30% 并补强 12% 冷灰底边，外框与壳体镜面边分别使用 16% 与 11% 冷灰反差以在纯白背景上保持轮廓，实色回退保留 96% 的顶部高光。
 
 ### 3.3 语义色
 - 主强调色 `--accent`：浅色 `#007AFF` / 深色 `#0A84FF`（焦点环、选中态微光、置顶态、菜单高亮、分组激活、暂停态）。

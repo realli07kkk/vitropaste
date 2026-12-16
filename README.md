@@ -7,7 +7,7 @@ VitroPaste 1.0.0 是一款本地剪贴板管理器，支持 macOS 和 Windows。
 ## 安装与使用
 
 - **macOS 13 及以上**。将 DMG 中的 VitroPaste 拖到“应用程序”。通用二进制同时包含 Apple Silicon 和 Intel 架构。从「偏好设置 → 粘贴权限」检查授权。尚未获准时会打开系统设置，在「隐私与安全性」的「设备控制和数据访问」或「辅助功能」列表中启用应用。
-- **macOS 26 及以上**。在「偏好设置 → 外观与启动 → 玻璃样式」切换标准玻璃、通透玻璃或磨砂玻璃。默认使用标准玻璃。通透玻璃保留更多窗后细节，磨砂玻璃沿用原版底色。标准与通透各自记住着色强度，拖动滑块可在偏好窗口预览，松开后应用到所有窗口。较早系统沿用磨砂效果。
+- **macOS 26 及以上、支持实时玻璃的 Windows 11**。在「偏好设置 → 外观与启动 → 玻璃样式」切换标准玻璃、通透玻璃或磨砂玻璃。默认使用标准玻璃。通透玻璃保留更多窗后细节，磨砂玻璃沿用原版底色。标准与通透各自记住着色强度，拖动滑块可在偏好窗口预览，松开后应用到所有窗口。较早的 macOS 沿用磨砂效果。Windows 在远程桌面、关闭系统透明效果或显卡无法提供完整效果时会显示当前可用的基础模糊或不透明背景，恢复后沿用已保存的玻璃设置。
 - **Windows**。运行匹配处理器架构的安装器。应用安装在当前用户目录，附带同架构的 WebView2Loader.dll，需要已安装 Microsoft Edge WebView2 Runtime。[微软运行时说明](https://developer.microsoft.com/microsoft-edge/webview2/)
 - 新安装默认每天自动检查一次正式版，升级时保留已保存的更新偏好。点击「偏好设置 → 检查更新」可立即查询 [GitHub Releases](https://github.com/realli07kkk/vitropaste/releases)，查看最新版本和发布说明，也可调整频率、关闭自动检查或启用 Beta、Nightly。跳过某个版本后，手动检查仍可查看它。
 - 点击「偏好设置 → 收集日志」，将最近 14 天内仍保留的运行日志打包为 `VitroPaste-Logs-*.zip` 并保存到桌面。应用只在本机打包，不会自动上传，也不会附带剪贴板数据库、图片或配置文件。日志中可能包含本机路径，分享前请先检查。
@@ -83,7 +83,7 @@ CGO_ENABLED=0 go test -run '^$' -bench BenchmarkSearch50k ./internal/storage
 
 已安装 `playwright-cli` 与 Chrome 的开发机可运行 `VITROPASTE_UI_TEST=1 CGO_ENABLED=0 go test -count=1 ./internal/ui -run TestBrowserHistory`。该测试使用临时库和模拟消息桥，设置 `VITROPASTE_UI_ARTIFACTS` 可以保存模拟背景下的布局截图。
 
-Windows 玻璃复测先观察日志中的 `window backdrop`、`window=clipboard` 与 `mode`。完整模式为 `vibrancy`，基础模糊为 `blur`，实色为 `solid`。退出托盘应用后，仅给测试进程设置 `VITROPASTE_EDGE_OPTICS=1` 可对照实验折射，恢复默认时移除变量后重新启动。该实验只作用于完整模式的主面板。
+Windows 玻璃复测先观察日志中的 `window backdrop`、`window=clipboard`、`style` 和 `mode`。`style` 对应所选的 `regular`、`clear` 或 `frosted`。仅完整模式 `vibrancy` 支持切换和预览，`blur` 是基础模糊，`solid` 是实色回退。退出托盘应用后，仅给测试进程设置 `VITROPASTE_EDGE_OPTICS=1` 可对照实验折射，恢复默认时移除变量后重新启动。该实验只作用于完整模式下使用标准或通透玻璃的主面板。
 
 ## 自定义插件
 

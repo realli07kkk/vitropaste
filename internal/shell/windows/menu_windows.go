@@ -5,6 +5,7 @@ package windows
 import (
 	"encoding/json"
 	"github.com/realli07kkk/vitropaste/internal/core/i18n"
+	"github.com/realli07kkk/vitropaste/internal/core/settings"
 	native "github.com/realli07kkk/vitropaste/internal/platform/windows"
 	"github.com/realli07kkk/vitropaste/internal/plugins"
 	"github.com/realli07kkk/vitropaste/internal/shell"
@@ -33,10 +34,8 @@ func (a *app) installSystem() error {
 	a.startClipboardWorker()
 	h := a.clipboard.hwnd
 	cfg := a.session.Settings()
-	if cfg.Appearance.Theme != "auto" {
-		d := cfg.Appearance.Theme == "dark"
-		a.dark = &d
-	}
+	a.configureAppearance(cfg.Appearance)
+	a.clipboard.appearance()
 	if ok, err := win32.AddClipboardFormatListener(h); ok == 0 {
 		return err
 	}
@@ -342,17 +341,24 @@ func (a *app) setShortcutRecording(active bool, notify *window) {
 	}
 	a.syncHotkeys(notify)
 }
-func (a *app) refreshPreferences(notify *window) {
-	cfg := a.session.Settings()
-	a.dark = systemDark()
-	if cfg.Appearance.Theme != "auto" {
-		d := cfg.Appearance.Theme == "dark"
+func (a *app) configureAppearance(appearance settings.Appearance) {
+	a.appearance = appearance
+	if appearance.Theme == "auto" {
+		a.dark = systemDark()
+	} else {
+		d := appearance.Theme == "dark"
 		a.dark = &d
 	}
+}
+
+func (a *app) refreshPreferences(notify *window) {
+	cfg := a.session.Settings()
+	a.configureAppearance(cfg.Appearance)
+	data, _ := json.Marshal(cfg)
 	for _, w := range a.windows {
-		if w.view != nil {
-			w.appearance()
-			data, _ := json.Marshal(cfg)
+		// 轻量模式可能只回收了 WebView，保留的原生窗口仍需同步材质。
+		w.appearance()
+		if w.view != nil && w.ready {
 			w.Emit(w.label, "preferencesChanged", data)
 		}
 	}

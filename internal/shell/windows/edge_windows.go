@@ -12,6 +12,7 @@ import (
 // 两层中空九宫格复用完整背景笔刷。它们处在着色层下面，
 // 与主背景共用圆角裁切，不会重新采样文字或在中心重复着色。
 type glassEdges struct {
+	bound        bool
 	brushes      [2]*winrt.ICompositionNineGridBrush
 	visuals      [2]*winrt.IVisual
 	inset, scale func(*winrt.ICompositionNineGridBrush, float32) int32
@@ -48,6 +49,11 @@ func (s *scene) updateEdges(source *winrt.ICompositionBrush, dpi float32) {
 	if e == nil {
 		return
 	}
+	// 切回磨砂时解除旧笔刷绑定，拖动结束也不能重新显示旧边缘。
+	if s.look.style == "frosted" {
+		source = nil
+	}
+	e.bound = false
 	for _, v := range e.visuals {
 		v.Put_IsVisible(false)
 	}
@@ -64,7 +70,8 @@ func (s *scene) updateEdges(source *winrt.ICompositionBrush, dpi float32) {
 		slog.Warn("edge optics disabled", "window", s.label, "error", err)
 		return
 	}
-	if source != nil && !s.inSizeMove {
+	e.bound = source != nil
+	if e.bound && !s.inSizeMove {
 		for _, v := range e.visuals {
 			v.Put_IsVisible(true)
 		}

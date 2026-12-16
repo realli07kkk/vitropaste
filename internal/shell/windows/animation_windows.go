@@ -510,6 +510,10 @@ func (w *window) hideAnimated(fast bool) {
 }
 
 func (w *window) notifyHiddenState() {
+	// 拖动中途关闭时，页面可能没有发送 change，不能让预览值留到下一次打开。
+	if w.label == shell.Preference && w.look != glassFor(w.app.appearance, w.look.dark) {
+		w.restorePreferences()
+	}
 	if w.cancelImages != nil {
 		w.cancelImages()
 		w.cancelImages = nil

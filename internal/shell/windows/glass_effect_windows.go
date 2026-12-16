@@ -3,6 +3,7 @@
 package windows
 
 import (
+	"log/slog"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -36,12 +37,6 @@ var (
 
 // WinRT Color 按 A、R、G、B 排列，小端低字节为 alpha。
 const (
-	lightTintColor     = uintptr(0xfefaf70f) // rgba(247, 250, 254, 0.06)
-	darkTintColor      = uintptr(0x241d1b1f) // rgba(27, 29, 36, 0.12)
-	lightBlurTintColor = uintptr(0xfefcf980) // 基础模糊用 50% 亮雾保证黑底可读
-	darkBlurTintColor  = uintptr(0x241d1b9e) // 深色基础模糊用 62% 暗雾保证白底可读
-	lightFallbackColor = uintptr(0xf2eae6ff) // rgb(230, 234, 242) 冷银玻璃雾底，避免 96% 纯白压平层次与未模糊文字重影
-	darkFallbackColor  = uintptr(0x2b2421ff) // rgb(33, 36, 43) 炭灰雾底
 	lightAmbientShadow = uintptr(0x00000038) // rgba(0, 0, 0, 0.22)
 	darkAmbientShadow  = uintptr(0x00000058) // rgba(0, 0, 0, 0.35)
 	lightContactShadow = uintptr(0x00000022) // rgba(0, 0, 0, 0.13)
@@ -190,7 +185,7 @@ func factory[T any](class string, iid *syscall.GUID) *T {
 	com.GetContext().GetCurrentScope().Add(unsafe.Pointer(p))
 	return p
 }
-func glassEffect(c *winrt.ICompositor, host *winrt.ICompositionBrush, dpi float32, dark, vibrancy bool) *winrt.ICompositionBrush {
+func glassEffect(c *winrt.ICompositor, host *winrt.ICompositionBrush, params glassParams) *winrt.ICompositionBrush {
 	box := factory[winrt.IPropertyValueStatics]("Windows.Foundation.PropertyValue", &winrt.IID_IPropertyValueStatics)
 	uintValue := func(n uintptr) *win32.IUnknown {
 		v := create[win32.IUnknown]("CreateUInt32", box.Vtbl().CreateUInt32, box, n)
@@ -224,15 +219,11 @@ func glassEffect(c *winrt.ICompositor, host *winrt.ICompositionBrush, dpi float3
 	name := winrt.NewHStr("Backdrop")
 	p := create[winrt.ICompositionEffectSourceParameter]("Create source parameter", param.Vtbl().Create, param, name.Ptr)
 	// 大半径高斯模糊使用 SPEED（0）降采样优化，画质几乎一致但显著降低拖拽和滚动时的 DWM GPU 开销。
-	stage := effect(gaussianBlur, []*win32.IUnknown{floatValue(blurSigma(dpi)), uintValue(0), uintValue(1)}, qi[win32.IUnknown](p, &iidSource))
-	if vibrancy {
-		sat := float32(1.85)
-		if dark {
-			sat = 1.75
-		}
-		stage = effect(saturation, []*win32.IUnknown{floatValue(sat)}, stage)
+	stage := effect(gaussianBlur, []*win32.IUnknown{floatValue(params.sigma), uintValue(0), uintValue(1)}, qi[win32.IUnknown](p, &iidSource))
+	if params.saturation != 0 {
+		stage = effect(saturation, []*win32.IUnknown{floatValue(params.saturation)}, stage)
 		stage = effect(colorMatrix, []*win32.IUnknown{
-			matrixValue(vibrancyMatrix(dark)),
+			matrixValue(params.matrix),
 			uintValue(1), // D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED
 			boolValue(true),
 		}, stage)
@@ -245,11 +236,29 @@ func glassEffect(c *winrt.ICompositor, host *winrt.ICompositionBrush, dpi float3
 	check("SetSourceParameter Backdrop", int32(hr))
 	return qi[winrt.ICompositionBrush](b, &winrt.IID_ICompositionBrush)
 }
-func (s *scene) setTint(dark bool) {
-	changed := s.dark != dark
-	s.dark = dark
+func (s *scene) setGlass(look glassLook) {
+	old := s.look
+	if look == old {
+		return
+	}
+	s.look = look
+	if old.style == look.style && old.dark == look.dark {
+		// 预览与提交只改颜色，不重建效果图，也不覆盖降级时的固定雾色。
+		if s.material != materialVibrancy {
+			return
+		}
+		err := checked(func() { s.paintTint(look.color(s.material)) })
+		if err == nil {
+			return
+		}
+		slog.Warn("glass tint update failed", "window", s.label, "error", err)
+	}
+	s.applyBrush(s.blurDPI, true)
+	if old.style != "" && old.dark == look.dark {
+		return
+	}
+	dark := look.dark
 	setWindowDarkFrame(s.hwnd, dark)
-	s.applyBrush(s.blurDPI, changed)
 	if s.ambientDrop != nil {
 		color := lightAmbientShadow
 		if dark {

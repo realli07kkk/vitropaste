@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/realli07kkk/vitropaste/internal/core/i18n"
+	"github.com/realli07kkk/vitropaste/internal/core/settings"
 	"github.com/realli07kkk/vitropaste/internal/desktop"
 	"github.com/realli07kkk/vitropaste/internal/instance"
 	native "github.com/realli07kkk/vitropaste/internal/platform/windows"
@@ -102,6 +103,7 @@ type app struct {
 	windows       map[win32.HWND]*window
 	hitWindows    atomic.Pointer[[]hitWindow]
 	err           error
+	appearance    settings.Appearance
 	dark          *bool
 	animEnabled   bool
 	session       *desktop.Session
@@ -357,9 +359,7 @@ func (a *app) ensureWindow(label shell.WindowLabel) *window {
 		slog.Error("create window", "window", label, "error", err)
 		return nil
 	}
-	if a.dark != nil {
-		w.setTint(*a.dark)
-	}
+	w.appearance()
 	return w
 }
 
@@ -991,7 +991,7 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 			}
 		} else {
 			// 隐藏期间可能换过会话或修改过主题/透明设置。已有实时笔刷且未标脏时直接复用。
-			if a.dark != nil && w.dark != *a.dark {
+			if a.dark != nil && w.look.dark != *a.dark {
 				w.appearance()
 			}
 			w.refreshBrush(float32(w.scale()), w.brushDirty, true)
@@ -1084,9 +1084,9 @@ func (a *app) wndProc(h win32.HWND, m uint32, wp win32.WPARAM, lp win32.LPARAM) 
 	case win32.WM_SETTINGCHANGE:
 		a.animEnabled = systemAnimationsEnabled()
 		visible := win32.IsWindowVisible(h) != 0
-		if dark := systemDark(); dark != nil && a.session != nil && a.session.Settings().Appearance.Theme == "auto" {
+		if dark := systemDark(); dark != nil && a.appearance.Theme == "auto" {
 			a.dark = dark
-			if w.dark != *dark {
+			if w.look.dark != *dark {
 				if visible {
 					w.appearance()
 				} else {

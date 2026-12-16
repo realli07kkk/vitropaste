@@ -228,7 +228,14 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 			case "quit":
 				win32.PostQuitMessage(0)
 			case "glassTint":
-				w.setTint(m.Dark)
+				// 注册表无法提供主题时再采用页面回报，避免旧页面的异步回调覆盖新设置。
+				if w.app.dark == nil && w.look.dark != m.Dark {
+					w.setGlass(glassFor(w.app.appearance, m.Dark))
+				}
+			case "previewGlassTint":
+				if w.requested {
+					w.setGlass(w.look.preview(w.label, w.material, m.Mode, m.Value))
+				}
 			case "theme":
 				w.app.dark = &m.Dark
 				for _, target := range w.app.windows {
@@ -236,18 +243,18 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 				}
 			case "ready":
 				w.ready = true
+				w.appearance()
+				w.publishBackdrop()
 				if w.requested && !w.hiding {
 					w.sendVisible()
 				} else {
 					w.Emit(w.label, "hidden", nil)
 				}
 				w.app.shortcuts.Notify(w, w.label)
-				w.publishBackdrop()
 				if w.label == shell.Update {
 					v, _ := json.Marshal(w.app.session.UpdateStatus())
 					w.Emit(w.label, "release", v)
 				}
-				w.appearance()
 			case "frameReady":
 				if m.OpenID == w.opening.OpenID {
 					w.trace("frame_ready")
@@ -292,6 +299,9 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 						return
 					}
 					if err != nil {
+						if m.Action == "settings" && w.label == shell.Preference {
+							w.restorePreferences()
+						}
 						w.app.report(w, err)
 						return
 					}
@@ -336,18 +346,29 @@ func (w *window) bind(env *wv2.ICoreWebView2Environment) {
 	check("WebMessageReceived", int32(w.view.Add_WebMessageReceived(messages, &token)))
 }
 func (w *window) publishBackdrop() {
-	if w.view != nil {
+	if w.view != nil && w.ready {
 		live, _ := json.Marshal(w.material == materialVibrancy || w.material == materialBlur)
 		w.Emit(w.label, "liveBackdrop", live)
+		style, _ := json.Marshal(w.look.activeStyle(w.material))
+		w.Emit(w.label, "glassStyle", style)
 	}
 }
 func (w *window) appearance() {
-	if w.view == nil {
-		return
-	}
+	dark := w.look.dark
 	if w.app.dark != nil {
-		w.setTint(*w.app.dark)
-		b, _ := json.Marshal(*w.app.dark)
+		dark = *w.app.dark
+	}
+	w.setGlass(glassFor(w.app.appearance, dark))
+	if w.view != nil && w.ready {
+		b, _ := json.Marshal(w.app.dark)
 		w.Emit(w.label, "appearance", b)
+	}
+}
+
+func (w *window) restorePreferences() {
+	w.appearance()
+	if w.view != nil && w.ready {
+		data, _ := json.Marshal(w.app.session.Settings())
+		w.Emit(w.label, "preferencesChanged", data)
 	}
 }

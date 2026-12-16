@@ -112,14 +112,16 @@
   --row-selected-shadow: inset 0 1px 0 rgb(255 255 255 / 16%), 0 0 0 .5px rgb(255 255 255 / 11%), 0 2px 8px rgb(0 0 0 / 18%);
 }
 /* 通透玻璃会留下更多壁纸细节，提高小字号信息的对比度。 */
-:root[data-platform="darwin"][data-glass-style="clear"] {
+:root[data-platform="darwin"][data-glass-style="clear"],
+:root[data-platform="windows"][data-live-backdrop="true"][data-glass-style="clear"] {
   --source-ink: rgb(0 0 0 / 82%);
   --timestamp: rgb(0 0 0 / 74%);
   --type-ink: rgb(0 0 0 / 68%);
   --hint-ink: rgb(0 0 0 / 66%);
   --muted: rgb(0 0 0 / 64%);
 }
-:root[data-platform="darwin"][data-theme="dark"][data-glass-style="clear"] {
+:root[data-platform="darwin"][data-theme="dark"][data-glass-style="clear"],
+:root[data-platform="windows"][data-theme="dark"][data-live-backdrop="true"][data-glass-style="clear"] {
   --source-ink: rgb(255 255 255 / 88%);
   --timestamp: rgb(255 255 255 / 80%);
   --type-ink: rgb(255 255 255 / 74%);
@@ -177,6 +179,32 @@
   --panel: radial-gradient(125% 75% at 14% 0%, rgb(255 255 255 / 4%), transparent 58%), linear-gradient(180deg, rgb(32 36 46 / 26%), rgb(20 23 31 / 34%));
   --row-hover: rgb(255 255 255 / 2.5%);
   --row-selected: linear-gradient(180deg, rgb(255 255 255 / 8%), rgb(255 255 255 / 5%));
+}
+/* 标准与通透在原生层已限制亮度。磨砂和降级模式继续使用上面的底雾。 */
+:root[data-platform="windows"][data-live-backdrop="true"][data-theme="light"]:is([data-glass-style="regular"], [data-glass-style="clear"]) {
+  --panel: rgb(255 255 255 / 2%);
+  --outer-edge: rgb(15 23 42 / 12%);
+  --shell-rim: linear-gradient(145deg, rgb(255 255 255 / 76%), rgb(255 255 255 / 21%) 36%, rgb(15 23 42 / 8%) 74%, rgb(255 255 255 / 42%));
+  --rim: linear-gradient(142deg, rgb(255 255 255 / 60%), transparent 48%, rgb(15 23 42 / 9%));
+  --search-focus: rgb(255 255 255 / 50%);
+  --row-hover: rgb(255 255 255 / 12%);
+  --row-selected: linear-gradient(180deg, rgb(255 255 255 / 44%), rgb(255 255 255 / 32%));
+  --row-selected-shadow: inset 0 1px 0 rgb(255 255 255 / 54%), 0 0 0 .5px rgb(0 122 255 / 18%), 0 2px 7px rgb(15 23 42 / 8%);
+}
+:root[data-platform="windows"][data-live-backdrop="true"][data-theme="dark"]:is([data-glass-style="regular"], [data-glass-style="clear"]) {
+  --panel: transparent;
+  --outer-edge: rgb(255 255 255 / 12%);
+  --shell-rim: linear-gradient(145deg, rgb(255 255 255 / 25%), transparent 46%, rgb(255 255 255 / 12%));
+  --row-hover: rgb(255 255 255 / 4%);
+  --row-selected: linear-gradient(180deg, rgb(255 255 255 / 12%), rgb(255 255 255 / 7%));
+  --row-selected-shadow: inset 0 1px 0 rgb(255 255 255 / 16%), 0 0 0 .5px rgb(255 255 255 / 11%), 0 2px 8px rgb(0 0 0 / 18%);
+}
+:root[data-platform="windows"][data-live-backdrop="true"][data-theme="light"][data-glass-style="clear"] {
+  --panel: transparent;
+  --shell-rim: linear-gradient(145deg, rgb(255 255 255 / 94%), rgb(255 255 255 / 28%) 36%, rgb(15 23 42 / 12%) 74%, rgb(255 255 255 / 60%));
+}
+:root[data-platform="windows"][data-live-backdrop="true"][data-theme="dark"][data-glass-style="clear"] {
+  --shell-rim: linear-gradient(145deg, rgb(255 255 255 / 42%), transparent 45%, rgb(255 255 255 / 22%));
 }
 [data-platform="windows"] .record p,
 [data-platform="windows"] .meta-source,
@@ -1036,8 +1064,12 @@ summary { font-weight: 600; cursor: pointer; font-size: 14.5px; }
   border: 0;
 }
 .tint-value { width: 4ch; text-align: right; font-variant-numeric: tabular-nums; color: var(--source-ink); }
-.glass-fallback, [data-glass-style=""] :is(.glass-choices, .glass-tint) { display: none; }
-[data-glass-style=""] .glass-fallback { display: inline; }
+:root[data-platform="windows"]:not([data-glass-style]) #glass-settings,
+.glass-fallback, .glass-fallback span, [data-glass-style=""] :is(.glass-choices, .glass-tint) { display: none; }
+[data-glass-style=""] .glass-fallback,
+[data-platform="darwin"] .glass-hud,
+[data-platform="windows"][data-live-backdrop="true"] .glass-blur,
+[data-platform="windows"][data-live-backdrop="false"] .glass-solid { display: inline; }
 .shortcut-recorder {
   display: inline-flex;
   align-items: center;

@@ -8,6 +8,13 @@ async page => {
   const glass = style => page.evaluate(payload=>{
     window.dispatchEvent(new CustomEvent("vitropaste",{detail:{name:"glassStyle",payload}}));
   },style);
+  const windowsGlass = async (style, live=true) => {
+    await page.evaluate(payload=>{
+      document.documentElement.dataset.platform="windows";
+      window.dispatchEvent(new CustomEvent("vitropaste",{detail:{name:"liveBackdrop",payload}}));
+    },live);
+    await glass(style);
+  };
   const events = () => page.evaluate(()=>window.sent.filter(m=>m.action==="paste").map(m=>m.id));
   const picked = () => page.locator(".record.selected").getAttribute("data-id");
   const index = i => page.locator('.record.selected[data-index="'+i+'"]').waitFor();
@@ -90,9 +97,38 @@ async page => {
     const css=getComputedStyle(el);
     return css.backgroundImage==="none" && css.backgroundColor==="rgba(0, 0, 0, 0)";
   }),"dark glass covered by a CSS fill");
+  // 用各样式在白底上的估算值模拟 WebView 下层。实际桌面采样仍需真机验收。
+  for (const [style,grey] of [["regular",231],["clear",237],["frosted",231]]) {
+    await windowsGlass(style);
+    await page.evaluate(grey=>{
+      const el=document.documentElement;
+      el.dataset.theme="light";
+      el.style.background="rgb("+[grey,grey,grey].join(",")+")";
+    },grey);
+    await page.keyboard.press("ArrowDown");
+    await index(1);
+    const selectedLight=await sampleRow();
+    await page.keyboard.press("ArrowUp");
+    await index(0);
+    const panelLight=await sampleRow();
+    check(panelLight>=225 && panelLight<=240 && selectedLight-panelLight>=6,
+      "Windows white backdrop "+style+": panel="+panelLight+" selected="+selectedLight);
+    await page.evaluate(()=>document.documentElement.dataset.theme="dark");
+    const css = await page.locator("#panel").evaluate(el=>{
+      const style=getComputedStyle(el);
+      return {panel:style.backgroundImage,time:style.getPropertyValue("--timestamp")};
+    });
+    check((css.panel==="none")===(style!=="frosted"),"Windows dark overlay "+style);
+    check(css.time.includes(style==="clear"?"80%":"70%"),"Windows timestamp "+style);
+  }
+  await windowsGlass("");
+  check(await page.locator("#panel").evaluate(el=>getComputedStyle(el).backgroundImage!=="none"),"missing basic blur overlay");
+  await windowsGlass("",false);
+  check(await page.locator("#panel").evaluate(el=>getComputedStyle(el).getPropertyValue("--row-selected").includes("17%")),"missing solid overlay");
   await page.evaluate(({platform,theme,background})=>{
     const el=document.documentElement;
     delete el.dataset.glassStyle;
+    delete el.dataset.liveBackdrop;
     Object.assign(el.dataset,{platform,theme});
     el.style.background=background;
   },previous);
@@ -248,7 +284,7 @@ async page => {
   await page.setViewportSize({width:760,height:610});
   await glass("regular");
   await page.screenshot({path:"appearance.png",animations:"disabled"});
-  if (await page.locator("html[data-platform=darwin]").count()) {
+  {
     const choice = style=>page.locator('.glass-choices label').filter({has:page.locator('[value="'+style+'"]')});
     const slider = page.locator("[data-glass-tint]:visible");
     check(await choice("regular").locator("input").isChecked() && await slider.inputValue()==="20","regular glass default");
@@ -264,8 +300,32 @@ async page => {
     check(await slider.inputValue()==="66","clear tint not retained");
     await choice("regular").click();
     check(await slider.inputValue()==="20","regular tint overwritten");
-    await glass("");
-    check(await page.locator(".glass-fallback").isVisible() && !await page.locator(".glass-choices").isVisible() && !await slider.count(),"HUD controls");
+    const platform=await page.evaluate(()=>document.documentElement.dataset.platform);
+    for (const live of [true,false]) {
+      await windowsGlass("",live);
+      check(await page.locator(".glass-fallback").isVisible() && !await page.locator(".glass-choices").isVisible() && !await slider.count(),"Windows fallback controls");
+      check((await page.locator(".glass-fallback").innerText()).includes(live?"基础模糊":"不透明"),"Windows fallback reason");
+    }
+    await windowsGlass("regular");
+    check(await choice("regular").locator("input").isChecked() && await slider.inputValue()==="20","Windows recovered preferences");
+    await choice("clear").click();
+    await windowsGlass("clear");
+    await slider.evaluate(el=>{
+      el.value="77";
+      el.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    check(await page.evaluate(()=>sent.at(-1).action==="previewGlassTint" && sent.at(-1).value==="77" &&
+      !sent.some(m=>m.patch?.appearance?.clearGlassTint===77)),"Windows preview saved too early");
+    await page.evaluate(()=>window.dispatchEvent(new CustomEvent("vitropaste",{detail:{name:"preferencesChanged",
+      payload:{appearance:{language:"zh-CN",glassStyle:"regular",regularGlassTint:20,clearGlassTint:65},clipboard:{}}}})));
+    await windowsGlass("regular");
+    check(await choice("regular").locator("input").isChecked() && await slider.inputValue()==="20" &&
+      await page.locator('[data-glass-tint="clear"]').inputValue()==="65","Windows preview rollback");
+    await page.evaluate(platform=>{document.documentElement.dataset.platform=platform;},platform);
+    if (platform==="darwin") {
+      await glass("");
+      check(await page.locator(".glass-fallback").isVisible() && !await page.locator(".glass-choices").isVisible() && !await slider.count(),"HUD controls");
+    }
     await glass("regular");
   }
   await page.locator("#vision-settings summary").click();

@@ -585,7 +585,7 @@ templ preferences(s Screen) {
 							</label>
 						}
 						@field(s, f)
-						if f.Path=="appearance.theme" && runtime.GOOS=="darwin" {
+						if f.Path=="appearance.theme" && (runtime.GOOS=="darwin" || runtime.GOOS=="windows") {
 							@glassSettings(s)
 						}
 						if f.Path=="clipboard.history.cleanupIntervalHours"{
@@ -979,7 +979,11 @@ templ glassSettings(s Screen) {
 					</label>
 				}
 			</div>
-			<small class="glass-fallback">{ s.T("当前系统仅支持磨砂玻璃","Only frosted glass is available on this system") }</small>
+			<small class="glass-fallback" role="status">
+				<span class="glass-hud">{ s.T("当前系统仅支持磨砂玻璃","Only frosted glass is available on this system") }</span>
+				<span class="glass-blur">{ s.T("当前仅支持基础模糊，已保留玻璃设置","Only basic blur is available. Your glass settings are preserved.") }</span>
+				<span class="glass-solid">{ s.T("当前使用不透明背景，已保留玻璃设置","The background is opaque. Your glass settings are preserved.") }</span>
+			</small>
 		</div>
 		@glassTint(s, "regular", "appearance.regularGlassTint", s.Config.Appearance.RegularGlassTint)
 		@glassTint(s, "clear", "appearance.clearGlassTint", s.Config.Appearance.ClearGlassTint)

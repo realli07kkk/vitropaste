@@ -83,7 +83,7 @@ type scene struct {
 	edges           *glassEdges
 	motion          *sceneMotion
 	inSizeMove      bool
-	dark            bool
+	look            glassLook
 	tint            *winrt.ICompositionColorBrush
 	shadowRoot      *winrt.IVisual
 	ambientVisual   *winrt.IVisual
@@ -170,7 +170,8 @@ func newScene(c *winrt.ICompositor, hwnd, shadowHwnd win32.HWND, label shell.Win
 	if dpi <= 0 {
 		dpi = 1
 	}
-	s.applyBrush(dpi, true)
+	// 主窗口先于会话创建，等设置可用时再绑定首次笔刷。
+	s.blurDPI = dpi
 	c5 := qi[winrt.ICompositor5](c, &winrt.IID_ICompositor5)
 	s.geometry = create[winrt.ICompositionRoundedRectangleGeometry]("CreateRoundedRectangleGeometry", c5.Vtbl().CreateRoundedRectangleGeometry, c5)
 	c6 := qi[winrt.ICompositor6](c, &winrt.IID_ICompositor6)
@@ -277,12 +278,12 @@ func syscallCall2(fn, a1, a2 uintptr) uintptr {
 
 var dwmSetWindowAttribute = windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute")
 
-func (s *scene) paintBackdrop(brush *winrt.ICompositionBrush, light, dark uintptr) {
-	color := light
-	if s.dark {
-		color = dark
-	}
+func (s *scene) paintTint(color uintptr) {
 	check("Put_Color backdrop tint", int32(syscallCall2(s.tint.Vtbl().Put_Color, ptr(s.tint), color)))
+}
+
+func (s *scene) paintBackdrop(brush *winrt.ICompositionBrush, mode string) {
+	s.paintTint(s.look.color(mode))
 	check("Put_Brush backdrop", int32(syscallCall2(s.glassSprite.Vtbl().Put_Brush, ptr(s.glassSprite), ptr(brush))))
 }
 
@@ -296,15 +297,15 @@ func (s *scene) attachLiveBackdrop(dpi float32) string {
 	source := qi[winrt.ICompositionBrush](host, &winrt.IID_ICompositionBrush)
 
 	err := checked(func() {
-		brush := glassEffect(s.compositor, source, dpi, s.dark, true)
-		s.paintBackdrop(brush, lightTintColor, darkTintColor)
+		brush := glassEffect(s.compositor, source, s.look.effect(dpi, true))
+		s.paintBackdrop(brush, materialVibrancy)
 		s.updateEdges(brush, dpi)
 	})
 	if err == nil {
 		return materialVibrancy
 	}
 	slog.Warn("backdrop vibrancy unavailable", "window", s.label, "error", err)
-	s.paintBackdrop(glassEffect(s.compositor, source, dpi, s.dark, false), lightBlurTintColor, darkBlurTintColor)
+	s.paintBackdrop(glassEffect(s.compositor, source, s.look.effect(dpi, false)), materialBlur)
 	return materialBlur
 }
 
@@ -312,6 +313,9 @@ func (s *scene) applyBrush(dpi float32, force bool) {
 	s.refreshBrush(dpi, force, false)
 }
 func (s *scene) refreshBrush(dpi float32, force, show bool) {
+	if s.look.style == "" {
+		return
+	}
 	if dpi <= 0 {
 		dpi = 1
 	}
@@ -339,7 +343,7 @@ func (s *scene) refreshBrush(dpi float32, force, show bool) {
 		}
 	}
 	if mode == materialSolid {
-		if err := checked(func() { s.paintBackdrop(nil, lightFallbackColor, darkFallbackColor) }); err != nil {
+		if err := checked(func() { s.paintBackdrop(nil, materialSolid) }); err != nil {
 			slog.Error("cannot apply solid backdrop", "window", s.label, "error", err)
 			mode = ""
 		}
@@ -348,10 +352,10 @@ func (s *scene) refreshBrush(dpi float32, force, show bool) {
 		s.updateEdges(nil, dpi)
 	}
 	s.retry.finish(now, mode, policy)
-	changed := mode != s.material || policy != s.policy
 	s.material, s.policy, s.blurDPI = mode, policy, dpi
-	slog.Info("window backdrop", "window", s.label, "mode", mode, "policy", policy, "dark", s.dark, "scale", dpi, "retry", s.retry.attempts)
-	if changed && s.materialChanged != nil {
+	slog.Info("window backdrop", "window", s.label, "mode", mode, "style", s.look.style, "policy", policy, "dark", s.look.dark, "scale", dpi, "retry", s.retry.attempts)
+	// 多种样式共享 vibrancy，模式不变时也要通知 WebView 切换配色。
+	if s.materialChanged != nil {
 		s.materialChanged()
 	}
 }
@@ -477,7 +481,7 @@ func (s *scene) setSizeMove(active bool) {
 		return
 	}
 	s.inSizeMove = active
-	if s.edges != nil && s.material == materialVibrancy {
+	if s.edges != nil && s.edges.bound {
 		for _, v := range s.edges.visuals {
 			v.Put_IsVisible(!active)
 		}

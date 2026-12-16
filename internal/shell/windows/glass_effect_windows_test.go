@@ -80,13 +80,14 @@ func TestGlassEffectFactory(t *testing.T) {
 		color := create[winrt.ICompositionColorBrush]("Create test color", c.Vtbl().CreateColorBrushWithColor, c, 0xffffffff)
 		source := qi[winrt.ICompositionBrush](color, &winrt.IID_ICompositionBrush)
 		for _, dark := range []bool{false, true} {
-			for _, vibrancy := range []bool{true, false} {
+			for _, style := range []string{"regular", "clear", "frosted", ""} {
+				look := glassLook{style: style, dark: dark}
 				err := checked(func() {
 					com.WithScope(func() {
-						brush := glassEffect(c, source, 1, dark, vibrancy)
-						if vibrancy && os.Getenv("VITROPASTE_EDGE_OPTICS") == "1" {
+						brush := glassEffect(c, source, look.effect(1, style != ""))
+						if (style == "regular" || style == "clear") && os.Getenv("VITROPASTE_EDGE_OPTICS") == "1" {
 							container := create[winrt.IContainerVisual]("CreateContainerVisual", c.Vtbl().CreateContainerVisual, c)
-							s := &scene{compositor: c}
+							s := &scene{compositor: c, look: look, material: materialVibrancy}
 							s.initEdges(container.Get_Children())
 							if s.edges == nil {
 								t.Error("edge initialization failed")
@@ -100,6 +101,17 @@ func TestGlassEffectFactory(t *testing.T) {
 									}
 								}
 							}
+							s.look.style = "frosted"
+							s.updateEdges(brush, 1)
+							s.setSizeMove(true)
+							s.setSizeMove(false)
+							for _, v := range s.edges.visuals {
+								if v.Get_IsVisible() {
+									t.Error("frosted glass restored an optical edge after moving")
+								}
+							}
+							s.look = look
+							s.updateEdges(brush, 1)
 							s.updateEdges(nil, 1)
 							for _, v := range s.edges.visuals {
 								if v.Get_IsVisible() {
@@ -110,7 +122,7 @@ func TestGlassEffectFactory(t *testing.T) {
 					})
 				})
 				if err != nil {
-					t.Errorf("dark=%t vibrancy=%t: %v", dark, vibrancy, err)
+					t.Errorf("dark=%t style=%q: %v", dark, style, err)
 				}
 			}
 		}
