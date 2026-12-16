@@ -7,6 +7,7 @@ VitroPaste 1.0.0 是一款本地剪贴板管理器，支持 macOS 和 Windows。
 ## 安装与使用
 
 - **macOS 13 及以上**。将 DMG 中的 VitroPaste 拖到“应用程序”。通用二进制同时包含 Apple Silicon 和 Intel 架构。从「偏好设置 → 粘贴权限」检查授权。尚未获准时会打开系统设置，在「隐私与安全性」的「设备控制和数据访问」或「辅助功能」列表中启用应用。
+- **macOS 26 及以上**。在「偏好设置 → 外观与启动 → 玻璃样式」切换标准玻璃、通透玻璃或磨砂玻璃。默认使用标准玻璃。通透玻璃保留更多窗后细节，磨砂玻璃沿用原版底色。标准与通透各自记住着色强度，拖动滑块可在偏好窗口预览，松开后应用到所有窗口。较早系统沿用磨砂效果。
 - **Windows**。运行匹配处理器架构的安装器。应用安装在当前用户目录，附带同架构的 WebView2Loader.dll，需要已安装 Microsoft Edge WebView2 Runtime。[微软运行时说明](https://developer.microsoft.com/microsoft-edge/webview2/)
 - 新安装默认每天自动检查一次正式版，升级时保留已保存的更新偏好。点击「偏好设置 → 检查更新」可立即查询 [GitHub Releases](https://github.com/realli07kkk/vitropaste/releases)，查看最新版本和发布说明，也可调整频率、关闭自动检查或启用 Beta、Nightly。跳过某个版本后，手动检查仍可查看它。
 - 点击「偏好设置 → 收集日志」，将最近 14 天内仍保留的运行日志打包为 `VitroPaste-Logs-*.zip` 并保存到桌面。应用只在本机打包，不会自动上传，也不会附带剪贴板数据库、图片或配置文件。日志中可能包含本机路径，分享前请先检查。

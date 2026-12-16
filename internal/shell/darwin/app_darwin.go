@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-macos/objc"
 	"github.com/realli07kkk/vitropaste/internal/core/i18n"
+	"github.com/realli07kkk/vitropaste/internal/core/settings"
 	"github.com/realli07kkk/vitropaste/internal/desktop"
 	"github.com/realli07kkk/vitropaste/internal/instance"
 	native "github.com/realli07kkk/vitropaste/internal/platform/darwin"
@@ -35,6 +36,8 @@ type window struct {
 	hiddenAt           time.Time
 	panel, view, glass id
 	label              shell.WindowLabel
+	liquid, forcedMain bool
+	look               glassLook
 }
 type app struct {
 	shortcuts       desktop.ShortcutBindings
@@ -46,7 +49,7 @@ type app struct {
 	windows         map[shell.WindowLabel]*window
 	handler         id
 	router          http.Handler
-	dark            *bool
+	appearance      settings.Appearance
 	session         *desktop.Session
 	board           *native.Board
 	input           *native.Input
@@ -88,6 +91,7 @@ func Run(start desktop.Startup) error {
 		if err != nil {
 			return
 		}
+		a.appearance = a.session.Settings().Appearance
 		clipboard, e := a.makeWindow(shell.Clipboard)
 		if e != nil {
 			err = e
@@ -171,7 +175,7 @@ func (a *app) makeWindow(label shell.WindowLabel) (*window, error) {
 	msg(w.view, "setValue:forKey:", msg(objc.ClassID("NSNumber"), "numberWithBool:", false), str("drawsBackground"))
 	msg(w.view, "setAutoresizingMask:", 18)
 	msg(host, "addSubview:", w.view)
-	w.attachGlass(host, frame)
+	w.attachGlass(host, frame, a.appearance)
 	msg(w.view, "release")
 	msg(w.panel, "center")
 	if label == shell.Preview {
@@ -183,11 +187,14 @@ func (a *app) makeWindow(label shell.WindowLabel) (*window, error) {
 	msg(w.view, "loadRequest:", msg(objc.ClassID("NSURLRequest"), "requestWithURL:", url))
 	return w, nil
 }
-func (w *window) attachGlass(host id, frame objc.NSRect) {
+func (w *window) attachGlass(host id, frame objc.NSRect, appearance settings.Appearance) {
 	glass := objc.ClassID("NSGlassEffectView")
 	if glass != 0 {
 		w.glass = msg(msg(glass, "alloc"), "initWithFrame:", frame)
-		msg(w.glass, "setStyle:", 0)
+	}
+	w.liquid = w.glass != 0
+	if w.liquid {
+		w.setGlass(glassFor(appearance, appearance.Theme == "dark"))
 	} else {
 		w.glass = msg(alloc("NSVisualEffectView"), "initWithFrame:", frame)
 		msg(w.glass, "setMaterial:", uintptr(13))
@@ -218,7 +225,7 @@ func clip(view id, radius float64) {
 	msg(layer, "setMasksToBounds:", true)
 }
 func (w *window) radius(radius float64) {
-	if objc.GetClass("NSGlassEffectView") != 0 {
+	if w.liquid {
 		msg(w.glass, "setCornerRadius:", radius)
 	} else {
 		clip(w.glass, radius)
@@ -330,15 +337,17 @@ func (a *app) command(w *window, m shell.Message) {
 	case "quit":
 		a.quit()
 	case "glassTint":
-		if objc.GetClass("NSGlassEffectView") != 0 {
-			var tint id
-			if !m.Dark {
-				tint = msg(objc.ClassID("NSColor"), "colorWithSRGBRed:green:blue:alpha:", 0.96, 0.97, 0.99, 0.06)
-			}
-			msg(w.glass, "setTintColor:", tint)
+		// 跟随系统时由 WebKit 回报实际明暗，样式与强度始终来自已保存设置。
+		if w.liquid && a.appearance.Theme == "auto" && w.look.dark != m.Dark {
+			w.setGlass(glassFor(a.appearance, m.Dark))
 		}
+	case "previewGlassTint":
+		w.previewGlassTint(m.Mode, m.Value)
 	case "theme":
-		a.dark = &m.Dark
+		a.appearance.Theme = "light"
+		if m.Dark {
+			a.appearance.Theme = "dark"
+		}
 		for _, target := range a.windows {
 			a.applyTheme(target)
 		}
@@ -355,7 +364,7 @@ func (a *app) command(w *window, m shell.Message) {
 			v, _ := json.Marshal(a.session.UpdateStatus())
 			w.Emit(w.label, "release", v)
 		}
-		a.configTheme()
+		a.appearance = a.session.Settings().Appearance
 		a.applyTheme(w)
 	case "geometry":
 		w.SyncPreviewGlass(m.Rect, shell.PreviewRadius)
@@ -396,6 +405,12 @@ func (a *app) command(w *window, m shell.Message) {
 				return
 			}
 			if err != nil {
+				if m.Action == "settings" && w.label == shell.Preference {
+					// 保存失败时撤回原生预览，并把表单复原到已保存的值。
+					a.applyTheme(w)
+					data, _ := json.Marshal(a.session.Settings())
+					w.Emit(w.label, "preferencesChanged", data)
+				}
 				a.report(w, err)
 				return
 			}
@@ -438,18 +453,28 @@ func (a *app) command(w *window, m shell.Message) {
 	}
 }
 func (a *app) applyTheme(w *window) {
-	if a.dark == nil {
-		msg(w.panel, "setAppearance:", id(0))
-		w.Emit(w.label, "appearance", json.RawMessage("null"))
-		return
+	var appearance id
+	var theme *bool
+	dark := w.look.dark
+	if a.appearance.Theme != "auto" {
+		dark = a.appearance.Theme == "dark"
+		theme = &dark
+		name := "NSAppearanceNameAqua"
+		if dark {
+			name = "NSAppearanceNameDarkAqua"
+		}
+		appearance = msg(objc.ClassID("NSAppearance"), "appearanceNamed:", str(name))
 	}
-	appearance := "NSAppearanceNameAqua"
-	if *a.dark {
-		appearance = "NSAppearanceNameDarkAqua"
+	msg(w.panel, "setAppearance:", appearance)
+	// 隐藏窗口的脚本可能暂停，先同步原生层，避免下次打开时闪回旧样式。
+	if w.liquid {
+		w.setGlass(glassFor(a.appearance, dark))
 	}
-	msg(w.panel, "setAppearance:", msg(objc.ClassID("NSAppearance"), "appearanceNamed:", str(appearance)))
-	data, _ := json.Marshal(*a.dark)
+	data, _ := json.Marshal(theme)
 	w.Emit(w.label, "appearance", data)
+	// 旧系统返回空样式，页面保留 HUD 配色。
+	style, _ := json.Marshal(w.look.style)
+	w.Emit(w.label, "glassStyle", style)
 }
 
 func (a *app) quit() {
@@ -576,18 +601,6 @@ func (a *app) tick() {
 	}
 }
 
-func (a *app) configTheme() {
-	switch a.session.Settings().Appearance.Theme {
-	case "auto":
-		a.dark = nil
-	case "light":
-		d := false
-		a.dark = &d
-	case "dark":
-		d := true
-		a.dark = &d
-	}
-}
 func (a *app) shortcutWindowVisible() bool {
 	for _, label := range []shell.WindowLabel{shell.Preference, shell.Onboarding} {
 		if w := a.windows[label]; w != nil && objc.Send[bool](w.panel, sel("isVisible")) {
@@ -617,10 +630,10 @@ func (a *app) refreshPreferences(notify *window) {
 	cfg := a.session.Settings()
 	a.recording = false
 	a.syncHotkeys(notify)
-	a.configTheme()
+	a.appearance = cfg.Appearance
+	data, _ := json.Marshal(cfg)
 	for _, w := range a.windows {
 		a.applyTheme(w)
-		data, _ := json.Marshal(cfg)
 		w.Emit(w.label, "preferencesChanged", data)
 	}
 	a.localizeMenu()

@@ -4,7 +4,7 @@
 
 关联代码入口：
 - 窗口半径与规格：`internal/shell/shell.go`
-- 原生玻璃着色与合成：`internal/shell/darwin/app_darwin.go`、`internal/shell/windows/compositor_windows.go`、`internal/shell/windows/glass_effect_windows.go`、`internal/shell/windows/animation_windows.go`、`internal/shell/windows/motion.go`
+- 原生玻璃着色与合成：`internal/shell/darwin/app_darwin.go`、`internal/shell/darwin/glass_darwin.go`、`internal/shell/windows/compositor_windows.go`、`internal/shell/windows/glass_effect_windows.go`、`internal/shell/windows/animation_windows.go`、`internal/shell/windows/motion.go`
 - 窗口定位、外部收起与非激活导航：`internal/shell/darwin/position_darwin.go`、`internal/shell/darwin/outside_darwin.go`、`internal/shell/windows/position_windows.go`、`internal/shell/windows/navigation_windows.go`
 - 页面结构、卡片派生与安全预览：`internal/ui/pages/screens.templ`、`internal/ui/pages/model.go`、`internal/ui/router.go`、`internal/ui/card.go`、`internal/ui/link_preview.go`、`internal/core/richtext/render.go`
 - 样式与交互：`internal/ui/assets/glass.css`、`internal/ui/assets/app.js`
@@ -73,9 +73,12 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 原生层负责实时背景模糊与折射，CSS 层只做干净的中性雾面、镜面高光与语义分层，**禁止在浅色模式下叠加重度灰蓝蒙层压死原生通透感**。
 
 ### 3.1 原生层着色与合成
-- **macOS**（`app_darwin.go`）：
-  - 优先使用 `NSGlassEffectView`（`style = 0`）。前端解析实际明暗后通过 `glassTint` 同步着色，浅色 `tintColor` 为 `sRGB(0.96, 0.97, 0.99, 0.06)`，深色保持 `nil`。
-  - 旧系统回退使用 `NSVisualEffectView`（`material = 13` HUDWindow、`blendingMode = 0` behindWindow、`state = 1` active）。
+- **macOS**（`app_darwin.go`、`glass_darwin.go`）
+  - macOS 26 起，偏好设置的「外观与启动」提供三段单选控件。新装和旧配置缺少 `appearance.glassStyle` 时使用标准玻璃。切换样式在原有 `NSGlassEffectView` 上完成，保留窗口几何、焦点和缩放状态。跟随系统时由 WebKit 的 `glassTint` 回报实际明暗。
+  - 标准玻璃（`regular`）使用 Regular，浅色向 sRGB(0.96, 0.97, 0.99) 着色，深色向 sRGB(0.07, 0.07, 0.08) 着色。`appearance.regularGlassTint` 默认为 20%。
+  - 通透玻璃（`clear`）使用 Clear，浅色使用纯白，深色使用纯黑。`appearance.clearGlassTint` 默认为 65%，用来保护反差较大的窗后背景上的正文。两个滑块均允许 0–100，0 恢复系统着色。拖动仅预览偏好窗口，提交后同步所有窗口，包括隐藏的主面板。
+  - 磨砂玻璃（`frosted`）沿用旧版 Regular，浅色为 sRGB(0.96, 0.97, 0.99, 0.06)，深色保持 `nil`，保留原有 CSS 底雾。旧系统或原生玻璃创建失败时使用 `NSVisualEffectView`（`material = 13` HUDWindow、`blendingMode = 0` behindWindow、`state = 1` active），不显示不可用的样式控件，不覆盖已保存偏好。
+  - 原生层分别检测私有选择器。标准玻璃用 `set_subduedState:` 抑制聚焦增亮，其他两种样式恢复 0。通透或有着色的标准玻璃用 `_setForceMainAppearance:` 保持非激活面板的着色。停用时只撤回本应用设置的覆盖。接口缺失时沿用系统外观。
   - `WKWebView` 关闭背景绘制（`drawsBackground = false`）并使用 `nonPersistentDataStore`；外观随偏好同步为 `NSAppearanceNameAqua`、`NSAppearanceNameDarkAqua` 或系统默认（`nil`）。
 - **Windows**（`glass_effect_windows.go`、`compositor_windows.go`、`webview_windows.go`）：
   - 使用 `Windows.UI.Composition` 采样窗后内容。`vibrancy` 模式使用 `GaussianBlur(18 × DPI，限幅 16~44px)`、饱和度（浅色 1.85 / 深色 1.75）和预乘 Alpha 的 `ColorMatrix`（浅色斜率 `0.48`、偏置 `0.41/0.42/0.435` 为纯白背景预留顶部余量；深色红通道 `0.46×背景 + 0.04`）。浅色 6% / 深色 12% 的着色由独立子视觉绘制，与背景共用圆角裁切。透明 WebView2 在两者之上绘制文字和控件。
@@ -93,19 +96,21 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 
 ### 3.2 CSS 平台 Token 与对比度分层
 - **面板底雾（`--panel`）**：
-  - **macOS（默认 `:root` / `:root[data-theme="dark"]`）** 浅色使用左上 `12%` 白色径向高光与中性银灰渐变（`rgb(188 196 206 / 32%)` → `rgb(176 184 196 / 30%)`）。窗后为纯白时，面板为选中行和聚焦搜索框留出亮度差。深色叠加 `7%` 微亮径向与 `32% → 40%` 暗雾。
+  - **macOS 标准与通透**仅在原生层通过 `glassStyle` 确认实际样式后启用，对应 `data-glass-style="regular"` 或 `"clear"`。浅色只保留 8% 黑色底层给选中行与搜索框留出亮度差，深色外壳完全透明。白底回归测试中，所有样式的未选中区域 RGB 均值应在 225–240 之间，选中后至少提高 6。
+  - **macOS 磨砂、HUD 及尚未确认样式时**，浅色使用左上 `12%` 白色径向高光与中性银灰渐变（`rgb(188 196 206 / 32%)` → `rgb(176 184 196 / 30%)`）。深色叠加 `7%` 微亮径向与 `32% → 40%` 暗雾。
   - **Windows（`:root[data-platform="windows"]`）**：原生层确认已绑定实时笔刷后，浅色面板使用左上 `14%` 高光与 `8%` 白 → `10%` 冷雾，避免白底网页过曝同时保留窗后色彩透出。实色回退层使用 `46%` 高光与 `24% → 16%` 白雾。深色使用 `26% → 34%` 暗雾，实时玻璃的高光为 `4%`，实色回退为 `10%`。
 - **选中行玻璃层（`--row-selected`）**：
-  - 浅色 macOS 为 `54% → 32%` 亮玻璃渐变（普通悬停 `12%`）。Windows 实时玻璃使用 `50% → 28%`（普通悬停 `18%`），冷银实色底上的选中行使用 `92% → 78%`。
-  - 深色 macOS 为 `15.5% → 9.5%` 亮雾，Windows 实时玻璃为 `8% → 5%`，普通悬停为 `2.5%`，实色回退为 `17% → 10%`。
+  - 浅色 macOS 标准与通透为 `44% → 32%`（悬停 `10%`），磨砂为 `54% → 32%`（悬停 `12%`）。Windows 实时玻璃使用 `50% → 28%`（普通悬停 `18%`），冷银实色底上的选中行使用 `92% → 78%`。
+  - 深色 macOS 标准与通透为 `12% → 7%`（悬停 `4%`），磨砂为 `15.5% → 9.5%`（悬停 `5.5%`）。Windows 实时玻璃为 `8% → 5%`，普通悬停为 `2.5%`，实色回退为 `17% → 10%`。
 - **文本与信息层级阶梯**：
   - 浅色（macOS）：`--ink` `88%` > `--source-ink` `72%` > `--timestamp` `62%` > `--muted` `50%` > `--muted-soft` `38%`（均为黑色不透明度）；Windows 端为补偿透明合成下的灰度抗锯齿分别上调至 `90% / 78% / 66% / 58% / 50%`，并将正文与次级文本字重统一为 `400`、标题强调为 `600`，避免 `Segoe UI Variable` 可变字重与微软雅黑粗细割裂。
   - 深色（macOS）：`--ink` `92%` > `--source-ink` `80%` > `--timestamp` `68%` > `--muted` `54%` > `--muted-soft` `38%`（均为白色不透明度）；Windows 端分别微调至 `93% / 82% / 70% / 58% / 46%`。
-  - 类型文字使用独立的 `--type-ink`，搜索占位符和统计信息使用 `--hint-ink`。macOS 浅色分别为 56% 和 54%，深色为 62% 和 60%。Windows 浅色分别为 62% 和 60%，深色为 66% 和 64%。分隔点保留弱对比。
+  - 类型文字使用独立的 `--type-ink`，搜索占位符和统计信息使用 `--hint-ink`。macOS 标准和磨砂浅色分别为 56% 和 54%，深色为 62% 和 60%。Windows 浅色分别为 62% 和 60%，深色为 66% 和 64%。分隔点保留弱对比。
+  - 通透玻璃适当提高小字对比。来源、时间、类型、提示和次级文字在浅色时分别为 82%、74%、68%、66%、64% 黑色，深色时分别为 88%、80%、74%、72%、70% 白色。
 - **次级浮层与独立窗口底面**：
   - `--island` 用于浮层、菜单、弹窗与折叠组（浅色 `90% → 84%` 亮磨砂，深色 `74% → 64%` 暗磨砂）；
   - `--chrome-top` / `--chrome-bottom` 仅用于独立次级窗口（`.dialog-page`）的 `header` / `footer`（分别配合 `blur(22px)` / `blur(20px)`），主面板 `.toolbar` 保持完全透明底面。
-- **镜面边缘** 由窗口外框的 `1px` `--outer-edge` 与 `main::after`（`z-index: 4`）的 `1px` 镂空渐变 `--shell-rim` 勾勒。卡片和选中行通过 `::before` 镂空 `--rim` 勾勒。macOS 浅色选中行使用 72% 顶部内高光、20% 强调色细边和 10% 冷灰投影。Windows 实时浅色顶部内高光为 76%，镜面边缘从 88% 过渡到中段 30% 并补强 12% 冷灰底边，外框与壳体镜面边分别使用 16% 与 11% 冷灰反差以在纯白背景上保持轮廓，实色回退保留 96% 的顶部高光。
+- **镜面边缘** 在 macOS 标准和通透模式由系统绘制，保留透明的 1px 边框占位，关闭 CSS 壳体高光。选中行的顶部内高光为浅色 44%、深色 16%。磨砂、HUD 和 Windows 由窗口外框的 `1px` `--outer-edge` 与 `main::after`（`z-index: 4`）的 `1px` 镂空渐变 `--shell-rim` 勾勒。卡片和选中行通过 `::before` 镂空 `--rim` 勾勒。macOS 磨砂及 HUD 的浅色选中行使用 72% 顶部内高光、20% 强调色细边和 10% 冷灰投影。Windows 实时浅色顶部内高光为 76%，镜面边缘从 88% 过渡到中段 30% 并补强 12% 冷灰底边，外框与壳体镜面边分别使用 16% 与 11% 冷灰反差以在纯白背景上保持轮廓，实色回退保留 96% 的顶部高光。
 
 ### 3.3 语义色
 - 主强调色 `--accent`：浅色 `#007AFF` / 深色 `#0A84FF`（焦点环、选中态微光、置顶态、菜单高亮、分组激活、暂停态）。
@@ -117,7 +122,7 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 ## 4. 顶栏、次级窗口头尾与图标契约
 
 ### 4.1 主面板顶栏（`.toolbar`）
-- **搜索框优先**：顶栏以 `.search-field`（高 `34px`，内置 `.search-icon` 与按需显示的极简 `.search-clear` 清除按钮，隐藏浏览器原生 `::-webkit-search-cancel-button` 保持双端一致）为绝对视觉主角；常态为极轻内凹透明底（`--search-bg`），聚焦时浮起为清透亮面（`--search-focus`）并叠加柔和 `--search-ring`。浅色聚焦时 macOS 白底 56%，Windows 实时玻璃 72%，实色 88%。搜索图标和两侧留白均可点击聚焦，不触发拖动。顶栏底部分割线通过 `.toolbar::after` 绘制左右内缩 `14px` 的 `1px` `--divider`。
+- **搜索框优先**：顶栏以 `.search-field`（高 `34px`，内置 `.search-icon` 与按需显示的极简 `.search-clear` 清除按钮，隐藏浏览器原生 `::-webkit-search-cancel-button` 保持双端一致）为绝对视觉主角；常态为极轻内凹透明底（`--search-bg`），聚焦时浮起为清透亮面（`--search-focus`）并叠加柔和 `--search-ring`。浅色聚焦时 macOS 标准和通透白底 44%，磨砂与 HUD 白底 56%，Windows 实时玻璃 72%，实色 88%。搜索图标和两侧留白均可点击聚焦，不触发拖动。顶栏底部分割线通过 `.toolbar::after` 绘制左右内缩 `14px` 的 `1px` `--divider`。
 - **拖拽入口**：左侧仅放置 `28×28` 极简层叠矢量标 `.brand-mark`（非 `<button>`），不在主面板顶栏放厚重文字 Logo；`.brand-mark` 及 `.toolbar` 任意非交互空白区域左键按下均触发 `dragPanel` 拖动窗口。
 - **筛选区与控制区**：
   - 筛选区包含「只看收藏」切换按钮（`.favorite-toggle`，激活时 `--star` 实心填充）与「自定义分组」选择器（`.filter-icon`，透明 `<select>` 覆盖在文件夹图标上；选中具体分组时显示 `--accent` 高亮、`--control-active` 底色及底部 `3.5px` 指示圆点）。

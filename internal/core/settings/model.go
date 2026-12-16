@@ -26,8 +26,11 @@ type General struct {
 }
 
 type Appearance struct {
-	Theme    string `json:"theme"`
-	Language string `json:"language"`
+	Theme            string `json:"theme"`
+	Language         string `json:"language"`
+	GlassStyle       string `json:"glassStyle"`
+	RegularGlassTint uint8  `json:"regularGlassTint"`
+	ClearGlassTint   uint8  `json:"clearGlassTint"`
 }
 
 type Shortcuts struct {
@@ -176,7 +179,8 @@ func Defaults(locale string) Settings {
 		excluded = []string{"com.apple.keychainaccess", "com.apple.Passwords"}
 	}
 	return Settings{
-		General: General{TrayIcon: true}, Appearance: Appearance{Theme: "auto", Language: language},
+		General:    General{TrayIcon: true},
+		Appearance: Appearance{Theme: "auto", Language: language, GlassStyle: "regular", RegularGlassTint: 20, ClearGlassTint: 65},
 		Shortcuts:  Shortcuts{OpenClipboard: "Alt+C", OpenPreference: "Alt+X"},
 		Onboarding: Onboarding{LegacyImport: LegacyImport{ImportTypes: []string{}}},
 		Update:     Update{AutoCheck: true, Frequency: "daily"},
@@ -215,11 +219,15 @@ func (s Settings) TextPolicy() clipboard.TextPolicy {
 }
 func (s Settings) validate() error {
 	c := s.Clipboard
+	if s.Appearance.RegularGlassTint > 100 || s.Appearance.ClearGlassTint > 100 {
+		return fmt.Errorf("glass tint must be between 0 and 100")
+	}
 	enums := []struct {
 		value   string
 		choices string
 	}{
 		{s.Appearance.Theme, "auto light dark"}, {s.Appearance.Language, "zh-CN en-US"}, {s.Update.Frequency, "daily weekly monthly"},
+		{s.Appearance.GlassStyle, "regular clear frosted"},
 		{c.Window.Position, "center remember followCursor"}, {c.Window.SelectRangeOnOpen, "preserve all favorite"},
 		{c.Window.SelectCategoryOnOpen, "preserve all text image link files"}, {c.Preview.HoverDelayMS, "ms300 ms500 ms1000"},
 		{c.History.Retention.Unit, "forever hours days weeks months"}, {c.Content.Sort, "updatedAtDesc createdAtDesc useCountDesc"},

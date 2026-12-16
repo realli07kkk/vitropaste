@@ -189,6 +189,7 @@ function receive({name,payload}) {
   }
   if (panel && ["historyChanged","preferencesChanged","groupsChanged"].includes(name)) historyDirty = true;
   if (name === "liveBackdrop") root.dataset.liveBackdrop = String(payload === true);
+  if (name === "glassStyle") root.dataset.glassStyle = payload;
   if (name === "appearance") theme(payload);
   if (name === "notice") toast(String(payload));
   if (name === "markupResult") markup?.result(payload);
@@ -301,10 +302,13 @@ function receive({name,payload}) {
         if(value===undefined)return;
         if(el.classList.contains("shortcut-recorder")){if(el!==activeRecorder)renderShortcut(el,String(value||""));}
         else if(el.type==="checkbox")el.checked=value;
+        else if(el.type==="radio")el.checked=el.value===value;
+        else if(el.dataset.glassTint)el.value=value;
         else if(document.activeElement!==el)el.value=Array.isArray(value)?value.filter(a=>!el.dataset.setting.startsWith("clipboard.content.itemAction")||a!=="star").join("\n"):value;
       });
       syncShortcutSummaries(payload);
       syncDisplaySettings();
+      syncGlassControls();
     }
     if (panel) {
       clearTimeout(hoverTimer);
@@ -1102,6 +1106,25 @@ function syncDisplaySettings() {
   $("#range-hint").hidden = $('[data-setting="clipboard.window.selectRangeOnOpen"]').value !== "favorite";
 }
 syncDisplaySettings();
+function showTint(input) {
+  const percent = input.value + "%";
+  input.nextElementSibling.textContent = percent;
+  input.setAttribute("aria-valuetext", percent);
+}
+function syncGlassControls() {
+  const style = $('#glass-settings input[type="radio"]:checked')?.value;
+  for (const input of document.querySelectorAll("[data-glass-tint]")) {
+    input.closest("label").hidden = input.dataset.glassTint !== style;
+    showTint(input);
+  }
+}
+syncGlassControls();
+$("#glass-settings")?.addEventListener("input", e => {
+  const input = e.target;
+  if (!input.dataset.glassTint) return;
+  showTint(input);
+  send({action:"previewGlassTint", mode:input.dataset.glassTint, value:input.value});
+});
 function sendSetting(path, value) {
   const patch = {}; let at = patch; const keys = path.split(".");
   keys.slice(0, -1).forEach(k => { at[k] = {}; at = at[k]; });
@@ -1124,7 +1147,8 @@ document.addEventListener("change",e=>{
     el.checked = !el.checked;
     return;
   }
-  let value=el.type==="checkbox"?el.checked:el.type==="number"?Number(el.value):el.value;
+  if (el.dataset.setting === "appearance.glassStyle") syncGlassControls();
+  let value=el.type==="checkbox"?el.checked:el.type==="number"||el.type==="range"?Number(el.value):el.value;
   if(el.dataset.list)value=el.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
   if (/^clipboard\.content\.itemAction(s|Order)$/.test(el.dataset.setting)) {
     value=value.filter(a=>a!=="star");

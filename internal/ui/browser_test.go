@@ -241,7 +241,7 @@ func TestBrowserHistory(t *testing.T) {
 		if err := os.MkdirAll(dest, 0700); err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"light.png", "dark.png", "narrow.png", "files.png", "file-preview.png", "vision.png", "vision-settings.png", "markup.png", "markup-narrow.png", "preview-actions.png"} {
+		for _, name := range []string{"light.png", "dark.png", "appearance.png", "narrow.png", "files.png", "file-preview.png", "vision.png", "vision-settings.png", "markup.png", "markup-narrow.png", "preview-actions.png"} {
 			shot, err := os.ReadFile(filepath.Join(dir, name))
 			if err != nil {
 				t.Fatal(err)

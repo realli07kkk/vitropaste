@@ -5,6 +5,9 @@ async page => {
   page.on("pageerror",e => errors.push(e.message));
   const check = (ok,name) => {if (!ok) throw new Error(name+" / "+errors.join(" | "));};
   const send = name => page.evaluate(name => window.dispatchEvent(new CustomEvent("vitropaste",{detail:{name}})),name);
+  const glass = style => page.evaluate(payload=>{
+    window.dispatchEvent(new CustomEvent("vitropaste",{detail:{name:"glassStyle",payload}}));
+  },style);
   const events = () => page.evaluate(()=>window.sent.filter(m=>m.action==="paste").map(m=>m.id));
   const picked = () => page.locator(".record.selected").getAttribute("data-id");
   const index = i => page.locator('.record.selected[data-index="'+i+'"]').waitFor();
@@ -42,6 +45,7 @@ async page => {
   await page.evaluate(()=>document.documentElement.style.background="linear-gradient(120deg,#b3cce4,#eaeef8 52%,#ffc198)");
   await page.keyboard.press("ArrowDown");
   await page.waitForTimeout(200);
+  await glass("regular");
   await page.screenshot({path:"light.png"});
   // 用白底模拟最亮的原生玻璃，取同一条记录右侧空白处，避免文字和阴影影响亮度。
   await index(1);
@@ -66,14 +70,29 @@ async page => {
       return (r+g+b)/3;
     },Array.from(png));
   };
-  const selectedLight=await sampleRow();
-  await page.keyboard.press("ArrowUp");
-  await index(0);
-  const panelLight=await sampleRow();
-  check(panelLight>=225 && panelLight<=240 && selectedLight-panelLight>=6,
-    "macOS white backdrop: panel="+panelLight+" selected="+selectedLight);
+  for (const style of ["", "regular", "clear", "frosted"]) {
+    await glass(style);
+    if (style) await page.keyboard.press("ArrowDown");
+    await index(1);
+    const selectedLight=await sampleRow();
+    await page.keyboard.press("ArrowUp");
+    await index(0);
+    const panelLight=await sampleRow();
+    check(panelLight>=225 && panelLight<=240 && selectedLight-panelLight>=6,
+      "macOS white backdrop "+style+": panel="+panelLight+" selected="+selectedLight);
+    const native = style==="regular" || style==="clear";
+    check(await page.locator("#panel").evaluate(el=>getComputedStyle(el).backgroundImage==="none")===native,
+      "unexpected glass overlay "+style);
+  }
+  await glass("clear");
+  await page.evaluate(()=>document.documentElement.dataset.theme="dark");
+  check(await page.locator("#panel").evaluate(el=>{
+    const css=getComputedStyle(el);
+    return css.backgroundImage==="none" && css.backgroundColor==="rgba(0, 0, 0, 0)";
+  }),"dark glass covered by a CSS fill");
   await page.evaluate(({platform,theme,background})=>{
     const el=document.documentElement;
+    delete el.dataset.glassStyle;
     Object.assign(el.dataset,{platform,theme});
     el.style.background=background;
   },previous);
@@ -227,6 +246,28 @@ async page => {
   await page.goto(page.url().replace(/\/$/,"/preference"));
   check(!(await page.content()).includes("never-render-this-key"),"key leaked in preferences");
   await page.setViewportSize({width:760,height:610});
+  await glass("regular");
+  await page.screenshot({path:"appearance.png",animations:"disabled"});
+  if (await page.locator("html[data-platform=darwin]").count()) {
+    const choice = style=>page.locator('.glass-choices label').filter({has:page.locator('[value="'+style+'"]')});
+    const slider = page.locator("[data-glass-tint]:visible");
+    check(await choice("regular").locator("input").isChecked() && await slider.inputValue()==="20","regular glass default");
+    await choice("clear").click();
+    check(await slider.inputValue()==="65" && await page.evaluate(()=>sent.some(m=>m.patch?.appearance?.glassStyle==="clear")),"clear glass switch");
+    await slider.press("ArrowRight");
+    check(await slider.getAttribute("aria-valuetext")==="66%" && await page.evaluate(()=>
+      sent.some(m=>m.action==="previewGlassTint" && m.mode==="clear" && m.value==="66") &&
+      sent.some(m=>m.action==="settings" && m.patch.appearance?.clearGlassTint===66)),"clear tint preview and save");
+    await choice("frosted").click();
+    check(await slider.count()===0,"frosted tint slider");
+    await choice("frosted").locator("input").press("ArrowLeft");
+    check(await slider.inputValue()==="66","clear tint not retained");
+    await choice("regular").click();
+    check(await slider.inputValue()==="20","regular tint overwritten");
+    await glass("");
+    check(await page.locator(".glass-fallback").isVisible() && !await page.locator(".glass-choices").isVisible() && !await slider.count(),"HUD controls");
+    await glass("regular");
+  }
   await page.locator("#vision-settings summary").click();
   check(await page.locator("#vision-form [name=api]").inputValue()==="responses" &&
         await page.locator("#vision-form [name=baseURL]").inputValue()==="https://api.deepseek.com" &&

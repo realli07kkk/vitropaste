@@ -585,6 +585,9 @@ templ preferences(s Screen) {
 							</label>
 						}
 						@field(s, f)
+						if f.Path=="appearance.theme" && runtime.GOOS=="darwin" {
+							@glassSettings(s)
+						}
 						if f.Path=="clipboard.history.cleanupIntervalHours"{
 							<small>{ s.T("条数上限在收录后检查。自动模式下，设置保留时长后每小时清理一次。","The count limit applies after capture. Automatic cleanup checks the retention period hourly.") }</small>
 						}
@@ -962,4 +965,31 @@ templ buildInfo(s Screen) {
 			</dl>
 		</div>
 	</section>
+}
+
+templ glassSettings(s Screen) {
+	<div id="glass-settings">
+		<div class="field">
+			<span id="glass-style-label">{ s.T("玻璃样式","Glass style") }</span>
+			<div class="glass-choices" role="radiogroup" aria-labelledby="glass-style-label">
+				for _,choice:=range []Choice{{"regular",s.T("标准玻璃","Regular")},{"clear",s.T("通透玻璃","Clear")},{"frosted",s.T("磨砂玻璃","Frosted")}} {
+					<label>
+						<input type="radio" name="glass-style" data-setting="appearance.glassStyle" value={ choice.Value } checked?={ choice.Value==s.Config.Appearance.GlassStyle }/>
+						<span>{ choice.Label }</span>
+					</label>
+				}
+			</div>
+			<small class="glass-fallback">{ s.T("当前系统仅支持磨砂玻璃","Only frosted glass is available on this system") }</small>
+		</div>
+		@glassTint(s, "regular", "appearance.regularGlassTint", s.Config.Appearance.RegularGlassTint)
+		@glassTint(s, "clear", "appearance.clearGlassTint", s.Config.Appearance.ClearGlassTint)
+	</div>
+}
+
+templ glassTint(s Screen, style, path string, tint uint8) {
+	<label class="field glass-tint" hidden?={ s.Config.Appearance.GlassStyle!=style }>
+		<span>{ s.T("着色强度","Tint strength") }</span>
+		<input type="range" min="0" max="100" value={ strconv.Itoa(int(tint)) } data-setting={ path } data-glass-tint={ style }/>
+		<span class="tint-value" aria-hidden="true">{ strconv.Itoa(int(tint)) }%</span>
+	</label>
 }

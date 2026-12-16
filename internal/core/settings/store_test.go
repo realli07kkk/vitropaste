@@ -56,6 +56,45 @@ func TestUpdateDefaultsAndSavedPreference(t *testing.T) {
 	}
 }
 
+func TestGlassPreferences(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"appearance":{"theme":"dark","language":"en-US"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path, "zh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := s.Snapshot().Appearance; a.GlassStyle != "regular" || a.RegularGlassTint != 20 || a.ClearGlassTint != 65 {
+		t.Fatalf("旧配置未补齐默认样式 %+v", a)
+	}
+	for _, patch := range []string{
+		`{"appearance":{"glassStyle":"clear","clearGlassTint":0}}`,
+		`{"appearance":{"glassStyle":"regular","regularGlassTint":100}}`,
+		`{"appearance":{"glassStyle":"frosted"}}`,
+	} {
+		if err := s.Update([]byte(patch)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := s.JSON()
+	for _, bad := range []string{`{"glassStyle":"unknown"}`, `{"regularGlassTint":101}`, `{"clearGlassTint":101}`, `{"clearGlassTint":-1}`} {
+		if err := s.Update([]byte(`{"appearance":` + bad + `}`)); err == nil {
+			t.Errorf("非法玻璃设置被接受 %s", bad)
+		}
+	}
+	reopened, err := Open(path, "zh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(want, reopened.JSON()) {
+		t.Fatal("非法设置覆盖了已保存的外观")
+	}
+	if a := reopened.Snapshot().Appearance; a.Theme != "dark" || a.Language != "en-US" || a.GlassStyle != "frosted" || a.RegularGlassTint != 100 || a.ClearGlassTint != 0 {
+		t.Fatalf("切换样式后未保留偏好 %+v", a)
+	}
+}
+
 func TestUpdates(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config", "settings.json")
 	s, err := Open(path, "en_US.UTF-8")
