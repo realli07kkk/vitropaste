@@ -33,7 +33,7 @@ async page => {
   await page.locator("#preview .vision-text").waitFor();
   check(await page.locator("#preview button:visible").evaluateAll(buttons=>{
     const tops=buttons.map(b=>b.getBoundingClientRect().top);
-    return tops.length===6 && Math.max(...tops)-Math.min(...tops)<1;
+    return tops.length===7 && buttons.some(b=>b.dataset.action==="loupe") && Math.max(...tops)-Math.min(...tops)<1;
   }),"image actions wrapped after description");
   await page.screenshot({path:"vision.png",animations:"disabled"});
   await page.locator('[data-action=visionEditOpen]').click();
@@ -276,7 +276,13 @@ async page => {
   await page.keyboard.press("ArrowDown");
   await page.locator("#preview pre").filter({hasText:"说明.txt"}).waitFor();
   await waitForImage("#preview .preview-image");
-  await page.locator("#preview [data-action=visionStart]").click();
+  const pictures = page.locator("#preview .preview-image");
+  check(await pictures.count()===2,"multi-image file list");
+  await page.locator("#preview [data-action=nextImage]").first().click();
+  check(await page.locator("#preview [data-action=nextImage]").last().evaluate(b=>b===document.activeElement),"next file focus");
+  await page.locator("#preview [data-action=previousImage]").last().click();
+  check(await page.locator("#preview [data-action=previousImage]").first().evaluate(b=>b===document.activeElement),"previous file focus");
+  await page.locator("#preview [data-action=visionStart]").first().click();
   check(await page.evaluate(()=>sent.some(m=>m.action==="visionStart"&&m.index===1)),"wrong file index");
   await page.keyboard.press("Escape");
   await page.goto(page.url().replace(/\/$/,"/preference"));
@@ -298,6 +304,21 @@ async page => {
     check(await slider.count()===0,"frosted tint slider");
     await choice("frosted").locator("input").press("ArrowLeft");
     check(await slider.inputValue()==="66","clear tint not retained");
+    await page.locator(".tint-default:visible").click();
+    check(await slider.inputValue()==="65" && await page.evaluate(()=>sent.at(-1).patch.appearance.clearGlassTint===65),"reset clear tint");
+    await slider.evaluate(el=>{
+      el.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true}));
+      el.value="67";
+      el.dispatchEvent(new Event("input",{bubbles:true}));
+      el.dispatchEvent(new PointerEvent("pointerup",{bubbles:true}));
+    });
+    check(await slider.inputValue()==="65","pointer did not snap");
+    await slider.press("ArrowLeft");
+    check(await slider.inputValue()==="64","keyboard stuck in detent");
+    const sound=page.locator('[role=switch][data-setting="clipboard.feedback.copySound"]');
+    await sound.press("Space");
+    check(!await sound.isChecked() && await page.evaluate(()=>sent.at(-1).patch.clipboard.feedback.copySound===false),"switch lost native keyboard semantics");
+    check(await page.locator(".glass-choices").evaluate(el=>getComputedStyle(el,"::before").transitionDuration==="0s"),"reduced motion segment");
     await choice("regular").click();
     check(await slider.inputValue()==="20","regular tint overwritten");
     const platform=await page.evaluate(()=>document.documentElement.dataset.platform);
@@ -374,6 +395,10 @@ async page => {
     await page.evaluate(payload=>window.dispatchEvent(new CustomEvent("vitropaste",{detail:{name:"transferBusy",payload}})),busy);
     check(await page.locator("#exportPath").isDisabled()===busy && await page.locator("#importPath").isDisabled()===busy,"transfer controls");
     check(await collectLogs.isDisabled()===busy,"log collection during transfer");
+    if (busy) {
+      await page.evaluate(()=>window.dispatchEvent(new CustomEvent("vitropaste",{detail:{name:"transferStage",payload:{Action:"move",Stage:2}}})));
+      check((await page.locator(".transfer-step").innerText()).includes("2 / 3 · 复制并校验数据"),"wrong migration stage");
+    } else check(!await page.locator(".transfer-step").count(),"progress after completion");
   }
   await page.goto(new URL("/update",page.url()).href);
   check(await page.locator('[data-setting="update.autoCheck"]').isChecked() &&

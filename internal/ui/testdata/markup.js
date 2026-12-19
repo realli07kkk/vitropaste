@@ -50,13 +50,43 @@ async page => {
   await page.locator("#preview").screenshot({path:"preview-actions.png",animations:"disabled"});
   await send("appearance",false);
   await picture.evaluate(img=>img.removeAttribute("width"));
+  check(!await page.evaluate(()=>document.querySelector('script[src$="/markup.js"],canvas')),"eager image tools");
+  const zoom=page.locator('#preview [data-action=loupe]');
+  await zoom.click();
+  const lens=page.locator("#preview .image-loupe");
+  await lens.waitFor();
+  await picture.hover();
+  await page.waitForFunction(()=>document.querySelector(".image-loupe")?.width<=288);
+  check(await lens.evaluate(c=>c.getBoundingClientRect().bottom<=document.querySelector("#preview .preview-image").getBoundingClientRect().bottom+1),"lens overlaps controls");
+  check(await zoom.getAttribute("data-zoom")==="2×" && await lens.evaluate(c=>{
+    const p=c.getContext("2d").getImageData(c.width/2,c.height/2,1,1).data;
+    return Math.abs(p[0]-80)<3 && Math.abs(p[1]-110)<3 && p[2]===228;
+  }),"loupe wrong sample");
+  await page.screenshot({path:"loupe.png",animations:"disabled"});
+  await picture.dblclick();
+  check(await writes()===0,"loupe pasted");
+  await zoom.click();
+  check(await zoom.getAttribute("data-zoom")==="3×","loupe cycle");
+  await zoom.press("Escape");
+  check(!await lens.count() && await edit.isVisible(),"loupe cleanup");
+  for (let i=0;i<8;i++) {
+    await zoom.click();
+    await zoom.click();
+    await zoom.click();
+  }
+  check(!await page.locator("canvas").count() && await zoom.getAttribute("aria-pressed")==="false","loupe retained canvas");
   check(!await page.evaluate(()=>!!window.fabric),"loaded Fabric before editing");
   await edit.click();
   await canvas.waitFor();
   check(await page.evaluate(()=>fabric.version==="7.4.0"),"version");
   const reset=button("reset");
+  check(await button("compare").isDisabled(),"compare enabled without changes");
+  await button("loupe").click();
+  await page.locator(".markup-stage .image-loupe").waitFor();
   check(await reset.isDisabled(),"reset enabled on original");
   await draw(20,20,100,78);
+  await page.keyboard.press("Escape");
+  check(!await page.locator(".image-loupe").count() && await canvas.isVisible(),"editor lens prevented drawing");
   check(await button("undo").isEnabled(),"rectangle");
   await page.locator('[data-ink=blue]').click();
   await page.locator('[data-size="2"]').click();
@@ -95,6 +125,24 @@ async page => {
   await page.locator('[data-mark=copy]:enabled').waitFor();
   check(await button("redo").isDisabled(),"redo");
   await page.screenshot({path:"markup.png",animations:"disabled"});
+  await button("compare").click();
+  const split=page.locator(".compare-range");
+  await page.screenshot({path:"compare.png",animations:"disabled"});
+  await split.press("End");
+  check(await page.locator(".compare-base").evaluate(c=>{
+    const p=c.getContext("2d");
+    const pixel=x=>p.getImageData(Math.floor(x*c.width/240),Math.floor(26*c.height/120),1,1).data.join();
+    return pixel(153)===pixel(158) && pixel(153)!==pixel(165);
+  }),"comparison exposed original mosaic");
+  await split.press("Home");
+  check(await split.inputValue()==="0" && await writes()===0,"comparison changed output");
+  await split.press("Escape");
+  check(!await split.count() && await canvas.isVisible(),"comparison escape");
+  for (let i=0;i<4;i++) {
+    await button("compare").click();
+    await button("compare").click();
+  }
+  check(await page.locator("#markup canvas").count()===2 && !await split.count(),"comparison retained layers");
   // 六种标注整体还原。撤销后，下面的成品像素检查必须仍然能找到全部工具的结果。
   await reset.click();
   check(await reset.isDisabled() && await button("delete").isDisabled() && await canvas.isVisible() &&
@@ -111,6 +159,10 @@ async page => {
   await page.waitForFunction(()=>document.querySelector(".upper-canvas").clientWidth<420);
   await page.screenshot({path:"markup-narrow.png",animations:"disabled"});
   check(await page.locator(".markup-footer").evaluate(el=>el.scrollWidth<=el.clientWidth),"markup footer overflow");
+  await button("compare").click();
+  await page.setViewportSize({width:395,height:370});
+  await page.waitForFunction(()=>document.querySelector(".compare-base").width===document.querySelector(".lower-canvas").width);
+  check(await page.locator(".markup-options").evaluate(el=>el.scrollWidth<=el.clientWidth),"markup tools overflow");
   await button("copy").click();
   await page.waitForFunction(()=>sent.some(m=>m.action==="copy"));
   const id=await row.getAttribute("data-id");

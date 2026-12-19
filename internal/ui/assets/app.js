@@ -10,8 +10,10 @@ const menu = $("#menu");
 let openID = 0, menuID = "", menuRequest, frameSent = false, framePending = 0, frameFallback = 0;
 let historyDirty = true, loadedOffset = "", loadedDay = "";
 const rowMarkup = new WeakMap();
+let lastListResponse;
 let previewID = "", previewKind = "", previewRequest, dismissTimer;
-let markup = null;
+let markup = null, loupe = null, toolsReady;
+let copyFeedback;
 let activeRow = null, selectedIndex = 0, category = "all", hiddenQuery = "";
 let restoring = false, panelHidden = false, composing = false;
 let searchDirty = false, historyRequest = null, queuedEnter = null, scrollFrame = 0;
@@ -81,8 +83,26 @@ async function loadMenu() {
   }
 }
 function toast(text) {
-  clearTimeout(noticeTimer); $("#notice").textContent = text;
-  noticeTimer = setTimeout(() => $("#notice").textContent = "", 5000);
+  clearTimeout(noticeTimer);
+  const notice = $("#notice");
+  notice.textContent = text;
+  noticeTimer = setTimeout(() => notice.textContent = "", 5000);
+}
+function transferStage({Action,Stage}) {
+  const moves = en ? ["Checking destination","Copying and verifying","Switching storage"] : ["检查目标目录","复制并校验数据","切换数据目录"];
+  const steps = {
+    export: en ? ["Preparing snapshot","Packing backup","Writing backup"] : ["准备数据库快照","打包备份","写入备份文件"],
+    import: en ? ["Unpacking and verifying","Preparing history","Switching history"] : ["解包并校验","准备历史库","切换历史库"],
+    legacy: en ? ["Reading old history","Merging history","Switching history"] : ["读取旧历史","合并历史","切换历史库"],
+    move: moves, resetLocation: moves
+  }[Action];
+  if (!steps?.[Stage-1]) return;
+  const progress = document.createElement("span");
+  progress.className = "transfer-step";
+  progress.dataset.step = Stage;
+  progress.textContent = Stage+" / "+steps.length+" · "+steps[Stage-1]+"…";
+  clearTimeout(noticeTimer);
+  $("#notice").replaceChildren(progress);
 }
 function updateTooltips() {
   if (!panel) return;
@@ -108,6 +128,24 @@ function updateTooltips() {
   if (clearSearch) clearSearch.hidden = !filters.q.value;
   group.title = [group.getAttribute("aria-label"), group.selectedOptions[0]?.textContent.trim()].filter(Boolean).join(" · ");
 }
+// 复制成功沿用 historyChanged 的请求编号。使用记录 ID 重新定位，防止刷新、重排后标错行。
+function clearCopyFeedback() {
+  if (!copyFeedback) return;
+  clearTimeout(copyFeedback.timer);
+  copyFeedback.button?.classList.remove("copy-confirmed");
+  copyFeedback = null;
+}
+function showCopyFeedback() {
+  const f = copyFeedback;
+  if (!f?.timer || f.id !== selected || !currentResults()) return;
+  const button = f.description ?
+    preview.querySelector('.vision-detail[data-vision-index="'+f.index+'"] [data-mode=description]') :
+    activeRow?.querySelector('[data-action=copy][data-plain="'+f.plain+'"]');
+  if (button && button !== f.button) {
+    f.button = button;
+    button.classList.add("copy-confirmed");
+  }
+}
 function applyOpenFilters() {
   if (panel.dataset.category !== "preserve") category = panel.dataset.category;
   const favorite = panel.dataset.range === "favorite" || (panel.dataset.range === "preserve" && currentTab === "favorite");
@@ -120,6 +158,7 @@ function applyOpenFilters() {
 if (panel) applyOpenFilters();
 updateTooltips();
 function closePreview(cancelHover = true) {
+  if (loupe) stopLoupe();
   markup?.close();
   if (cancelHover) clearTimeout(hoverTimer);
   clearTimeout(dismissTimer);
@@ -144,8 +183,10 @@ async function loadPreview(imageIndex) {
     if (controller.signal.aborted || preview.querySelector(".vision-editor:not([hidden])")) return;
     if (doc.querySelector("[data-preview-id]")?.dataset.previewId !== previewID) { closePreview(); return; }
     endReveal();
+    stopLoupe();
     preview.replaceChildren(...doc.body.childNodes);
     preview.hidden = false;
+    if (copyFeedback?.description) showCopyFeedback();
     if (imageIndex!==undefined) {
       const detail = preview.querySelector(`.vision-detail[data-vision-index="${imageIndex}"]`);
       detail?.scrollIntoView({block:"nearest"});
@@ -175,6 +216,7 @@ function keepPreview() {
 }
 function receive({name,payload}) {
   if (name === "visible" || name === "hidden") {
+    clearCopyFeedback();
     if (markup) closePreview();
     cancelAnimationFrame(framePending);
     framePending = 0;
@@ -193,6 +235,7 @@ function receive({name,payload}) {
   if (name === "appearance") theme(payload);
   if (name === "notice") toast(String(payload));
   if (name === "markupResult") markup?.result(payload);
+  if (name === "transferStage") transferStage(payload);
   if (name === "transferBusy") {
     const commands = ["export","import","move","legacy"];
     for (const form of document.querySelectorAll("form[data-command]")) {
@@ -201,7 +244,10 @@ function receive({name,payload}) {
       for (const control of form.elements) control.disabled = payload;
     }
     for (const b of document.querySelectorAll("[data-action=resetLocation],[data-action=clear],[data-action=finish],[data-action=collectLogs]")) b.disabled = payload;
-    if (payload) toast(en ? "Working on your data…" : "正在处理数据…");
+    if (payload) {
+      clearTimeout(noticeTimer);
+      $("#notice").textContent = en ? "Working on your data…" : "正在处理数据…";
+    }
     else toast(en ? "Data operation finished" : "数据操作已结束");
   }
   if (name === "visionEditResult" && panel) {
@@ -274,6 +320,7 @@ function receive({name,payload}) {
   if (name === "openPreview") openPreview(payload);
   if (name === "hidden" && panel) {
     panelHidden = true;
+    lastListResponse = null;
     clearTimeout(noticeTimer);
     $("#notice").replaceChildren();
     $("#selection-status").textContent = "";
@@ -345,8 +392,8 @@ function receive({name,payload}) {
     applyOpenFilters();
     if (pendingNotice) { toast(pendingNotice); pendingNotice = ""; }
     else if (panel.dataset.offline) toast(en ? "Storage offline. Temporary history is in the default folder. See Backups & storage." : "原目录暂不可用，新增记录保存在默认目录。详情见偏好设置中的备份与数据位置。");
-    const reset = panel.dataset.top === "true" || searchDirty || hiddenQuery !== queryKey();
     const key = queryKey();
+    const reset = panel.dataset.top === "true" || searchDirty || hiddenQuery !== key;
     const offset = reset ? "0" : filters.offset.value;
     const reuse = !historyDirty && !searchDirty && renderedQuery === key && loadedOffset === offset &&
       loadedDay === new Date().toDateString() && !historyRequest;
@@ -371,10 +418,15 @@ function receive({name,payload}) {
     if (panel.dataset.focus === "true") focusSearch();
     else if (document.activeElement !== scroller) scroller.focus({preventScroll:true});
   }
-  if (name === "hidden" && filters && panel.dataset.clear==="true") { filters.q.value=""; updateTooltips(); }
+  if (name === "hidden" && filters && panel.dataset.clear==="true" && filters.q.value) { filters.q.value=""; updateTooltips(); }
   if (name === "historyChanged" && panel) {
     clearTimeout(hoverTimer);
     if (panelHidden || searchDirty) return;
+    if (copyFeedback && !copyFeedback.timer && payload === copyFeedback.token && currentResults()) {
+      copyFeedback.timer = setTimeout(clearCopyFeedback,1500);
+      showCopyFeedback();
+      $("#selection-status").textContent = en ? "Copied" : "已复制";
+    }
     endReveal();
     if (queuedEnter && queuedEnter === historyRequest) {
       // 等当前查询完成后复查同一条件和选中 ID，避免刷新吞键或改贴别的记录。
@@ -500,15 +552,15 @@ function activateRow(row, active) {
   row.classList.toggle("selected",active);
   row.setAttribute("aria-current",String(active));
   row.querySelector(".record-actions").inert = !active;
-  row.querySelectorAll(".vision-chip").forEach(button => button.inert = !active);
+  if (row.dataset.kind==="files") row.querySelectorAll(".vision-chip").forEach(button => button.inert = !active);
 }
-function pick(id) {
-  const row = rowByID(id);
+function pick(id, row = rowByID(id), updateMask = true) {
   if (id === selected && activeRow === row) {
     if (row) selectedIndex = Number(row.dataset.index);
     return;
   }
   if (id !== selected) {
+    if (copyFeedback) clearCopyFeedback();
     endReveal();
     if (previewKind === "hover") closePreview(false);
   }
@@ -530,9 +582,10 @@ function pick(id) {
       openPreview(selected);
     } else closePreview();
   }
-  updateScrollMask();
+  if (updateMask) updateScrollMask();
 }
 function resetList() {
+  clearCopyFeedback();
   $("#selection-status").textContent = "";
   checkHistory = false;
   expectedSelection = "";
@@ -569,14 +622,18 @@ function updateScrollMask() {
   if (below !== lastMaskBelow) { scroller.toggleAttribute("data-below",below); lastMaskBelow = below; }
 }
 // 先统一测量再折叠，保留收藏、AI 和更多，其他动作仍可由菜单访问。
-function fitActions() {
+function fitActions(fresh) {
+  // 复用的行在宽度不变时已正确折叠，只测量本次插入或替换的操作区。
+  const sameWidth = fresh && lastScrollerWidth === scroller.clientWidth;
+  if (sameWidth && !fresh.length) return;
   lastScrollerWidth = scroller.clientWidth;
-  const actions = [...scroller.querySelectorAll(".record-actions")];
-  for (const group of actions) for (const b of group.children) b.hidden = false;
+  const actions = sameWidth ? fresh : scroller.querySelectorAll(".record-actions");
+  if (!sameWidth) for (const b of scroller.querySelectorAll(".record-actions > [hidden]")) b.hidden = false;
   const hidden = [];
   for (const group of actions) {
     const available = group.closest(".meta").clientWidth - 104;
     let width = group.getBoundingClientRect().width;
+    if (width <= available) continue;
     for (const b of [...group.children].reverse()) {
       if (width <= available) break;
       if (b.matches('[data-action=menu],.favorite-toggle,.vision-button')) continue;
@@ -591,7 +648,7 @@ if (scroller) new ResizeObserver(()=>{
   updateScrollMask();
   if (scroller.clientWidth !== lastScrollerWidth) fitActions();
 }).observe(scroller);
-function layout() {
+function layout(fresh) {
   const r=$(".range");if(!r||!scroller)return;
   const total=Number(r.dataset.total),offset=Number(r.dataset.offset),cards=[...r.querySelectorAll(".record")];
   rangeHeight=Number(r.dataset.height);
@@ -599,23 +656,44 @@ function layout() {
   r.style.setProperty("--image-height",r.dataset.imageHeight+"px");
   r.querySelector(".before").style.height=offset*rangeHeight+"px";
   r.querySelector(".after").style.height=Math.max(0,total-offset-cards.length)*rangeHeight+"px";
-  cards.forEach((row,i) => { row.dataset.index = String(offset+i); });
-  fitActions();
+  cards.forEach((row,i) => {
+    const index = String(offset+i);
+    if (row.dataset.index !== index) row.dataset.index = index;
+  });
   const original = selected;
   const previousIndex = selectedIndex;
   const next = pendingIndex === null ? null : cards[pendingIndex-offset];
   const same = cards.find(row => row.dataset.id === original);
   const fallback = cards[Math.max(0,Math.min(cards.length-1,previousIndex-offset))];
-  if (original && (!same || (same.dataset.masked === "true" && activeRow?.dataset.masked !== "true"))) {
+  if (original && (!same || (same.dataset.masked === "true" && activeRow?.dataset.masked !== "true") ||
+      (same.hasAttribute("data-sensitive") && !activeRow?.hasAttribute("data-sensitive")))) {
     $("#selection-status").textContent = "";
     if (!next && previewID === original) closePreview();
   }
   const active = next || same || ((preserveSelection && original && !restoring) ? null : fallback);
+  // 同一条记录替换节点时先恢复选中外观，再测量。避免先布局隐藏态再移入按钮。
+  if (active && active !== activeRow && active.dataset.id === original) active.classList.add("selected");
+  fitActions(fresh);
   if (original && !same && !next && queuedEnter) {
     queuedEnter = null;
     toast(en ? "Results changed. Check the selection and press again." : "结果已更新，请确认选中记录后再按一次。");
   }
-  pick(active?.dataset.id || (preserveSelection && total ? original : ""));
+  // 只对当前行已确认的变化做反馈；首次出现和虚拟滚动换页不播放。
+  if (active && activeRow && active !== activeRow && active.dataset.id === original && !reducedMotion.matches) {
+    for (const [field,action] of [["favorite","favorite"],["pinned","pin"]]) {
+      if (active.dataset[field] !== activeRow.dataset[field]) {
+        active.querySelector('[data-action="'+action+'"]')?.classList.add("action-changed");
+      }
+    }
+    if (active.dataset.kind === "image" || active.dataset.kind === "files") {
+      const ai = active.querySelector(".record-actions .vision-button");
+      if (ai && ai.dataset.action !== activeRow.querySelector(".record-actions .vision-button")?.dataset.action) {
+        ai.classList.add("action-changed");
+      }
+    }
+  }
+  pick(active?.dataset.id || (preserveSelection && total ? original : ""),active || null,false);
+  if (copyFeedback?.timer) showCopyFeedback();
   if (active && (restoring || next || (original && !same) || (followSelection && selectedIndex !== previousIndex))) focusRecord(active);
   else if (restoreRecordFocus && document.activeElement === document.body) {
     (active || scroller).focus({preventScroll:true});
@@ -630,11 +708,14 @@ function patchRows(xhr) {
   const current = $("#history > .range");
   if (!current || !xhr.responseText || !currentResults() || loadedOffset !== requestOffsets.get(xhr) ||
       !current.querySelector(".record")) return false;
+  // 只弱引用上一份已显示响应，不延长剪贴板内容的生命周期。回收后仍走逐行比对。
+  if (lastListResponse?.deref()?.responseText === xhr.responseText) return [];
   const template = document.createElement("template");
   template.innerHTML = xhr.responseText;
   const next = template.content.firstElementChild;
   if (!next?.matches(".range") || !next.querySelector(".record") || current.dataset.offset !== next.dataset.offset) return false;
   const old = new Map([...current.querySelectorAll(".record")].map(row=>[row.dataset.id,row]));
+  const changed = [];
   let previous = current.querySelector(".before");
   for (const fresh of next.querySelectorAll(".record")) {
     const id = fresh.dataset.id, prior = old.get(id);
@@ -642,7 +723,10 @@ function patchRows(xhr) {
     const reuse = prior && rowMarkup.get(prior) === html && !fresh.querySelector(".file-thumbnail,.semantic-icon[src]") &&
       !(fresh.dataset.kind === "files" && fresh.querySelector(".record-image"));
     const row = reuse ? prior : fresh;
-    if (!reuse) rowMarkup.set(row,html);
+    if (!reuse) {
+      rowMarkup.set(row,html);
+      changed.push(row.querySelector(".record-actions"));
+    }
     if (row !== previous.nextElementSibling) previous.after(row);
     if (prior && !reuse) prior.remove();
     old.delete(id);
@@ -651,7 +735,7 @@ function patchRows(xhr) {
   for (const stale of old.values()) stale.remove();
   Object.assign(current.dataset,next.dataset);
   glintRect = null;
-  return true;
+  return changed;
 }
 document.addEventListener("htmx:beforeSwap", e => {
   if (e.detail.target.id !== "history") return;
@@ -661,10 +745,11 @@ document.addEventListener("htmx:beforeSwap", e => {
   }
   restoreRecordFocus = !!document.activeElement.closest(".record");
   followSelection = !markup && (restoreRecordFocus || previewKind === "manual") && visibleRow(activeRow);
-  if (e.detail.shouldSwap && patchRows(e.detail.xhr)) {
+  const changed = e.detail.shouldSwap && patchRows(e.detail.xhr);
+  if (changed) {
     e.detail.shouldSwap = false;
-    decorate();
-    finishHistory(e.detail.xhr);
+    if (changed.length) decorate();
+    finishHistory(e.detail.xhr,changed);
   }
 });
 document.addEventListener("htmx:beforeRequest", e => {
@@ -705,13 +790,16 @@ document.addEventListener("htmx:afterSwap", e => {
   if (e.detail.target === preview && !panel) frameReady();
   if (e.detail.target.id === "history") finishHistory(e.detail.xhr);
 });
-function finishHistory(xhr) {
+function finishHistory(xhr,fresh) {
   $("#history").hidden = false;
+  // 文件和站点图标可能原址更新，即使模板字节相同也必须再次装载。
+  lastListResponse = typeof WeakRef === "function" && !scroller.querySelector('.record[data-kind="files"],img.semantic-icon')
+    ? new WeakRef(xhr) : null;
   historyDirty = checkHistory;
   loadedOffset = requestOffsets.get(xhr);
   loadedDay = new Date().toDateString();
   renderedQuery = requestQueries.get(xhr);
-  layout();
+  layout(fresh);
   frameReady();
   if (previewID && rowByID(previewID)?.dataset.previewable !== "true") closePreview();
   const queued = queuedEnter === xhr;
@@ -768,7 +856,7 @@ scroller?.addEventListener("scroll",()=>{
   glintRect = null;
   updateScrollMask();
   const r=$(".range");if(!r)return;
-  if (!markup && (previewKind === "hover" || !visibleRow(activeRow))) closePreview();
+  if (previewID && !markup && (previewKind === "hover" || !visibleRow(activeRow))) closePreview();
   else clearTimeout(hoverTimer);
   if (panelHidden || searchDirty || restoring || pendingIndex !== null) return;
   const first=Math.floor(scroller.scrollTop/rangeHeight),offset=Number(r.dataset.offset),count=r.querySelectorAll(".record").length;
@@ -795,6 +883,7 @@ function setEditor(detail,open) {
   const input = editor.querySelector("textarea");
   const text = detail.querySelector(".vision-text");
   if (open) {
+    stopLoupe();
     previewRequest?.abort();
     input.value = text.textContent;
     editor.querySelector("output").textContent = "";
@@ -821,6 +910,49 @@ function sendVisionConfig(action, clear=false) {
     form.querySelector("[data-action=visionTest]").disabled = true;
   }
   send({action, password, patch, flag:clear,requestID:id});
+}
+// 首次明确请求图片工具时才加载，文本历史的启动、滚动不创建画布。
+function loadImageTools() {
+  return toolsReady ??= new Promise((resolve,reject)=>{
+    const script = document.createElement("script");
+    script.src = "/assets/markup.js";
+    script.onload = resolve;
+    script.onerror = () => { script.remove(); toolsReady = null; reject(new Error("markup.js")); };
+    document.head.append(script);
+  });
+}
+function stopLoupe() {
+  loupe?.close();
+  loupe = null;
+}
+async function imageAction(b,id,action) {
+  if (markup || !panel || id !== previewID || id !== selected || !b.isConnected ||
+      preview.querySelector("[data-preview-id]")?.dataset.previewId !== id) return;
+  const image = b.closest(".image-controls").parentElement.querySelector(".preview-image");
+  if (!image) return;
+  keepPreview();
+  previewKind = "manual";
+  queuedEnter = null;
+  previewRequest?.abort();
+  if (action==="previousImage" || action==="nextImage") {
+    stopLoupe();
+    const images = [...preview.querySelectorAll(".preview-image")];
+    const offset = action==="nextImage" ? 1 : -1;
+    const target = images[(images.indexOf(image)+images.length+offset)%images.length];
+    target.parentElement.querySelector('[data-action="'+action+'"]')?.focus({preventScroll:true});
+    target.scrollIntoView({block:"start",behavior:reducedMotion.matches?"instant":"smooth"});
+    return;
+  }
+  try { await loadImageTools(); }
+  catch { if (b.isConnected) toast(en?"Image tools unavailable":"暂时无法加载图片工具"); return; }
+  if (markup || !b.isConnected || !image.isConnected || id!==previewID || id!==selected || !currentResults()) return;
+  if (action==="loupe") {
+    loupe = ImageLoupe.cycle(loupe,b,image,preview);
+    return;
+  }
+  stopLoupe();
+  markup = new MarkupEditor($("#markup"),image,id,b.dataset.source,() => { markup = null; });
+  markup.open();
 }
 async function act(b) {
   const token = openID;
@@ -850,18 +982,7 @@ async function act(b) {
     changeFilters();
     return;
   }
-  if (action==="markup") {
-    if (markup || !panel || id !== previewID || id !== selected || !b.isConnected ||
-        preview.querySelector("[data-preview-id]")?.dataset.previewId !== id) return;
-    keepPreview();
-    previewKind = "manual";
-    queuedEnter = null;
-    previewRequest?.abort();
-    markup = new MarkupEditor($("#markup"), preview.querySelector(".preview-image"), id, b.dataset.source,
-      () => { markup = null; });
-    markup.open();
-    return;
-  }
+  if (["markup","loupe","nextImage","previousImage"].includes(action)) return imageAction(b,id,action);
   const mode = b.dataset.mode || $(".menu")?.dataset.tab || currentTab;
   if(b.dataset.confirm && !(await confirmAction(b.dataset.confirm)))return;
   if (menu && (token !== openID || menu.inert || id !== menuID || !b.isConnected)) return;
@@ -907,8 +1028,14 @@ async function act(b) {
   if(action==="editNote") {$("#note").hidden=false;$('[data-action="note"]').hidden=false;$("#note").focus();return;}
   if(action==="preview" && panel){openPreview(id);return;}
   if(action==="menu"){send({action:"window",window:panel.dataset.menu,id,mode:currentTab});return;}
-  send({action,id,index,window:b.dataset.window,plain:b.dataset.plain==="true",confirmed:!!b.dataset.confirm,
-        field:b.dataset.field,mode,value:action==="note"?$("#note").value:b.dataset.value});
+  const message = {action,id,index,window:b.dataset.window,plain:b.dataset.plain==="true",confirmed:!!b.dataset.confirm,
+        field:b.dataset.field,mode,value:action==="note"?$("#note").value:b.dataset.value};
+  if (action==="copy" && panel) {
+    clearCopyFeedback();
+    message.requestID = requestID();
+    copyFeedback = {token:message.requestID,id,plain:message.plain,description:mode==="description",index};
+  }
+  send(message);
 }
 document.addEventListener("click", e=>{
   if(e.target.closest("#confirm"))return;
@@ -920,6 +1047,7 @@ document.addEventListener("click", e=>{
 });
 document.addEventListener("dblclick",e=>{
   if(e.target.closest("#preview") && !e.target.closest("button,select,a,input,textarea")) {
+    if (loupe) return;
     const id = preview.querySelector("[data-preview-id]")?.dataset.previewId;
     if (id && id === previewID && id === selected) { e.preventDefault(); executeKey("Enter"); }
     return;
@@ -945,9 +1073,12 @@ document.addEventListener("error", e => {
   if (img.matches(".record-image")) img.closest(".record")?.querySelector(".vision-button:not(.described)")?.remove();
   if (img.matches(".file-thumbnail")) img.closest(".file-chip")?.querySelector(".vision-chip:not(.described)")?.remove();
   if (img.matches(".preview-image")) {
-    const detail = img.parentElement.querySelector(".vision-detail");
+    if (loupe?.image === img) stopLoupe();
+    const detail = img.parentElement.querySelector(".image-controls");
     if (detail?.querySelector(".vision-text")) {
-      detail.querySelector(".vision-offline").hidden = false;
+      const offline = detail.querySelector(".vision-offline");
+      if (offline) offline.hidden = false;
+      detail.querySelectorAll(".picture-tool,.markup-open").forEach(b=>b.remove());
       detail.querySelector("[data-action=visionStart]")?.remove();
     } else detail?.remove();
   }
@@ -1038,15 +1169,24 @@ function executeKey(key) {
 function navigate(key){
   if (markup) { markup.key(key); return true; }
   if ($("#confirm").open || panelHidden || composing) return false;
+  if (loupe && key==="Escape") { stopLoupe(); return true; }
+  if (loupe?.key(key)) return true;
   if(key==="Escape"){if(previewID)closePreview();else send({action:"close"});return true;}
   if(!panel)return false;
   if (key === "focusSearch") { focusSearch(); return true; }
-  const rows=[...document.querySelectorAll(".record")],idx=rows.findIndex(e=>e.dataset.id===selected);
   if(key==="ArrowDown"||key==="ArrowUp"){
     queuedEnter = null;
     lockPointer();
     if (searchDirty || restoring) return true;
     const step=key==="ArrowDown"?1:-1;
+    // 常规导航直接沿当前行移动，不重复遍历分页或在聚焦前强制计算渐隐。
+    const adjacent = activeRow?.isConnected && (step>0 ? activeRow.nextElementSibling : activeRow.previousElementSibling);
+    if (adjacent && adjacent.classList.contains("record")) {
+      pick(adjacent.dataset.id,adjacent,false);
+      focusRecord(adjacent);
+      return true;
+    }
+    const rows=[...scroller.querySelectorAll(".record")],idx=rows.findIndex(e=>e.dataset.id===selected);
     if (idx < 0 && selected) {
       const visible = rows.filter(visibleRow);
       const row = step > 0 ? visible[0] : visible.at(-1);
@@ -1108,23 +1248,40 @@ function syncDisplaySettings() {
 syncDisplaySettings();
 function showTint(input) {
   const percent = input.value + "%";
-  input.nextElementSibling.textContent = percent;
+  input.parentElement.nextElementSibling.textContent = percent;
   input.setAttribute("aria-valuetext", percent);
 }
 function syncGlassControls() {
   const style = $('#glass-settings input[type="radio"]:checked')?.value;
   for (const input of document.querySelectorAll("[data-glass-tint]")) {
-    input.closest("label").hidden = input.dataset.glassTint !== style;
+    input.closest(".glass-tint").hidden = input.dataset.glassTint !== style;
     showTint(input);
   }
 }
 syncGlassControls();
-$("#glass-settings")?.addEventListener("input", e => {
-  const input = e.target;
-  if (!input.dataset.glassTint) return;
-  showTint(input);
-  send({action:"previewGlassTint", mode:input.dataset.glassTint, value:input.value});
-});
+for (const input of document.querySelectorAll("[data-glass-tint]")) {
+  const base = Number(input.dataset.default);
+  const track = input.parentElement;
+  track.style.setProperty("--default-tick", "calc("+base+"% + "+(7.5-.15*base)+"px)");
+  // 仅在拖动时吸附。键盘和辅助技术仍可按 1% 微调。
+  let dragging = false;
+  input.addEventListener("pointerdown", () => { dragging = true; });
+  for (const event of ["pointerup","pointercancel","lostpointercapture","blur","keydown"]) {
+    input.addEventListener(event, () => { dragging = false; });
+  }
+  input.addEventListener("input", () => {
+    if (dragging && Math.abs(input.valueAsNumber-base) <= 2) input.valueAsNumber = base;
+    if (input.getAttribute("aria-valuetext") === input.value+"%") return;
+    showTint(input);
+    send({action:"previewGlassTint", mode:input.dataset.glassTint, value:input.value});
+  });
+  input.closest(".glass-tint").querySelector(".tint-default").addEventListener("click", () => {
+    if (input.valueAsNumber === base) return;
+    input.valueAsNumber = base;
+    showTint(input);
+    sendSetting(input.dataset.setting, base);
+  });
+}
 function sendSetting(path, value) {
   const patch = {}; let at = patch; const keys = path.split(".");
   keys.slice(0, -1).forEach(k => { at[k] = {}; at = at[k]; });
@@ -1270,7 +1427,7 @@ scroller?.addEventListener("pointermove", event => {
     queuedEnter = null; restoring = false;
     const focusedRow = document.activeElement.closest(".record");
     pendingIndex = null;
-    pick(card.dataset.id);
+    pick(card.dataset.id,card);
     if (focusedRow && focusedRow !== card) scroller.focus({preventScroll:true});
   }
   if (card !== glintTarget) clearGlint();
@@ -1283,9 +1440,10 @@ scroller?.addEventListener("pointermove", event => {
     if (!card.isConnected || card !== activeRow) return;
     const r = glintRect || (glintRect = card.getBoundingClientRect());
     const y = Math.min(1,Math.max(0,(pointerY-r.top)/r.height));
-    card.style.setProperty("--mx",Math.max(0,Math.min(r.width,pointerX-r.left))+"px");
-    card.style.setProperty("--glint-scale",String(.72+.28*y));
-    card.style.setProperty("--glint-opacity",String(1-.7*y));
+    const light = card.querySelector(".record-glint").style;
+    light.setProperty("--mx",Math.max(0,Math.min(r.width,pointerX-r.left))+"px");
+    light.setProperty("--glint-scale",String(.72+.28*y));
+    light.setProperty("--glint-opacity",String(1-.7*y));
     card.classList.add("reflecting");
   });
 });

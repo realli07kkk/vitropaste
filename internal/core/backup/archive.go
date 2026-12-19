@@ -17,6 +17,7 @@ import (
 	"github.com/realli07kkk/vitropaste/internal/atomicfile"
 	"github.com/realli07kkk/vitropaste/internal/core/paths"
 	"github.com/realli07kkk/vitropaste/internal/core/settings"
+	"github.com/realli07kkk/vitropaste/internal/core/transfer"
 	"github.com/realli07kkk/vitropaste/internal/storage"
 )
 
@@ -99,6 +100,7 @@ func exportPayload(ctx context.Context, l paths.Layout, db *storage.Store, confi
 	if password != "" {
 		m.Encryption = "password"
 	}
+	transfer.Report(ctx, transfer.Process)
 	zipPath := filepath.Join(tmp, "payload.zip")
 	f, err := os.Create(zipPath)
 	if err != nil {
@@ -185,6 +187,7 @@ func exportPayload(ctx context.Context, l paths.Layout, db *storage.Store, confi
 	if err = f.Close(); err != nil {
 		return err
 	}
+	transfer.Report(ctx, transfer.Commit)
 	return writeContainer(ctx, out, zipPath, password)
 }
 

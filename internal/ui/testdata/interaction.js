@@ -21,6 +21,37 @@ async page => {
   await page.goto(new URL("/",page.url()).href);
   await page.mouse.move(2,2);
   await page.waitForFunction(()=>document.querySelector(".record.selected")&&!document.querySelector(".htmx-settling"));
+  const copy=row(0).locator('[data-action=copy][data-plain=false]');
+  const width=await copy.evaluate(el=>el.offsetWidth);
+  await copy.click();
+  const token=await page.evaluate(()=>sent.findLast(m=>m.action==="copy")?.requestID);
+  check(token && !await page.locator(".copy-confirmed").count(),"copy before native response");
+  await send("historyChanged","obsolete");
+  await page.waitForFunction(()=>!document.querySelector(".htmx-request"));
+  check(!await page.locator(".copy-confirmed").count(),"accepted stale copy");
+  await send("historyChanged",token);
+  await page.locator(".copy-confirmed").waitFor();
+  check(await copy.evaluate(el=>el.offsetWidth)===width,"copy changed button width");
+  await page.locator(".copy-confirmed").waitFor({state:"detached"});
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  for(const action of ["favorite","pin"]){
+    const field=action==="pin"?"pinned":"favorite";
+    for(const value of ["true","false"]){
+      const trigger=row(0).locator('[data-action="'+action+'"]');
+      const previous=await page.evaluate(()=>sent.length);
+      await trigger.click();
+      await page.evaluate(async({action,value,previous})=>{
+        const m=sent.slice(previous).find(m=>m.action===action);
+        if(m?.value!==value)throw Error("unexpected "+action+" "+value+" scroll="+document.querySelector("#scroll").scrollTop);
+        const res=await fetch("/fixture/flag",{method:"POST",body:JSON.stringify(m)});
+        if(!res.ok)throw Error(action+" "+res.status+" "+await res.text()+" "+JSON.stringify(m));
+      },{action,value,previous});
+      await send("historyChanged");
+      await page.locator('.record.selected[data-'+field+'="'+value+'"] .action-changed[data-action="'+action+'"]').waitFor();
+      const offset=await page.locator("#scroll").evaluate(s=>s.scrollTop);
+      check(offset===0,"first row moved after "+action+"="+value+" offset="+offset);
+    }
+  }
   await row(0).locator(".vision-button").click();
   await page.locator("#preview .vision-text").waitFor();
   const preview=await stall("preview");
@@ -109,7 +140,7 @@ async page => {
     check(await page.evaluate(async id=>(await fetch("/fixture/mask?id="+id,{method:"POST"})).ok,id),"promote "+kind);
     await send("historyChanged");
     await page.locator('.record[data-id="'+id+'"][data-masked=true]').waitFor();
-    check(!await page.locator("#preview img,#preview textarea,.markup-open").count(),"revealed "+kind);
+    check(!await page.locator("#preview img,#preview textarea,.markup-open,.picture-tool,.image-loupe").count(),"revealed "+kind);
   }
   await send("navigation","focusSearch");
   check(await page.evaluate(()=>document.activeElement.name==="q"),"native search navigation");

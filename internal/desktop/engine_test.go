@@ -386,9 +386,14 @@ func TestThumbnailLifecycle(t *testing.T) {
 type transferWindow struct {
 	shell.Window
 	events []string
+	stages []string
 }
 
 func (w *transferWindow) Emit(_ shell.WindowLabel, name string, payload json.RawMessage) error {
+	if name == "transferStage" {
+		w.stages = append(w.stages, string(payload))
+		return nil
+	}
 	w.events = append(w.events, name+string(payload))
 	return nil
 }
@@ -407,6 +412,10 @@ func TestTransferDispatch(t *testing.T) {
 	if complete || !s.TransferActive(shell.Preference) {
 		t.Fatal("窗口同步执行了备份")
 	}
+	s.transfer.update()
+	if len(w.stages) == 0 {
+		t.Fatal("未报告任务阶段")
+	}
 	rejected := false
 	s.Dispatch(w, shell.Preference, m, func(_ Outcome, err error) { rejected = err != nil })
 	if !rejected {
@@ -419,6 +428,17 @@ func TestTransferDispatch(t *testing.T) {
 	waitVision(t, func() bool { s.pollTransfer(); return complete })
 	if len(w.events) != 2 || w.events[0] != "transferBusytrue" || w.events[1] != "transferBusyfalse" || s.TransferActive(shell.Preference) {
 		t.Fatal(w.events)
+	}
+	last := 0
+	for _, raw := range w.stages {
+		var msg struct {
+			Action string
+			Stage  int
+		}
+		if err := json.Unmarshal([]byte(raw), &msg); err != nil || msg.Action != "export" || msg.Stage <= last || msg.Stage > 3 {
+			t.Fatal(w.stages)
+		}
+		last = msg.Stage
 	}
 }
 

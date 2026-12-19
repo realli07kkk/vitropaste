@@ -7,7 +7,7 @@
 - 原生玻璃着色与合成：`internal/shell/darwin/app_darwin.go`、`internal/shell/darwin/glass_darwin.go`、`internal/shell/windows/backdrop.go`、`internal/shell/windows/compositor_windows.go`、`internal/shell/windows/glass_effect_windows.go`、`internal/shell/windows/animation_windows.go`、`internal/shell/windows/motion.go`
 - 窗口定位、外部收起与非激活导航：`internal/shell/darwin/position_darwin.go`、`internal/shell/darwin/outside_darwin.go`、`internal/shell/windows/position_windows.go`、`internal/shell/windows/navigation_windows.go`
 - 页面结构、卡片派生与安全预览：`internal/ui/pages/screens.templ`、`internal/ui/pages/model.go`、`internal/ui/router.go`、`internal/ui/card.go`、`internal/ui/link_preview.go`、`internal/core/richtext/render.go`
-- 样式与交互：`internal/ui/assets/glass.css`、`internal/ui/assets/app.js`
+- 样式与交互：`internal/ui/assets/glass.css`、`internal/ui/assets/app.js`、按需加载的 `internal/ui/assets/markup.js`
 
 ---
 
@@ -137,6 +137,7 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
   - 搜索、分组、收藏或分类筛选无结果时，空状态按当前条件显示专属文案并提供「清除筛选」按钮；完全无历史记录时仅展示引导文案，不显示清除按钮。
 
 ### 4.2 独立次级窗口（`.dialog-page`）
+- 偏好页签和玻璃样式均用一个共享的滑块在等宽选项间移动，保留 tab 和 radio 的键盘语义。独立布尔设置采用可聚焦的原生 checkbox 开关。着色滑块的刻度和恢复按钮从 `settings.Defaults` 读取当前样式的默认值，指针拖动到默认值前后两个百分点内时吸附，键盘微调不吸附。预览和提交仍分别走 `input` 与 `change`。
 - 偏好设置、首次设置、软件更新窗口沿用 `@brand`（纯 CSS 层叠标 `.brand::before` + `VitroPaste` + `.window-title`）与三段式 `header / section / footer` 布局，`section` 不加滚动边缘渐隐。
 - 偏好设置在标题栏与滚动区之间固定显示「应用设置」和「构建信息」页签，外圆角 `12px`、内边距 `3px`、按钮圆角 `9px`。默认显示应用设置，支持点击、左右方向键和 Home / End 切换。两个面板独立滚动，切换时保留表单内容和折叠状态，底部操作始终可用。构建信息只读，完整 Git 提交编号可选取，构建时间带本地时区偏移。
 - 在偏好设置点击「检查更新」时打开软件更新窗口并立即查询。检查进度、结果和纯文本发布说明显示在当前版本下方，保留换行。检查和下载期间禁用重复操作。手动检查完成时不重新激活窗口。新安装默认每天自动检查一次正式版，只在发现未跳过的可用更新时弹窗。
@@ -188,6 +189,9 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 - 扩展信息 `.detail-meta`（行数、字数、复用次数 `×N`、未按该分组筛选时的所属分组名）在宽容器（`≥ 560px`）以极轻圆角胶囊紧随元信息展示（`max-width: 44%`）。
 
 ### 5.4 分割线、选中态、按需操作区与键鼠交互
+- 主面板操作反馈只在动作发生时播放。搜索获得焦点时上沿短暂高亮，悬停和按下仅改变图标或按钮的视觉大小。收藏、置顶与 AI 按钮跟随同一记录刷新后确认的状态变化，不在新行出现时依次播放。面板内普通复制按钮的请求号随双端成功写回后的 `historyChanged` 返回（`shell.Message.NotifyReuse`），保留原按钮宽度显示对勾 1.5 秒。换项、隐藏、变更查询时清除，复制后隐藏面板不等待反馈。标注的写回结果仍走 `markupResult`。
+- 同页、同宽度刷新只测量新增或替换行的操作区，窗口宽度改变时完整复算。相邻键盘选择直接访问当前行的兄弟节点，跨页仍按原绝对位置恢复。滚动渐隐变量仅用于滚动容器，边光参数只写到 `.record-glint`，不向整行子树传播。
+- 同一条记录替换节点时先恢复选中样式，再测量按钮。行尾控件的滚动边距留出上方正文空间，避免连续点击将行首推出可见区。当前页没有文件或站点图标时，`patchRows` 可通过上一份已显示响应的弱引用跳过完全相同的 HTML 解析。隐藏时清除弱引用；不支持或已回收时继续逐行比较，不改变查询与选中校验。
 - **分割线**：常态 `.record::after` 绘制左右内缩 `12px` 的 `1px` `--row-divider`；末尾项、悬停/选中项以及紧邻悬停/选中项上方的一项自动隐藏分割线，保证高光玻璃层边界干净。
 - **选中态与指针边光**。独立 `.record-fill` 通过透明度过渡，进入 120ms，退出 90ms。镜面边缘 130ms，阴影 150ms。指针光仅沿选中行上缘显示，随横向指针移动，纵向位置从上至下对应 72 至 100px 的径向范围和 100% 至 30% 的峰值比例。离开时用 100ms 淡出。按键拖动、确认框、隐藏、切换选择和减少动态效果时停止跟随。
 - **悬停与键盘选中**：
@@ -211,6 +215,7 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 - `#scroll`、`#preview` 与 `.dialog-page section` 使用双端一致的 `8px` 透明轨道 + `4px` 视觉宽度的圆角悬浮滑块（常态透明、容器悬停显现）。
 
 ### 6.2 预览浮层与联网链接元数据
+- 非敏感图片和文件图片可使用放大镜。多图文件的前后按钮沿当前文件列表定位，保留文件顺序与粘贴目标。开启放大镜时把悬停预览固定为主动预览，阻止双击误贴；按钮聚焦时方向键移动镜片，Esc 先退出放大镜。预览使用已解码的同源图像，文件图片受现有解码上限约束，不另读原文件。
 - **主面板内联居中预览（`#preview`）**：居中悬浮于主面板内（`width: min(540px, calc(100% - 32px))`，`max-height: calc(100% - 48px)`，`border-radius: 14px`，`backdrop-filter: blur(30px) saturate(160%)`）；不放置通用底部复制/关闭按钮，双击非控件区域直接粘贴当前预览记录。
 - **主动预览**。空格和菜单只为图片、文件和被遮盖的记录提供预览入口。移过列表不会切换主动预览。方向键在可见的图片和文件间切换预览，切到文本、链接或被遮盖的记录时直接收起。点击浮层外的列表、滚出可见区域、关闭窗口或按 Esc 会收起预览并终止旧请求。点击记录仍遵循原有复制、粘贴偏好。
 - **图片预览**。图片记录和带有图片缩略图的文件记录支持鼠标悬停延迟预览（受 `preview.imageHoverEnabled` 与 `300 / 500 / 1000 ms` 延迟配置控制，悬停操作按钮区不触发；指针移出记录后延迟 `240ms` 收起，移入 `#preview` 保持、移出即关；滚动或面板隐藏时立即关闭）。图片预览自动按图像尺寸收缩容器（`padding: 6px`、隐藏类型 `<small>`，`.preview-image` 上限 `min(640px, calc(100vw - 48px)) × calc(100vh - 60px)`）。单张图片文件只展示图片和备注，多文件预览按原顺序保留各项路径并就地显示可预览的图片。文件图片由系统后台解码，缩略图最长边 300px，预览最长边 1280px，不在历史库另存原图。
@@ -228,6 +233,9 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 
 ### 6.2.2 图片标注
 
+- `loadImageTools` 仅在首次请求放大镜或标注时加载脚本。前者不加载 Fabric。`ImageLoupe` 仅在开启时创建小画布，按指针、尺寸和标注变化合并到下一帧，停止输入后不自行循环。标注放大镜从已合成的画布采样，避开当前笔尖。退出后取消帧、解绑事件、断开尺寸观察并释放像素缓冲。
+- `MarkupEditor.startCompare` 仅在存在标注时启用。左侧通过 `backdrop` 复用马赛克底图，右侧沿用标注画布。移动分隔线只改变裁剪，调整窗口尺寸时重算底图。对照和放大互斥，Esc、返回编辑或提交时释放临时图层。两者均不进入撤销栈或透明导出图层。
+
 - 主面板内非敏感的「图片」预览将「标注图片」与「AI 图片理解」按此顺序放在图片下方同一行，等高、右对齐，按钮间距 `6px`。已有描述时管理按钮也放在这一行，空间不足时横向滚动。编辑 AI 描述时隐藏整行，显示保存与取消。文件预览不提供标注。
 - 进入标注会固定当前预览，暂停悬停切换和列表导航。同一记录的后台刷新保留标注，关闭面板或记录消失、被遮盖时清除草稿。切换历史库后拒绝旧草稿写回。
 - 标注对话框 `#markup` 四周留 `8px`，圆角 `14px`，使用 `--island` 和原有明暗色层级。工具栏和画布距边缘 `6px`，内圆角 `8px`。工具采用 `24×24` 视口、`16px` 大小、`1.5px` 圆角描边，马赛克用实心棋盘格。工具组与七色、三档线宽或字号控件在窄窗换行。底栏左侧依次提供撤销、重做、删除和「还原原图」，右侧为取消、复制和粘贴。
@@ -236,6 +244,7 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 - Fabric.js 7.4.0 在首次标注时从同源资源按需加载。原图与马赛克预览不进入透明标注 PNG。Go 在后台核对原图指纹、记录及库版本，先对原图应用马赛克，再按原尺寸叠加标注。单边最多 16384 像素，面积最多 33554432 像素，透明 PNG 上限 8 MiB。只写回合成图，按成品指纹防重，对原记录记一次复用，不附加 AI 描述。合成或写回失败时保留仍有效的编辑现场。
 
 ### 6.3 次级浮层与提示一致性
+- 备份、导入与迁移使用 `internal/core/transfer.Progress` 标记准备、处理和写入或切换三个阶段。`internal/desktop/transfer.go` 在已有的会话轮询中向任务发起窗口发送变化的 `transferStage`，任务结束时清除，短任务无需补播。使用阶段编号和文字，不推测完成百分比，不增加定时器。
 - `#preview`、`dialog` 确认框、`#notice` 底部提示条、`.menu` 右键菜单与设置页折叠组 `details` 统一使用 `--island` 磨砂玻璃语义（其中 `dialog`/`#notice`/`.menu`/`details` 共用 `blur(24px) saturate(150%)` 与 `--card-shadow`）；`#preview`（125ms 位移淡入，不对带 `backdrop-filter` 的容器做缩放）、`#notice`（140ms）与 `dialog[open]`（150ms）使用纯合成层入场过渡，并在 `prefers-reduced-motion: reduce` 下关闭。
 - 右键菜单悬停与键盘聚焦态采用系统强调色白字（普通项 `--accent`，删除项 `--danger`）。
 - `#notice` 居中悬浮于底部 `10px`，默认 `5s` 自动消失；macOS 粘贴权限被拒时附加「打开授权设置」快捷按钮。
@@ -267,6 +276,8 @@ VitroPaste 采用 **原生玻璃浮窗极简列表**（macOS Spotlight / Liquid 
 ---
 
 ## 7. 变更与同步流程
+
+- 界面行为回归覆盖 `internal/ui/testdata/{history,interaction,markup,opening}.js`。额外启用 `VITROPASTE_UI_BENCH=1` 时单独执行 `performance.js`，用同一临时库负载对比首行显示、各批操作的主线程耗时及布局次数，检查空闲请求、画布、动画和列表复用。命令见 [开发与验证](../README.md#开发与验证)。
 
 1. 调整界面视觉、圆角、行高、材质透明度、卡片形态或交互行为时，先核对本契约，避免破坏同心几何、双端对比度与常态降噪原则。
 2. 如需修改契约本身，在同一次提交中更新 `docs/design.md` 的对应章节与数值表。

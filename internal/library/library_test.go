@@ -15,6 +15,7 @@ import (
 	"github.com/realli07kkk/vitropaste/internal/core/backup"
 	"github.com/realli07kkk/vitropaste/internal/core/clipboard"
 	"github.com/realli07kkk/vitropaste/internal/core/paths"
+	"github.com/realli07kkk/vitropaste/internal/core/transfer"
 	"github.com/realli07kkk/vitropaste/internal/storage"
 )
 
@@ -72,7 +73,8 @@ func checkCount(t *testing.T, b *Library, n int64, gen uint64) {
 }
 
 func TestBackupRoundTrip(t *testing.T) {
-	ctx := t.Context()
+	var progress transfer.Progress
+	ctx := progress.Track(t.Context())
 	b, l := newLibrary(t)
 	capture(t, b, "first")
 	if err := os.MkdirAll(l.Resources(), 0700); err != nil {
@@ -90,6 +92,9 @@ func TestBackupRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if progress.Current() != transfer.Commit {
+		t.Fatal("打包结束前未报告写入阶段")
+	}
 	for path, want := range map[string]bool{plain: false, enc: true} {
 		mode, err := backup.Encrypted(path)
 		if err != nil || mode != want {
@@ -97,8 +102,12 @@ func TestBackupRoundTrip(t *testing.T) {
 		}
 	}
 	capture(t, b, "second")
+	ctx = progress.Track(t.Context())
 	if _, err = b.Import(ctx, enc, "wrong", false); err == nil {
 		t.Fatal("accepted wrong password")
+	}
+	if progress.Current() != transfer.Prepare {
+		t.Fatal("校验失败仍推进了恢复阶段")
 	}
 	checkCount(t, b, 2, 1)
 	if err = os.WriteFile(resource, []byte("changed"), 0600); err != nil {
@@ -109,6 +118,9 @@ func TestBackupRoundTrip(t *testing.T) {
 	}
 	if _, err = b.Import(ctx, enc, "password1", false); err != nil {
 		t.Fatal(err)
+	}
+	if progress.Current() != transfer.Commit {
+		t.Fatal("恢复未报告切换阶段")
 	}
 	checkCount(t, b, 1, 2)
 	r, err := os.ReadFile(resource)
@@ -184,12 +196,16 @@ func TestImportRejectsBrokenArchives(t *testing.T) {
 }
 
 func TestMoveAndRecover(t *testing.T) {
-	ctx := context.Background()
+	var progress transfer.Progress
+	ctx := progress.Track(context.Background())
 	b, l := newLibrary(t)
 	capture(t, b, "move me")
 	dest := l.CustomRoot(t.TempDir())
 	if err := b.Move(ctx, dest); err != nil {
 		t.Fatal(err)
+	}
+	if progress.Current() != transfer.Commit {
+		t.Fatal("迁移未报告切换阶段")
 	}
 	checkCount(t, b, 1, 2)
 	next, err := paths.Resolve(filepath.Dir(l.Anchor), "dev")

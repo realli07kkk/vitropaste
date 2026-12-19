@@ -313,7 +313,7 @@ func (a *app) command(w *window, m shell.Message) {
 			a.report(w, err)
 		} else {
 			a.finishWrite(m.Action, target, next, cfg.CopyThenHideWindow)
-			a.changed()
+			m.NotifyReuse(a.windows[shell.Clipboard], cfg.CopyThenHideWindow)
 		}
 	case "installUpdate":
 		if w.label == shell.Update {

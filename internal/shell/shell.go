@@ -79,6 +79,15 @@ func (m Message) IsMarkup() bool {
 	return m.Mode == "annotated" || m.Markup != nil
 }
 
+// 仅在写回成功后调用。复用原有刷新消息，避免一次额外的 WebView 往返。
+func (m Message) NotifyReuse(w Window, hideCopy bool) {
+	data := json.RawMessage("null")
+	if m.Action == "copy" && !hideCopy && !m.IsMarkup() && m.RequestID != "" {
+		data, _ = json.Marshal(m.RequestID)
+	}
+	w.Emit(Clipboard, "historyChanged", data)
+}
+
 // 结果只解除对应请求的忙碌状态；具体错误沿用原生通知与权限提示。
 func (m Message) MarkupResult(w Window, success bool) {
 	if m.IsMarkup() {

@@ -20,6 +20,7 @@ import (
 	"github.com/realli07kkk/vitropaste/internal/core/backup"
 	"github.com/realli07kkk/vitropaste/internal/core/paths"
 	"github.com/realli07kkk/vitropaste/internal/core/settings"
+	"github.com/realli07kkk/vitropaste/internal/core/transfer"
 	"github.com/realli07kkk/vitropaste/internal/storage"
 )
 
@@ -181,6 +182,7 @@ func (b *Library) Import(ctx context.Context, file, password string, merge bool)
 	return b.installImport(ctx, d, incoming, merge, false)
 }
 func (b *Library) installImport(ctx context.Context, d *Data, incoming string, merge, legacy bool) (storage.MergeResult, error) {
+	transfer.Report(ctx, transfer.Process)
 	root := d.Layout.Root
 	work, err := os.MkdirTemp(root, ".vitropaste-swap-*")
 	if err != nil {
@@ -232,6 +234,7 @@ func (b *Library) installImport(ctx context.Context, d *Data, incoming string, m
 			return result, err
 		}
 	}
+	transfer.Report(ctx, transfer.Commit)
 	if err = b.swap(ctx, d.Layout, work, parts); err != nil {
 		return storage.MergeResult{}, err
 	}
@@ -302,6 +305,7 @@ func (b *Library) Move(ctx context.Context, target string) error {
 		return err
 	}
 	defer discardStage(target, work)
+	transfer.Report(ctx, transfer.Process)
 	if err = clone(ctx, d, filepath.Join(work, "next"), dataParts, false); err != nil {
 		return err
 	}
@@ -310,6 +314,7 @@ func (b *Library) Move(ctx context.Context, target string) error {
 	}
 	l := old
 	l.Root, l.OfflineRoot = target, ""
+	transfer.Report(ctx, transfer.Commit)
 	if err = b.swap(ctx, l, work, dataParts); err != nil {
 		return err
 	}

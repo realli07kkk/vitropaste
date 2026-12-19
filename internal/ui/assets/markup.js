@@ -1,3 +1,104 @@
+// 只在启用期间保留小画布。预览取已解码图片，标注取当前合成画布，避免穿透马赛克。
+class ImageLoupe {
+  static cycle(current, button, image, host) {
+    if (current?.button === button && current.zoom === 2) {
+      current.setZoom(3);
+      return current;
+    }
+    current?.close();
+    return current?.button === button ? null : new ImageLoupe(button,image,host);
+  }
+
+  constructor(button,image,host) {
+    this.button = button;
+    this.label = button.title;
+    this.image = image;
+    this.host = host;
+    this.editing = image instanceof HTMLCanvasElement;
+    this.x = this.y = .5;
+    const lens = this.lens = document.createElement("canvas");
+    lens.className = "image-loupe";
+    lens.setAttribute("aria-hidden","true");
+    host.append(lens);
+    this.events = new AbortController();
+    const options = {passive:true,signal:this.events.signal};
+    const move = e => {
+      this.pointer = {x:e.clientX,y:e.clientY};
+      this.schedule();
+    };
+    const surface = this.editing ? host : image;
+    surface.addEventListener("pointermove",move,options);
+    surface.addEventListener("pointerdown",move,options);
+    if (!this.editing) image.addEventListener("load",()=>this.schedule(),options);
+    this.observer = new ResizeObserver(()=>this.schedule());
+    this.observer.observe(image);
+    this.setZoom(2);
+  }
+  setZoom(zoom) {
+    this.zoom = zoom;
+    this.button.dataset.zoom = zoom+"×";
+    this.button.title = (en?"Magnifier ":"放大镜 ")+zoom+"×"+(zoom===2?(en?" · Next 3×":" · 下一档 3×"):(en?" · Turn off":" · 点击关闭"));
+    this.button.setAttribute("aria-label",this.button.title);
+    this.button.setAttribute("aria-pressed","true");
+    this.schedule();
+  }
+  key(key) {
+    if (document.activeElement !== this.button || !key.startsWith("Arrow")) return false;
+    this.pointer = null;
+    this.x += ({ArrowLeft:-1,ArrowRight:1}[key]||0)*.04;
+    this.y += ({ArrowUp:-1,ArrowDown:1}[key]||0)*.04;
+    this.schedule();
+    return true;
+  }
+  schedule() {
+    if (this.frame) return;
+    this.frame = requestAnimationFrame(()=>{
+      this.frame = 0;
+      this.draw();
+    });
+  }
+  draw() {
+    const {image,host,lens,zoom,pointer} = this;
+    const w = image.naturalWidth ?? image.width, h = image.naturalHeight ?? image.height;
+    if (!w || !h || !image.isConnected) return;
+    const r = image.getBoundingClientRect(), box = host.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const clamp = (n,max=1)=>Math.min(max,Math.max(0,n));
+    this.x = clamp(pointer ? (pointer.x-r.left)/r.width : this.x);
+    this.y = clamp(pointer ? (pointer.y-r.top)/r.height : this.y);
+    this.pointer = null;
+    const size = Math.floor(Math.min(144,host.clientWidth,host.clientHeight,this.editing?144:r.height,r.width));
+    const pixels = Math.ceil(size*Math.min(2,devicePixelRatio));
+    if (!pixels) return;
+    if (lens.width!==pixels || lens.height!==pixels) {
+      lens.width = lens.height = pixels;
+      lens.style.width = lens.style.height = size+"px";
+    }
+    const left = this.x*r.width+r.left-box.left-host.clientLeft;
+    const top = this.y*r.height+r.top-box.top-host.clientTop;
+    const offset = this.editing ? (left > box.width/2 ? -size-16 : 16) : -size/2;
+    const x = clamp(left+offset,host.clientWidth-size)+host.scrollLeft;
+    const y = (this.editing ? clamp(top-size/2,host.clientHeight-size) :
+      r.top-box.top-host.clientTop+clamp(this.y*r.height-size/2,r.height-size))+host.scrollTop;
+    lens.style.transform = "translate("+x+"px,"+y+"px)";
+    const ctx = lens.getContext("2d");
+    const sw = w*size/r.width/zoom, sh = h*size/r.height/zoom;
+    ctx.clearRect(0,0,pixels,pixels);
+    ctx.drawImage(image,this.x*w-sw/2,this.y*h-sh/2,sw,sh,0,0,pixels,pixels);
+  }
+  close() {
+    this.events.abort();
+    this.observer.disconnect();
+    if (this.frame) cancelAnimationFrame(this.frame);
+    this.lens.remove();
+    this.lens.width = this.lens.height = 0;
+    delete this.button.dataset.zoom;
+    this.button.title = this.label;
+    this.button.setAttribute("aria-label",this.label);
+    this.button.setAttribute("aria-pressed","false");
+  }
+}
+
 // 只在首次进入标注时加载本地 Fabric.js，不延长剪贴板首帧的等待时间。
 let fabricReady;
 function loadFabric() {
@@ -40,6 +141,16 @@ class MarkupEditor {
       if (mark === "cancel") return this.key("Escape");
       if (this.busy) return;
       this.finishText();
+      if (this.compare) {
+        this.stopCompare();
+        if (mark === "compare") return;
+      }
+      if (mark === "compare") return this.startCompare(b);
+      if (mark === "loupe") {
+        this.loupe = ImageLoupe.cycle(this.loupe,b,this.canvas.getContext().canvas,this.stage);
+        b.focus({preventScroll:true});
+        return;
+      }
       if (mark === "copy" || mark === "paste") return this.submit(mark);
       if (ink || size !== undefined) this.restyle(ink, size);
       else if (mark === "undo" || mark === "redo") this.restore(mark === "undo" ? -1 : 1);
@@ -58,6 +169,7 @@ class MarkupEditor {
       if (e.metaKey || e.ctrlKey) {
         if (this.active()?.isEditing || !["z","y"].includes(key.toLowerCase())) return;
         e.preventDefault();
+        this.stopCompare();
         if (!this.busy) this.restore(e.shiftKey || key.toLowerCase() === "y" ? 1 : -1);
       } else if (this.key(key, e.repeat)) {
         e.preventDefault();
@@ -86,7 +198,8 @@ class MarkupEditor {
       this.resize();
       this.observer = new ResizeObserver(() => this.resize());
       this.observer.observe(this.stage);
-      c.on("before:render", ({ctx}) => this.backdrop(ctx));
+      c.on("before:render", ({ctx}) => { if (ctx === c.getContext()) this.backdrop(ctx); });
+      c.on("after:render", ({ctx}) => { if (this.loupe && ctx === c.getContext()) this.loupe.schedule(); });
       c.on("mouse:down", event => this.start(event));
       c.on("mouse:move", event => this.move(event));
       c.on("mouse:up", event => this.end(event));
@@ -117,6 +230,8 @@ class MarkupEditor {
     if (this.events.signal.aborted) return;
     this.events.abort();
     this.observer?.disconnect();
+    this.stopCompare();
+    this.stopLoupe();
     if (this.canvas) {
       this.canvas.off();
       this.canvas.discardActiveObject();
@@ -137,6 +252,65 @@ class MarkupEditor {
     // 线宽、字号按首次显示大小换算为原图像素，调整窗口后不改变已画内容。
     // 小图放大预览时也要保证普通描边在最终 PNG 中超过一个像素。
     this.unit ??= Math.max(0.5, 1 / scale);
+    if (this.compare) this.drawComparison();
+  }
+
+  stopLoupe() {
+    this.loupe?.close();
+    this.loupe = null;
+  }
+
+  // 对照时锁住编辑，左侧复用含马赛克的底图。拖动只改变裁剪，不重绘或导出整张原图。
+  startCompare(button) {
+    this.stopLoupe();
+    this.canvas.discardActiveObject();
+    this.canvas.requestRenderAll();
+    const host = this.canvas.getContext().canvas.parentElement;
+    const layer = document.createElement("canvas");
+    const handle = document.createElement("span");
+    const slider = document.createElement("input");
+    layer.className = "compare-base";
+    handle.className = "compare-line";
+    slider.className = "compare-range";
+    slider.type = "range";
+    slider.value = "50";
+    slider.setAttribute("aria-label",en?"Before on left, annotated on right. Pixelation retained.":"左侧标注前，右侧标注后，两侧保留马赛克");
+    const move = () => {
+      host.style.setProperty("--split",slider.value+"%");
+      slider.setAttribute("aria-valuetext",slider.value+"%");
+    };
+    slider.addEventListener("input",move);
+    this.compare = {button,host,layer,handle,slider};
+    move();
+    host.classList.add("comparing");
+    host.append(layer,handle,slider);
+    this.drawComparison();
+    this.update();
+    slider.focus({preventScroll:true});
+  }
+  drawComparison() {
+    const {layer} = this.compare;
+    const canvas = this.canvas.getContext().canvas;
+    layer.width = canvas.width;
+    layer.height = canvas.height;
+    const ctx = layer.getContext("2d");
+    const scale = canvas.width/this.canvas.width;
+    ctx.scale(scale,scale);
+    this.backdrop(ctx);
+  }
+  stopCompare() {
+    if (!this.compare) return;
+    const {host,layer,slider,handle,button} = this.compare;
+    this.compare = null;
+    host.classList.remove("comparing");
+    host.style.removeProperty("--split");
+    slider.remove();
+    handle.remove();
+    layer.remove();
+    layer.width = layer.height = 0;
+    if (this.events.signal.aborted) return;
+    this.update();
+    button.focus({preventScroll:true});
   }
 
   active() { return this.canvas?.getActiveObject(); }
@@ -150,7 +324,6 @@ class MarkupEditor {
   // 原图只在预览画布绘制，导出的独立画布保持透明。马赛克由 Go 对原图执行。
   backdrop(ctx) {
     const c = this.canvas;
-    if (ctx !== c.getContext()) return;
     ctx.save();
     ctx.transform(...c.viewportTransform);
     ctx.drawImage(this.image,0,0,this.width,this.height);
@@ -212,13 +385,19 @@ class MarkupEditor {
     const active = this.active();
     const selected = active && active.mark !== "mosaic";
     if (selected) { this.ink = active.ink; this.size = active.weight; }
+    const hasMarks = !!this.canvas?.getObjects().length;
     const commands = {undo:this.index > 0,redo:this.index+1 < this.history.length,
-      delete:!!active,reset:!!this.canvas?.getObjects().length,copy:true,paste:true};
+      delete:!!active,reset:hasMarks,copy:true,paste:true};
     for (const b of this.dialog.querySelectorAll("[data-mark],[data-ink],[data-size]")) {
       const {mark,ink,size} = b.dataset;
       if (mark === "cancel") { b.disabled = !!this.pending; continue; }
       b.disabled = this.busy || commands[mark] === false;
       if (mark in commands) continue;
+      if (mark === "loupe" || mark === "compare") {
+        b.setAttribute("aria-pressed",String(mark==="loupe" ? !!this.loupe : !!this.compare));
+        if (mark==="compare" && !hasMarks) b.disabled = true;
+        continue;
+      }
       const pressed = mark ? mark === this.tool : ink ? ink === this.ink : Number(size) === this.size;
       b.setAttribute("aria-pressed",String(pressed));
       if (!mark && (this.tool === "mosaic" || active?.mark === "mosaic")) b.disabled = true;
@@ -233,7 +412,8 @@ class MarkupEditor {
       ellipse: en ? "Drag to draw an ellipse" : "拖动绘制椭圆",
       mosaic: en ? "Drag to pixelate an area" : "拖动框选马赛克区域"
     };
-    this.hint.textContent = this.busy ? (en ? "Working…" : "正在处理…") : active?.isEditing ?
+    this.hint.textContent = this.busy ? (en ? "Working…" : "正在处理…") : this.compare ?
+      (en ? "Before | After · Pixelation retained" : "左侧标注前，右侧标注后 · 保留马赛克") : active?.isEditing ?
       (en ? "Enter to finish · Shift+Enter for a new line" : "回车完成输入 · Shift+回车换行") : hints[this.tool];
   }
 
@@ -372,13 +552,22 @@ class MarkupEditor {
 
   key(key, repeat=false) {
     if (this.pending) return true;
+    if (this.compare) {
+      if (key === "Escape") { this.stopCompare(); return true; }
+      if (key!=="Enter") return false;
+      this.stopCompare();
+    }
     if (this.active()?.isEditing) {
       if (!["Escape","Enter"].includes(key)) return false;
       this.finishText();
       this.stage.focus({preventScroll:true});
       return true;
     }
-    if (key === "Escape") { this.close(); return true; }
+    if (key === "Escape") {
+      if (this.loupe) this.stopLoupe(); else this.close();
+      return true;
+    }
+    if (this.loupe?.key(key)) return true;
     if (this.busy || this.from) return true;
     if (key === "Enter") { if (!repeat) this.submit("paste"); return true; }
     if (key === "Delete" || key === "Backspace") { if (!repeat) this.remove(); return true; }
@@ -396,6 +585,7 @@ class MarkupEditor {
 
   async submit(action) {
     if (this.busy || this.from) return;
+    this.stopLoupe();
     this.finishText();
     this.busy = true;
     this.update();

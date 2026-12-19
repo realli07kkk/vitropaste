@@ -296,6 +296,11 @@ button {
   transition: background-color .14s ease, color .14s ease, border-color .14s ease;
 }
 button:hover { background: var(--button-hover); }
+@media (prefers-reduced-motion: no-preference) {
+  button:not(:disabled):active { scale: .97; }
+  .record-actions button:hover svg { scale: 1.08; }
+  .record-actions button:active svg { scale: .94; }
+}
 button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 @keyframes preview-in {
@@ -392,6 +397,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 }
 #filters { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
 .search-field {
+  position: relative;
   flex: 1;
   min-width: 0;
   height: 34px;
@@ -408,6 +414,17 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .search-field:focus-within {
   background: var(--search-focus);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 45%), 0 0 0 1px var(--search-ring), 0 1px 6px rgb(0 0 0 / 5%);
+}
+@keyframes search-glint {
+  0% { opacity: 0; transform: translateX(-24%); }
+  38% { opacity: 1; }
+  100% { opacity: 0; transform: translateX(24%); }
+}
+.search-field:focus-within::before {
+  position: absolute; content: ""; pointer-events: none;
+  left: 20%; top: 0; width: 60%; height: 1px; opacity: 0;
+  background: linear-gradient(90deg,transparent,var(--search-ring),var(--accent),var(--search-ring),transparent);
+  animation: search-glint .22s ease-out;
 }
 .search-icon {
   flex: none;
@@ -538,6 +555,12 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .tool-icon[aria-pressed=true] .resume-mark { display: block; fill: currentColor; stroke: none; }
 
 /* 列表区域：通透边缘渐隐 + 纤细悬浮滚动条 */
+/* 避免滚动时把蒙版参数传给整页记录。旧 WebView 忽略注册时仍使用原有回退值。 */
+@property --fade-top { syntax: "<length>"; inherits: false; initial-value: 18px; }
+@property --fade-bottom { syntax: "<length>"; inherits: false; initial-value: 24px; }
+@property --start-mask { syntax: "<color>"; inherits: false; initial-value: black; }
+@property --end-mask { syntax: "<color>"; inherits: false; initial-value: black; }
+@property --scroll-mask { syntax: "*"; inherits: false; }
 #scroll {
   --scroll-mask: linear-gradient(to bottom, var(--start-mask, black), black var(--fade-top, 18px), black calc(100% - var(--fade-bottom, 24px)), var(--end-mask, black));
   padding: 6px 10px 14px;
@@ -806,6 +829,8 @@ section .record.selected::before { opacity: 1; }
   opacity: 0;
 }
 .record-actions button {
+  /* 键盘或辅助工具定位行尾按钮时，给上方正文留出完整的可视空间。 */
+  scroll-margin-block: calc(var(--row-height,106px) - 24px) 12px;
   display: grid;
   place-items: center;
   flex: none;
@@ -845,6 +870,27 @@ section .record.selected::before { opacity: 1; }
 .record-actions .favorite-toggle[aria-pressed=true] svg { fill: currentColor; }
 .record[data-pinned=true] .record-actions button[data-action=pin] { color: var(--accent); }
 .record[data-pinned=true] .record-actions button[data-action=pin] svg { fill: currentColor; }
+@keyframes action-confirm {
+  0% { transform: scale(.84); }
+  56% { transform: scale(1.13); }
+  100% { transform: scale(1); }
+}
+@keyframes action-pin {
+  0% { transform: translateY(-2px); }
+  55% { transform: translateY(1px); }
+  100% { transform: translateY(0); }
+}
+.action-changed svg { animation: action-confirm .2s ease-out; }
+.action-changed[data-action=pin] svg { animation-name: action-pin; }
+button.copy-confirmed { position: relative; }
+:is(.record-actions,.vision-detail) button.copy-confirmed[data-action=copy] { color: transparent; transition: none; }
+button.copy-confirmed svg { visibility: hidden; }
+button.copy-confirmed::after {
+  content: ""; position: absolute; left: 50%; top: 50%;
+  width: 5px; height: 10px; border: solid #087448; border-width: 0 2px 2px 0;
+  transform: translate(-50%,-60%) rotate(45deg);
+}
+[data-theme=dark] button.copy-confirmed::after { border-color: #69e7ac; }
 
 /* 富媒体与结构化内容行 */
 .record-image {
@@ -960,6 +1006,14 @@ section .record.selected::before { opacity: 1; }
 .empty { padding: 48px 16px; text-align: center; }
 .empty h1 { font-size: 18px; font-weight: 600; margin: 0 0 6px; }
 .empty p { font-size: 13px; color: var(--muted); }
+.transfer-step { display: inline-flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
+.transfer-step::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; margin-right: 18px;
+  background: var(--accent);
+  box-shadow: 9px 0 var(--middle,var(--divider)), 18px 0 var(--last,var(--divider));
+}
+.transfer-step[data-step="2"],.transfer-step[data-step="3"] { --middle: var(--accent); }
+.transfer-step[data-step="3"] { --last: var(--accent); }
 #notice:not(:empty) {
   position: fixed;
   bottom: 10px;
@@ -979,13 +1033,15 @@ section .record.selected::before { opacity: 1; }
 .preferences { grid-template-rows: auto auto minmax(0, 1fr) auto; }
 .preference-tabs {
   justify-self: center;
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   margin-top: 14px;
   padding: 3px;
   border-radius: 12px;
   background: var(--search-bg);
 }
 .preference-tabs button {
+  position: relative;
   min-width: 108px;
   border: 0;
   border-radius: 9px;
@@ -995,8 +1051,7 @@ section .record.selected::before { opacity: 1; }
 }
 .preference-tabs button:hover { background: var(--control-hover); }
 .preference-tabs [aria-selected=true] {
-  background: var(--button);
-  box-shadow: var(--button-shadow);
+  background: transparent;
   color: var(--ink);
   font-weight: 600;
 }
@@ -1024,8 +1079,8 @@ summary { font-weight: 600; cursor: pointer; font-size: 14.5px; }
 .shortcut-error:empty { display: none; }
 .field input:not([type=checkbox]), .field select { max-width: 52%; }
 .glass-choices {
-  display: flex;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: repeat(3,1fr);
   padding: 3px;
   border-radius: 12px;
   background: var(--search-bg);
@@ -1051,18 +1106,41 @@ summary { font-weight: 600; cursor: pointer; font-size: 14.5px; }
 .glass-choices input:checked + span {
   color: var(--ink);
   font-weight: 600;
+  background: transparent;
+}
+.glass-choices, .preference-tabs { position: relative; }
+.glass-choices::before, .preference-tabs::before {
+  content: "";
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  pointer-events: none;
+  width: calc((100% - 6px) / 3);
+  border-radius: 9px;
   background: var(--button);
   box-shadow: var(--button-shadow);
+  transition: transform .19s cubic-bezier(.22,1.06,.36,1);
 }
+.preference-tabs::before { width: calc((100% - 6px) / 2); }
+.preference-tabs:has(#build-tab[aria-selected=true])::before,
+.glass-choices:has([value=clear]:checked)::before { transform: translateX(100%); }
+.glass-choices:has([value=frosted]:checked)::before { transform: translateX(200%); }
 .glass-choices input:focus-visible + span { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.glass-tint input[type=range] {
-  margin: 0 0 0 auto;
-  width: 186px;
+.glass-tint { gap: 10px; }
+.tint-track { position: relative; margin-left: auto; width: 186px; min-width: 62px; display: flex; }
+.tint-track::after {
+  content: ""; position: absolute; bottom: -1px;
+  left: var(--default-tick); width: 2px; height: 5px; border-radius: 1px;
+  background: var(--source-ink); pointer-events: none;
+}
+.glass-tint .tint-track input[type=range] {
+  margin: 0;
+  width: 100%; max-width: none; height: 26px; min-width: 0;
   accent-color: var(--accent);
   background: transparent;
   padding: 0;
   border: 0;
 }
+.tint-default { font-size: 12px; white-space: nowrap; padding: 4px 9px; }
 .tint-value { width: 4ch; text-align: right; font-variant-numeric: tabular-nums; color: var(--source-ink); }
 :root[data-platform="windows"]:not([data-glass-style]) #glass-settings,
 .glass-fallback, .glass-fallback span, [data-glass-style=""] :is(.glass-choices, .glass-tint) { display: none; }
@@ -1147,6 +1225,26 @@ summary { font-weight: 600; cursor: pointer; font-size: 14.5px; }
   stroke-linejoin: round;
 }
 input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); }
+@media (forced-colors: none) {
+  input[role=switch] {
+    appearance: none; -webkit-appearance: none; cursor: pointer;
+    flex: none; width: 36px; height: 21px; padding: 3px; margin: 0;
+    border: 0; border-radius: 20px; background: var(--muted-soft);
+    box-shadow: inset 0 1px 2px rgb(0 0 0 / 12%);
+    transition: background-color .15s ease;
+  }
+  input[role=switch]::before {
+    content: ""; display: block; width: 15px; height: 15px; border-radius: 50%;
+    background: linear-gradient(155deg,#fff 35%,#eef2f8);
+    box-shadow: 0 1px 3px rgb(0 0 0 / 20%);
+    transition: transform .17s cubic-bezier(.22,1.12,.36,1);
+  }
+  input[role=switch]:checked { background: var(--accent); }
+  input[role=switch]:checked::before { transform: translateX(15px); }
+  @media (prefers-reduced-motion: no-preference) {
+    input[role=switch]:active:not(:disabled)::before { scale: 1.13 .96; }
+  }
+}
 textarea { width: 100%; min-height: 55px; }
 details form { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 12px 0; }
 details form input[name=mode] { width: 5em; }
@@ -1283,7 +1381,7 @@ details { border-radius: 12px; }
 .image-controls > .actions > * { flex: none; }
 .markup-open { display: inline-flex; align-items: center; gap: 5px; margin-inline-start: auto; }
 .image-controls button:focus-visible { outline-offset: 0; }
-.markup-open svg, #markup svg {
+.markup-open svg, .picture-tool svg, #markup svg {
   width: 16px; height: 16px;
   fill: none; stroke: currentColor;
   stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
@@ -1292,6 +1390,18 @@ details { border-radius: 12px; }
 #preview:has(.markup-open) > .preview-image { margin: auto; max-height: calc(100vh - 100px); }
 #preview:has(.markup-open):has(.vision-text) > .preview-image { max-height: max(120px, calc(100vh - 195px)); }
 [data-window=clipboard-preview] .markup-open, [data-window=clipboard-preview] .image-controls:not(.vision-detail) { display: none; }
+[data-window=clipboard-preview] .picture-tool { display: none; }
+.image-controls .picture-tool {
+  display: inline-grid; place-items: center; padding: 0; width: 28px; height: 26px;
+  color: var(--source-ink); border-radius: 9px; font-size: 12px;
+}
+.picture-tool[aria-pressed=true] { color: var(--accent); background: var(--control-active); }
+[data-zoom] svg { display: none; }
+[data-zoom]::before { content: attr(data-zoom); font-variant-numeric: tabular-nums; }
+.image-loupe {
+  pointer-events: none; position: absolute; left: 0; top: 0; z-index: 3; border-radius: 50%;
+  background: var(--card); box-shadow: 0 0 0 1.5px rgb(255 255 255 / 85%), 0 0 0 3px var(--divider), 0 5px 18px rgb(0 0 0 / 23%);
+}
 
 #markup {
   width: calc(100% - 16px);
@@ -1335,6 +1445,7 @@ details { border-radius: 12px; }
 .markup-sizes [data-size="1"]::before { height: 3px; }
 .markup-sizes [data-size="2"]::before { height: 6px; }
 .markup-stage {
+  position: relative;
   display: grid; place-items: center;
   min-width: 0; min-height: 0;
   border-radius: 8px; background: var(--search-bg); overflow: hidden;
@@ -1345,6 +1456,28 @@ details { border-radius: 12px; }
 .markup-stage .canvas-container {
   background: repeating-conic-gradient(var(--control-hover) 0 25%,transparent 0 50%) 0/16px 16px;
   box-shadow: 0 0 0 1px var(--divider);
+}
+.comparing :is(.lower-canvas,.upper-canvas) { clip-path: inset(0 0 0 var(--split)); pointer-events: none; }
+.compare-base, .compare-line, .compare-range {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0;
+}
+.compare-base { pointer-events: none; clip-path: inset(0 calc(100% - var(--split)) 0 0); }
+.compare-line { pointer-events: none; }
+.compare-line::before {
+  content: ""; position: absolute; height: 100%; width: 2px;
+  left: clamp(0px,var(--split),calc(100% - 2px)); background: white;
+  box-shadow: 0 0 3px rgb(0 0 0 / 65%);
+}
+.compare-line::after {
+  content: "‹ ›"; position: absolute; top: 50%; left: clamp(16px,var(--split),calc(100% - 16px)); transform: translate(-50%,-50%);
+  width: 28px; height: 28px; border-radius: 50%; text-align: center; font: 600 16px/28px system-ui;
+  color: var(--ink); background: var(--island); box-shadow: var(--button-shadow);
+}
+.compare-range { opacity: 0; cursor: ew-resize; }
+.comparing:focus-within .compare-line::after { outline: 2px solid var(--focus-ring); }
+@media (max-width: 395px) {
+  .markup-options .markup-tools button { width: 27px; }
+  .markup-options .markup-colors button { width: 23px; }
 }
 .markup-footer { justify-content: space-between; gap: 8px; }
 .markup-tools [data-mark=reset] {

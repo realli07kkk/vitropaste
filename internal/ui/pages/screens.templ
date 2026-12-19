@@ -1,11 +1,13 @@
 package pages
 
 import (
-	"github.com/realli07kkk/vitropaste/internal/shell"
- "github.com/realli07kkk/vitropaste/internal/core/vision"
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/realli07kkk/vitropaste/internal/core/settings"
+	"github.com/realli07kkk/vitropaste/internal/core/vision"
+	"github.com/realli07kkk/vitropaste/internal/shell"
 )
 
 templ Page(s Screen) {
@@ -18,9 +20,6 @@ templ Page(s Screen) {
 			<title>VitroPaste</title>
 			<link rel="stylesheet" href="/assets/glass.css"/>
 			<script defer src="/assets/htmx.min.js"></script>
-			if s.Label == shell.Clipboard {
-				<script defer src="/assets/markup.js"></script>
-			}
 			<script defer src="/assets/app.js"></script>
 		</head>
 		<body>
@@ -151,7 +150,7 @@ templ Rows(l List) {
 			</div>
 		}
 		for _,c:=range l.Cards {
-			<article class="card record" data-masked={ strconv.FormatBool(c.Sensitive && l.Config.Clipboard.Sensitive.RedactSecrets) } tabindex="-1" data-has-note={ strconv.FormatBool(c.Note != "") } data-id={ c.ID } data-kind={ c.Kind } data-previewable={ strconv.FormatBool(l.CanPreview(c)) } data-delete={ strconv.FormatBool(c.DeleteAllowed) } data-confirm-delete={ confirmText(l.Screen, c.DeleteConfirm) } data-pinned={ strconv.FormatBool(c.Pinned) } data-favorite={ strconv.FormatBool(c.Favorite) } draggable="true">
+			<article class="card record" data-masked={ strconv.FormatBool(c.Sensitive && l.Config.Clipboard.Sensitive.RedactSecrets) } data-sensitive?={ c.Sensitive } tabindex="-1" data-has-note={ strconv.FormatBool(c.Note != "") } data-id={ c.ID } data-kind={ c.Kind } data-previewable={ strconv.FormatBool(l.CanPreview(c)) } data-delete={ strconv.FormatBool(c.DeleteAllowed) } data-confirm-delete={ confirmText(l.Screen, c.DeleteConfirm) } data-pinned={ strconv.FormatBool(c.Pinned) } data-favorite={ strconv.FormatBool(c.Favorite) } draggable="true">
 				<span class="record-fill" aria-hidden="true"></span>
 				<span class="record-glint" aria-hidden="true"></span>
 				<div class="record-body">
@@ -329,8 +328,9 @@ templ PreviewContent(d Detail) {
 		}
 		if d.Card.Image!="" {
 			<img class="preview-image" src={ d.Card.Image } alt={ d.T("图片预览", "Image preview") }/>
-			@imageControls(d,d.Card.AI)
+			@imageControls(d,d.Card.AI,false)
 		} else if len(d.Card.Files) > 0 {
+			{{ multiple := d.MultiplePictures() }}
 			<div class="rich file-preview">
 				for _, f := range d.Card.Files {
 					<div>
@@ -339,7 +339,7 @@ templ PreviewContent(d Detail) {
 						}
 						<pre>{ f.Path }</pre>
 						if f.Image!="" {
-							@imageControls(d,f.AI)
+							@imageControls(d,f.AI,multiple)
 						}
 					</div>
 				}
@@ -375,6 +375,8 @@ templ markupDialog(s Screen) {
 				@markupButton("pen", s.T("画笔","Pen"), "M8.5 13.5 17 4a2.2 2.2 0 1 1 3 3l-9.5 8.5M8.5 13.5c-5-.5-2.5 5-6 6.5 6.5 1.5 9.5-1 8-4.5z")
 				@markupButton("text", s.T("文字","Text"), "M4.5 8V4h15v4M12 4v16M8 20h8")
 				@markupButton("mosaic", s.T("马赛克","Mosaic"), "M3 3h6v6H3zM15 3h6v6h-6zM9 9h6v6H9zM3 15h6v6H3zM15 15h6v6h-6z")
+				@markupButton("loupe", s.T("放大镜（2 倍、3 倍、关闭）","Magnifier (2×, 3×, off)"), loupePath)
+				@markupButton("compare", s.T("对照标注（两侧保留马赛克）","Compare annotations (pixelation on both sides)"), "M12 2v20M8 5H4v14h4M16 5h4v14h-4M7 10l-2 2 2 2M17 10l2 2-2 2")
 			</div>
 			<div class="markup-style">
 				<div class="markup-colors" role="group" aria-label={ s.T("颜色","Color") }>
@@ -510,7 +512,7 @@ templ field(s Screen, f Field) {
 						}
 					</select>
 				case "checkbox":
-					<input type="checkbox" data-setting={ f.Path } checked?={ f.Value=="true" }/>
+					<input type="checkbox" role="switch" data-setting={ f.Path } checked?={ f.Value=="true" }/>
 				default:
 					if f.Type=="number" {
 						<input type="number" min={ numericMin(f.Path) } max={ numericMax(f.Path) } data-setting={ f.Path } value={ f.Value }/>
@@ -809,7 +811,7 @@ templ visionSettings(s Screen) {
 	<details id="vision-settings">
 		<summary>{ s.T("AI 图片理解","AI image descriptions") }</summary>
 		<form id="vision-form" autocomplete="off">
-			<label class="field"><span>{ s.T("启用图片理解","Enable image descriptions") }</span><input name="enabled" type="checkbox" checked?={ s.Vision.Enabled }/></label>
+			<label class="field"><span>{ s.T("启用图片理解","Enable image descriptions") }</span><input name="enabled" type="checkbox" role="switch" checked?={ s.Vision.Enabled }/></label>
 			<small>{ s.T("复制后只在本机生成缩略图。点击图片旁的星光按钮时，才会把该图的缩略图和提示词发送到以下服务。","Thumbnails are prepared locally. Only clicking the sparkle button sends that image’s thumbnail and prompt to this service.") }</small>
 			<label class="field"><span>{ s.T("API 类型","API type") }</span>
 				<select name="api"><option value="chat" selected?={ s.Vision.API=="chat" }>Chat Completions</option><option value="responses" selected?={ s.Vision.API=="responses" }>Responses</option></select>
@@ -852,10 +854,10 @@ templ visionButton(s Screen,a ImageAI,chip bool) {
 	</button>
 }
 
-templ imageControls(d Detail,a ImageAI) {
+templ imageControls(d Detail,a ImageAI,multiple bool) {
 	{{ hasAI := a.Available || a.Text != "" || a.Busy }}
-	if d.MarkupSource != "" || hasAI {
-		<div class={ templ.KV("vision-detail",hasAI),templ.KV("image-controls",d.MarkupSource!="") } data-id={ d.Card.ID } data-vision-index={ strconv.Itoa(a.Index) }>
+	if !d.Card.Sensitive {
+		<div class={ "image-controls",templ.KV("vision-detail",hasAI) } data-id={ d.Card.ID } data-vision-index={ strconv.Itoa(a.Index) }>
 			if len(d.Card.Files) > 0 {
 				<small class="vision-offline" hidden>{ d.T("原文件暂不可用，以下为已保存的描述。","Source file unavailable. Showing the saved description.") }</small>
 			}
@@ -863,6 +865,17 @@ templ imageControls(d Detail,a ImageAI) {
 				<p class="vision-text">{ a.Text }</p>
 			}
 			<div class="actions">
+				if multiple {
+					<button type="button" class="picture-tool" data-action="previousImage" aria-label={ d.T("上一张","Previous image") } title={ d.T("上一张","Previous image") }>
+						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg>
+					</button>
+					<button type="button" class="picture-tool" data-action="nextImage" aria-label={ d.T("下一张","Next image") } title={ d.T("下一张","Next image") }>
+						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"></path></svg>
+					</button>
+				}
+				<button type="button" class="picture-tool" data-action="loupe" aria-pressed="false" aria-label={ d.T("放大镜（2 倍、3 倍、关闭）","Magnifier (2×, 3×, off)") } title={ d.T("放大镜（2 倍、3 倍、关闭）","Magnifier (2×, 3×, off)") }>
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d={ loupePath }></path></svg>
+				</button>
 				if d.MarkupSource != "" {
 					<button class="markup-open" data-action="markup" data-source={ d.MarkupSource }>
 						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4M4 16l4 4"></path></svg>
@@ -985,15 +998,20 @@ templ glassSettings(s Screen) {
 				<span class="glass-solid">{ s.T("当前使用不透明背景，已保留玻璃设置","The background is opaque. Your glass settings are preserved.") }</span>
 			</small>
 		</div>
-		@glassTint(s, "regular", "appearance.regularGlassTint", s.Config.Appearance.RegularGlassTint)
-		@glassTint(s, "clear", "appearance.clearGlassTint", s.Config.Appearance.ClearGlassTint)
+		{{ defaults := settings.Defaults("").Appearance }}
+		@glassTint(s, "regular", "appearance.regularGlassTint", s.Config.Appearance.RegularGlassTint, defaults.RegularGlassTint)
+		@glassTint(s, "clear", "appearance.clearGlassTint", s.Config.Appearance.ClearGlassTint, defaults.ClearGlassTint)
 	</div>
 }
 
-templ glassTint(s Screen, style, path string, tint uint8) {
-	<label class="field glass-tint" hidden?={ s.Config.Appearance.GlassStyle!=style }>
-		<span>{ s.T("着色强度","Tint strength") }</span>
-		<input type="range" min="0" max="100" value={ strconv.Itoa(int(tint)) } data-setting={ path } data-glass-tint={ style }/>
+templ glassTint(s Screen, style, path string, tint, base uint8) {
+	{{ initial := strconv.Itoa(int(base)) }}
+	<div class="field glass-tint" hidden?={ s.Config.Appearance.GlassStyle!=style }>
+		<label for={ "tint-"+style }>{ s.T("着色强度","Tint strength") }</label>
+		<span class="tint-track">
+			<input id={ "tint-"+style } type="range" min="0" max="100" value={ strconv.Itoa(int(tint)) } data-setting={ path } data-glass-tint={ style } data-default={ initial }/>
+		</span>
 		<span class="tint-value" aria-hidden="true">{ strconv.Itoa(int(tint)) }%</span>
-	</label>
+		<button type="button" class="tint-default" aria-label={ s.T("恢复默认着色强度 ","Restore default tint ") + initial + "%" }>{ s.T("默认 ","Default ") + initial + "%" }</button>
+	</div>
 }

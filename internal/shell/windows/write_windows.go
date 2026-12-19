@@ -149,6 +149,6 @@ func (a *app) startWrite(w *window, m shell.Message) {
 		if err := a.session.RecordReuse(context.Background(), prepared); err != nil {
 			slog.Warn("record clipboard reuse", "error", err)
 		}
-		a.postUI(a.changed)
+		a.postUI(func() { m.NotifyReuse(a.clipboard, cfg.CopyThenHideWindow) })
 	})
 }

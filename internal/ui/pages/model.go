@@ -98,6 +98,22 @@ type Detail struct {
 	Body, Original, Mode, GroupID, Tab string
 }
 type Choice struct{ Value, Label string }
+
+const loupePath = "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6M7 10h6M10 7v6"
+
+func (d Detail) MultiplePictures() bool {
+	found := false
+	for _, f := range d.Card.Files {
+		if f.Image != "" {
+			if found {
+				return true
+			}
+			found = true
+		}
+	}
+	return false
+}
+
 type Field struct {
 	Path, Label, Type, Value string
 	Choices                  []Choice

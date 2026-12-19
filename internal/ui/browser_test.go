@@ -74,8 +74,12 @@ func TestBrowserHistory(t *testing.T) {
 		if err = os.WriteFile(file.Path, buf.Bytes(), 0600); err != nil {
 			return err
 		}
+		second := clipboard.File{Path: filepath.Join(t.TempDir(), "插图.png")}
+		if err = os.WriteFile(second.Path, buf.Bytes(), 0600); err != nil {
+			return err
+		}
 		for _, files := range [][]clipboard.File{
-			{{Path: filepath.Join(t.TempDir(), "说明.txt")}, file},
+			{{Path: filepath.Join(t.TempDir(), "说明.txt")}, file, second},
 			{{Path: filepath.Join(t.TempDir(), "已移走.JPG")}},
 			{file},
 		} {
@@ -155,6 +159,16 @@ func TestBrowserHistory(t *testing.T) {
 	mux.HandleFunc("POST /fixture/select", func(w http.ResponseWriter, r *http.Request) {
 		session.Select(r.URL.Query().Get("id"))
 	})
+	mux.HandleFunc("POST /fixture/flag", func(w http.ResponseWriter, r *http.Request) {
+		var m shell.Message
+		if err := json.NewDecoder(r.Body).Decode(&m); err != nil || (m.Action != "favorite" && m.Action != "pin") || m.ID != imageID {
+			http.Error(w, "unexpected record action", 400)
+			return
+		}
+		if _, err := session.Apply(r.Context(), shell.Clipboard, m); err != nil {
+			http.Error(w, err.Error(), 500)
+		}
+	})
 	mux.HandleFunc("POST /fixture/mask", func(w http.ResponseWriter, r *http.Request) {
 		if err := lib.With(func(d *library.Data) error {
 			id := r.URL.Query().Get("id")
@@ -198,6 +212,14 @@ func TestBrowserHistory(t *testing.T) {
 	}
 	run("open", server.URL, "--browser=chrome")
 	defer run("close")
+	if os.Getenv("VITROPASTE_UI_BENCH") == "1" {
+		bench, err := filepath.Abs("testdata/performance.js")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Log(run("run-code", "--filename="+bench))
+		return
+	}
 	run("snapshot")
 	opening, err := filepath.Abs("testdata/opening.js")
 	if err != nil {
@@ -241,7 +263,7 @@ func TestBrowserHistory(t *testing.T) {
 		if err := os.MkdirAll(dest, 0700); err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"light.png", "dark.png", "appearance.png", "narrow.png", "files.png", "file-preview.png", "vision.png", "vision-settings.png", "markup.png", "markup-narrow.png", "preview-actions.png"} {
+		for _, name := range []string{"light.png", "dark.png", "appearance.png", "narrow.png", "files.png", "file-preview.png", "vision.png", "vision-settings.png", "markup.png", "markup-narrow.png", "preview-actions.png", "loupe.png", "compare.png"} {
 			shot, err := os.ReadFile(filepath.Join(dir, name))
 			if err != nil {
 				t.Fatal(err)
