@@ -111,6 +111,111 @@ function loadFabric() {
   });
 }
 
+// 裁切框临时覆盖在画布上，始终用原图的整数像素记位置，不进入 Fabric 对象列表。
+class CropSelection {
+  constructor({dialog,stage,canvas,width,height,crop}) {
+    this.dialog = dialog;
+    this.full = {left:0,top:0,width,height};
+    this.w = dialog.querySelector("[name=crop-width]");
+    this.h = dialog.querySelector("[name=crop-height]");
+    this.w.max = width;
+    this.h.max = height;
+    this.events = new AbortController();
+    const options = {signal:this.events.signal};
+    for (const input of [this.w,this.h]) {
+      input.addEventListener("input",()=>{
+        if (this.w.validity.valid && this.h.validity.valid) {
+          this.set({...this.rect,width:this.w.valueAsNumber,height:this.h.valueAsNumber},false);
+        }
+      },options);
+    }
+    const surface = this.surface = document.createElement("div");
+    surface.className = "crop-surface";
+    const box = this.box = document.createElement("div");
+    box.className = "crop-box";
+    for (const edge of ["n","s","e","w","nw","ne","sw","se"]) {
+      const handle = document.createElement("i");
+      handle.dataset.edge = edge;
+      box.append(handle);
+    }
+    surface.append(box);
+    canvas.getContext().canvas.parentElement.append(surface);
+    dialog.classList.add("cropping");
+    this.set(crop || this.full);
+    surface.addEventListener("pointerdown",e=>{
+      if (e.button !== 0 || this.drag) return;
+      e.preventDefault();
+      stage.focus({preventScroll:true});
+      const edge = e.target.dataset.edge || (e.target === box && !this.isFull() ? "move" : "new");
+      this.drag = {id:e.pointerId,edge,start:this.point(e),rect:this.rect};
+      surface.setPointerCapture(e.pointerId);
+    });
+    surface.addEventListener("pointermove",e=>this.dragTo(e));
+    surface.addEventListener("pointerup",e=>{
+      if (this.drag?.id !== e.pointerId) return;
+      this.dragTo(e);
+      this.drag = null;
+    });
+    surface.addEventListener("lostpointercapture",e=>{
+      if (this.drag?.id !== e.pointerId) return;
+      this.set(this.drag.rect);
+      this.drag = null;
+    });
+  }
+
+  isFull() { return this.rect.width === this.full.width && this.rect.height === this.full.height; }
+
+  valid() { return !this.drag && this.w.reportValidity() && this.h.reportValidity(); }
+
+  set({left,top,width,height},sync=true) {
+    left = Math.max(0,Math.min(this.full.width-width,left));
+    top = Math.max(0,Math.min(this.full.height-height,top));
+    this.rect = {left,top,width,height};
+    if (sync) {
+      this.w.value = width;
+      this.h.value = height;
+    }
+    const x = n => n/this.full.width*100+"%", y = n => n/this.full.height*100+"%";
+    Object.assign(this.box.style,{left:x(left),top:y(top),width:x(width),height:y(height),
+      cursor:this.isFull() ? "crosshair" : "move"});
+  }
+
+  point(e) {
+    const r = this.surface.getBoundingClientRect();
+    return {x:Math.round((e.clientX-r.left)*this.full.width/r.width),
+      y:Math.round((e.clientY-r.top)*this.full.height/r.height)};
+  }
+
+  dragTo(e) {
+    if (this.drag?.id !== e.pointerId) return;
+    const {edge,start,rect} = this.drag;
+    const {x,y} = this.point(e);
+    const dx = x-start.x, dy = y-start.y;
+    let {left,top,width,height} = rect;
+    if (edge === "move") return this.set({...rect,left:left+dx,top:top+dy});
+    let right = left+width, bottom = top+height;
+    if (edge === "new") {
+      left = Math.max(0,Math.min(start.x,x));
+      top = Math.max(0,Math.min(start.y,y));
+      right = Math.min(this.full.width,Math.max(start.x,x));
+      bottom = Math.min(this.full.height,Math.max(start.y,y));
+      if (right <= left || bottom <= top) return this.set(rect);
+    } else {
+      if (edge.includes("w")) left = Math.max(0,Math.min(right-1,left+dx));
+      if (edge.includes("n")) top = Math.max(0,Math.min(bottom-1,top+dy));
+      if (edge.includes("e")) right = Math.min(this.full.width,Math.max(left+1,right+dx));
+      if (edge.includes("s")) bottom = Math.min(this.full.height,Math.max(top+1,bottom+dy));
+    }
+    this.set({left,top,width:right-left,height:bottom-top});
+  }
+
+  close() {
+    this.events.abort();
+    this.surface.remove();
+    this.dialog.classList.remove("cropping");
+  }
+}
+
 class MarkupEditor {
   constructor(dialog, image, id, source, onClose) {
     this.dialog = dialog;
@@ -121,15 +226,16 @@ class MarkupEditor {
     this.source = source;
     this.onClose = onClose;
     this.events = new AbortController();
-    this.history = ["[]"];
-    this.index = 0;
+    this.crop = null;
+    this.history = [];
+    this.index = -1;
     this.ink = "red";
     this.size = 1;
     this.tool = "rect";
     this.busy = true;
   }
 
-  async open() {
+  async open(cropFirst=false) {
     const {dialog, events, image} = this;
     const signal = events.signal;
     dialog.append($("#notice"));
@@ -140,11 +246,22 @@ class MarkupEditor {
       const {mark, ink, size} = b.dataset;
       if (mark === "cancel") return this.key("Escape");
       if (this.busy) return;
+      if (this.cropping) {
+        if (mark === "crop-full") {
+          this.cropping.set(this.cropping.full);
+          this.stage.focus({preventScroll:true});
+          return;
+        }
+        if (mark === "crop-cancel") return this.finishCrop(false);
+        if (!["crop-apply","copy","paste"].includes(mark) || !this.finishCrop(true)) return;
+        if (mark === "crop-apply") return;
+      }
       this.finishText();
       if (this.compare) {
         this.stopCompare();
         if (mark === "compare") return;
       }
+      if (mark === "crop") return this.startCrop();
       if (mark === "compare") return this.startCompare(b);
       if (mark === "loupe") {
         this.loupe = ImageLoupe.cycle(this.loupe,b,this.canvas.getContext().canvas,this.stage);
@@ -156,8 +273,12 @@ class MarkupEditor {
       else if (mark === "undo" || mark === "redo") this.restore(mark === "undo" ? -1 : 1);
       else if (mark === "delete") this.remove();
       else if (mark === "reset") {
-        // 原图由 backdrop 绘制。清空所有标注只记一步，撤销时整组恢复。
+        // 清空裁切和标注只记一步，撤销时整组恢复。
         this.canvas.clear();
+        if (this.crop) {
+          this.setCrop(null);
+          this.choose(this.tool);
+        }
         this.remember();
       } else this.choose(mark);
       this.stage.focus({preventScroll:true});
@@ -167,7 +288,7 @@ class MarkupEditor {
       const key = e.key;
       if (key === "Enter" && (e.shiftKey || e.target.closest("button"))) return;
       if (e.metaKey || e.ctrlKey) {
-        if (this.active()?.isEditing || !["z","y"].includes(key.toLowerCase())) return;
+        if (this.cropping || this.active()?.isEditing || !["z","y"].includes(key.toLowerCase())) return;
         e.preventDefault();
         this.stopCompare();
         if (!this.busy) this.restore(e.shiftKey || key.toLowerCase() === "y" ? 1 : -1);
@@ -186,7 +307,7 @@ class MarkupEditor {
       this.height = image.naturalHeight;
       if (Math.max(this.width,this.height) > 16384 || this.width * this.height > 32 * 1024 * 1024) {
         this.close();
-        toast(en ? "Image too large to annotate" : "图片过大，暂时无法标注");
+        toast(en ? "Image too large to edit" : "图片过大，暂时无法编辑");
         return;
       }
       const el = document.createElement("canvas");
@@ -217,12 +338,14 @@ class MarkupEditor {
         c.on(name, () => this.update());
       }
       this.busy = false;
+      this.remember();
       this.choose("rect");
+      if (cropFirst) this.startCrop();
       this.stage.focus({preventScroll:true});
     } catch {
       if (signal.aborted) return;
       this.close();
-      toast(en ? "Unable to open the image editor" : "暂时无法打开图片标注");
+      toast(en ? "Unable to open the image editor" : "暂时无法打开图片编辑器");
     }
   }
 
@@ -232,6 +355,7 @@ class MarkupEditor {
     this.observer?.disconnect();
     this.stopCompare();
     this.stopLoupe();
+    this.cropping?.close();
     if (this.canvas) {
       this.canvas.off();
       this.canvas.discardActiveObject();
@@ -244,15 +368,57 @@ class MarkupEditor {
     send({action:"editEnd"});
   }
 
+  get frame() {
+    if (this.crop && !this.cropping) return this.crop;
+    return {left:0,top:0,width:this.width,height:this.height};
+  }
+
   resize() {
-    const scale = Math.min(this.stage.clientWidth / this.width, this.stage.clientHeight / this.height);
+    const {left,top,width,height} = this.frame;
+    const scale = Math.min(this.stage.clientWidth / width, this.stage.clientHeight / height);
     if (!scale) return;
-    this.canvas.setDimensions({width:Math.ceil(this.width*scale),height:Math.ceil(this.height*scale)});
-    this.canvas.setViewportTransform([scale,0,0,scale,0,0]);
+    const w = Math.ceil(width*scale), h = Math.ceil(height*scale);
+    if (this.canvas.width !== w || this.canvas.height !== h) this.canvas.setDimensions({width:w,height:h});
+    this.canvas.setViewportTransform([scale,0,0,scale,-left*scale,-top*scale]);
+    // 画布需向上取整，裁切框仍要对准实际图片边界，尤其是长截图。
+    if (this.cropping) {
+      this.cropping.surface.style.width = width*scale+"px";
+      this.cropping.surface.style.height = height*scale+"px";
+    }
     // 线宽、字号按首次显示大小换算为原图像素，调整窗口后不改变已画内容。
     // 小图放大预览时也要保证普通描边在最终 PNG 中超过一个像素。
     this.unit ??= Math.max(0.5, 1 / scale);
     if (this.compare) this.drawComparison();
+  }
+
+  setCrop(crop) {
+    // 裁小大图后按新视口为后续标注计算线宽和字号，已有标注仍保留原尺寸。
+    if (this.crop?.width !== crop?.width || this.crop?.height !== crop?.height) this.unit = null;
+    this.crop = crop;
+    this.resize();
+  }
+
+  startCrop() {
+    this.stopLoupe();
+    this.canvas.discardActiveObject();
+    this.cropping = new CropSelection(this);
+    this.resize();
+    this.update();
+    this.stage.focus({preventScroll:true});
+  }
+
+  finishCrop(apply) {
+    const draft = this.cropping;
+    if (apply && !draft.valid()) return false;
+    draft.close();
+    this.cropping = null;
+    this.setCrop(apply ? (draft.isFull() ? null : draft.rect) : this.crop);
+    if (apply) {
+      this.choose("select");
+      this.remember();
+    } else this.update();
+    this.stage.focus({preventScroll:true});
+    return true;
   }
 
   stopLoupe() {
@@ -326,7 +492,11 @@ class MarkupEditor {
     const c = this.canvas;
     ctx.save();
     ctx.transform(...c.viewportTransform);
-    ctx.drawImage(this.image,0,0,this.width,this.height);
+    const {left,top,width,height} = this.frame;
+    ctx.beginPath();
+    ctx.rect(left,top,width,height);
+    ctx.clip();
+    ctx.drawImage(this.image,left,top,width,height,left,top,width,height);
     const boxes = this.mosaics();
     if (boxes.length) {
       const step = Math.max(8,Math.ceil(Math.max(this.width,this.height)/100));
@@ -387,12 +557,12 @@ class MarkupEditor {
     if (selected) { this.ink = active.ink; this.size = active.weight; }
     const hasMarks = !!this.canvas?.getObjects().length;
     const commands = {undo:this.index > 0,redo:this.index+1 < this.history.length,
-      delete:!!active,reset:hasMarks,copy:true,paste:true};
+      delete:!!active,reset:hasMarks || !!this.crop,copy:true,paste:true};
     for (const b of this.dialog.querySelectorAll("[data-mark],[data-ink],[data-size]")) {
       const {mark,ink,size} = b.dataset;
       if (mark === "cancel") { b.disabled = !!this.pending; continue; }
       b.disabled = this.busy || commands[mark] === false;
-      if (mark in commands) continue;
+      if (mark in commands || mark?.startsWith("crop-")) continue;
       if (mark === "loupe" || mark === "compare") {
         b.setAttribute("aria-pressed",String(mark==="loupe" ? !!this.loupe : !!this.compare));
         if (mark==="compare" && !hasMarks) b.disabled = true;
@@ -412,7 +582,8 @@ class MarkupEditor {
       ellipse: en ? "Drag to draw an ellipse" : "拖动绘制椭圆",
       mosaic: en ? "Drag to pixelate an area" : "拖动框选马赛克区域"
     };
-    this.hint.textContent = this.busy ? (en ? "Working…" : "正在处理…") : this.compare ?
+    this.hint.textContent = this.busy ? (en ? "Working…" : "正在处理…") : this.cropping ?
+      (en ? "Drag to crop · Arrow keys to move · Enter to apply" : "拖动框选或调整边缘 · 方向键移动 · 回车应用") : this.compare ?
       (en ? "Before | After · Pixelation retained" : "左侧标注前，右侧标注后 · 保留马赛克") : active?.isEditing ?
       (en ? "Enter to finish · Shift+Enter for a new line" : "回车完成输入 · Shift+回车换行") : hints[this.tool];
   }
@@ -459,8 +630,9 @@ class MarkupEditor {
   move({scenePoint}) {
     if (!this.from || this.tool === "text") return;
     const {x,y} = this.from;
-    const dx = Math.min(this.width,Math.max(0,scenePoint.x))-x;
-    const dy = Math.min(this.height,Math.max(0,scenePoint.y))-y;
+    const frame = this.frame;
+    const dx = Math.min(frame.left+frame.width,Math.max(frame.left,scenePoint.x))-x;
+    const dy = Math.min(frame.top+frame.height,Math.max(frame.top,scenePoint.y))-y;
     const width = Math.abs(dx), height = Math.abs(dy);
     const c = this.canvas;
     if (this.draft) { c.remove(this.draft); this.draft = null; }
@@ -490,7 +662,8 @@ class MarkupEditor {
     this.from = null;
     if (this.tool === "text") {
       const size = this.fontSize();
-      const text = new fabric.IText("",{left:Math.max(0,Math.min(x,this.width-size)),top:Math.max(0,Math.min(y,this.height-size*1.2)),
+      const {left,top,width,height} = this.frame;
+      const text = new fabric.IText("",{left:Math.max(left,Math.min(x,left+width-size)),top:Math.max(top,Math.min(y,top+height-size*1.2)),
         originX:"left",originY:"top",fontFamily:"sans-serif",fontSize:size,fontWeight:600,fill:this.color(),cursorColor:this.color()});
       this.canvas.add(this.configure(text,"text"));
       this.choose("select",text);
@@ -515,9 +688,10 @@ class MarkupEditor {
     this.remember();
   }
 
-  // 历史只包含矢量对象，不复制背景图片或整幅画布。
+  // 历史只包含裁切范围和原图坐标下的矢量对象，不复制背景图片或整幅画布。
   remember() {
-    const state = JSON.stringify(this.canvas.getObjects().map(obj => obj.toObject(["mark","ink","weight"])));
+    const objects = this.canvas.getObjects().map(obj => obj.toObject(["mark","ink","weight"]));
+    const state = JSON.stringify({crop:this.crop,objects});
     if (state !== this.history[this.index]) {
       this.history.splice(this.index+1);
       this.history.push(state);
@@ -533,14 +707,16 @@ class MarkupEditor {
     this.busy = true;
     this.update();
     try {
-      const objects = await fabric.util.enlivenObjects(JSON.parse(this.history[next]));
+      const state = JSON.parse(this.history[next]);
+      const objects = await fabric.util.enlivenObjects(state.objects);
       if (this.events.signal.aborted) return;
       this.canvas.clear();
+      if (this.crop || state.crop) this.setCrop(state.crop);
       for (const obj of objects) this.canvas.add(this.configure(obj));
       this.index = next;
       this.choose("select");
     } catch {
-      if (!this.events.signal.aborted) toast(en ? "Unable to restore annotations" : "无法恢复标注");
+      if (!this.events.signal.aborted) toast(en ? "Unable to restore edits" : "无法恢复编辑");
     } finally {
       if (!this.events.signal.aborted) {
         this.busy = false;
@@ -552,6 +728,19 @@ class MarkupEditor {
 
   key(key, repeat=false) {
     if (this.pending) return true;
+    const delta = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[key];
+    if (this.cropping) {
+      if (key === "Escape" || key === "Enter") {
+        if (!repeat) this.finishCrop(key === "Enter");
+        return true;
+      }
+      if (delta && !this.cropping.drag && document.activeElement === this.stage) {
+        const r = this.cropping.rect;
+        this.cropping.set({...r,left:r.left+delta[0],top:r.top+delta[1]});
+        return true;
+      }
+      return false;
+    }
     if (this.compare) {
       if (key === "Escape") { this.stopCompare(); return true; }
       if (key!=="Enter") return false;
@@ -571,7 +760,6 @@ class MarkupEditor {
     if (this.busy || this.from) return true;
     if (key === "Enter") { if (!repeat) this.submit("paste"); return true; }
     if (key === "Delete" || key === "Backspace") { if (!repeat) this.remove(); return true; }
-    const delta = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[key];
     const obj = this.active();
     if (obj && delta) {
       obj.set({left:obj.left+delta[0],top:obj.top+delta[1]});
@@ -590,7 +778,7 @@ class MarkupEditor {
     this.busy = true;
     this.update();
     try {
-      const markup = this.canvas.getObjects().length ? await this.exportMarkup() : {source:this.source,original:true};
+      const markup = await this.exportMarkup();
       if (this.events.signal.aborted) return;
       this.pending = requestID();
       this.update();
@@ -600,18 +788,25 @@ class MarkupEditor {
       this.pending = "";
       this.busy = false;
       this.update();
-      toast(en ? "Cannot export this annotation. Try a smaller image." : "标注导出失败，请尝试较小的图片");
+      toast(en ? "Cannot export this image. Try a smaller area." : "图片导出失败，请尝试较小的裁切范围");
     }
   }
 
   async exportMarkup() {
     const c = this.canvas;
+    const {left,top,width,height} = this.frame;
+    const markup = {source:this.source};
+    if (this.crop) markup.crop = {min:{x:left,y:top},max:{x:left+width,y:top+height}};
+    if (!c.getObjects().length) {
+      if (!this.crop) markup.original = true;
+      return markup;
+    }
     // 以原图坐标重绘，绕开设备像素比、预览缩放及浮点数向下取整。
     const viewport = c.viewportTransform;
     let layer;
     try {
-      c.setViewportTransform([1,0,0,1,0,0]);
-      layer = c.toCanvasElement(1,{width:this.width,height:this.height});
+      c.setViewportTransform([1,0,0,1,-left,-top]);
+      layer = c.toCanvasElement(1,{width,height});
     } finally {
       c.setViewportTransform(viewport);
     }
@@ -624,7 +819,7 @@ class MarkupEditor {
       reader.onerror = reject;
       reader.readAsDataURL(blob);
     });
-    return {source:this.source,layer:data.split(",")[1],mosaics:this.mosaics()};
+    return {...markup,layer:data.split(",")[1],mosaics:this.mosaics()};
   }
 
   result({RequestID,Success}) {

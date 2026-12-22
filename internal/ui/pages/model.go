@@ -100,6 +100,7 @@ type Detail struct {
 type Choice struct{ Value, Label string }
 
 const loupePath = "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6M7 10h6M10 7v6"
+const cropPath = "M6 2v14a2 2 0 0 0 2 2h14M2 6h2m4 0h8a2 2 0 0 1 2 2v8m0 4v2"
 
 func (d Detail) MultiplePictures() bool {
 	found := false

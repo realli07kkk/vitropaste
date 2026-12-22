@@ -365,7 +365,7 @@ templ markupButton(value, label, path string) {
 }
 
 templ markupDialog(s Screen) {
-	<dialog id="markup" aria-label={ s.T("标注图片","Annotate image") }>
+	<dialog id="markup" aria-label={ s.T("编辑图片","Edit image") }>
 		<div class="markup-options">
 			<div class="markup-tools" role="group" aria-label={ s.T("标注工具","Tools") }>
 				@markupButton("select", s.T("选择与移动","Select and move"), "M4 3l16 9-7 1 4 7-3 1.5-4-7L5 20z")
@@ -375,6 +375,7 @@ templ markupDialog(s Screen) {
 				@markupButton("pen", s.T("画笔","Pen"), "M8.5 13.5 17 4a2.2 2.2 0 1 1 3 3l-9.5 8.5M8.5 13.5c-5-.5-2.5 5-6 6.5 6.5 1.5 9.5-1 8-4.5z")
 				@markupButton("text", s.T("文字","Text"), "M4.5 8V4h15v4M12 4v16M8 20h8")
 				@markupButton("mosaic", s.T("马赛克","Mosaic"), "M3 3h6v6H3zM15 3h6v6h-6zM9 9h6v6H9zM3 15h6v6H3zM15 15h6v6h-6z")
+				@markupButton("crop", s.T("裁切图片","Crop image"), cropPath)
 				@markupButton("loupe", s.T("放大镜（2 倍、3 倍、关闭）","Magnifier (2×, 3×, off)"), loupePath)
 				@markupButton("compare", s.T("对照标注（两侧保留马赛克）","Compare annotations (pixelation on both sides)"), "M12 2v20M8 5H4v14h4M16 5h4v14h-4M7 10l-2 2 2 2M17 10l2 2-2 2")
 			</div>
@@ -391,7 +392,16 @@ templ markupDialog(s Screen) {
 				</div>
 			</div>
 		</div>
-		<div class="markup-stage" tabindex="0" role="group" aria-label={ s.T("标注画布","Annotation canvas") } autofocus></div>
+		<div class="crop-options" role="group" aria-label={ s.T("裁切尺寸","Crop dimensions") }>
+			<svg viewBox="0 0 24 24" aria-hidden="true"><path d={ cropPath }></path></svg>
+			<span>{ s.T("裁切","Crop") }</span>
+			<input name="crop-width" type="number" min="1" required aria-label={ s.T("宽度（像素）","Width (pixels)") }/>
+			<span>×</span>
+			<input name="crop-height" type="number" min="1" required aria-label={ s.T("高度（像素）","Height (pixels)") }/>
+			<span>px</span>
+			<button data-mark="crop-full">{ s.T("全图","Full image") }</button>
+		</div>
+		<div class="markup-stage" tabindex="0" role="group" aria-label={ s.T("编辑画布","Image canvas") } autofocus></div>
 		<div class="markup-footer">
 			<div class="markup-tools">
 				@markupButton("undo", s.T("撤销","Undo"), "M4 10h10a6 6 0 1 1 0 12h-3M10 4l-6 6 6 6")
@@ -401,6 +411,10 @@ templ markupDialog(s Screen) {
 					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 4v6h6M4 10a8.5 8.5 0 1 1 .8 6"></path></svg>
 					<span>{ s.T("还原原图","Restore original") }</span>
 				</button>
+			</div>
+			<div class="crop-actions">
+				<button data-mark="crop-cancel">{ s.T("取消裁切","Cancel crop") }</button>
+				<button data-mark="crop-apply">{ s.T("应用裁切","Apply crop") }</button>
 			</div>
 			<output class="markup-hint" aria-live="polite"></output>
 			<div class="markup-actions">
@@ -877,6 +891,9 @@ templ imageControls(d Detail,a ImageAI,multiple bool) {
 					<svg viewBox="0 0 24 24" aria-hidden="true"><path d={ loupePath }></path></svg>
 				</button>
 				if d.MarkupSource != "" {
+					<button type="button" class="picture-tool" data-action="crop" data-source={ d.MarkupSource } aria-label={ d.T("裁切图片","Crop image") } title={ d.T("裁切图片","Crop image") }>
+						<svg viewBox="0 0 24 24" aria-hidden="true"><path d={ cropPath }></path></svg>
+					</button>
 					<button class="markup-open" data-action="markup" data-source={ d.MarkupSource }>
 						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4M4 16l4 4"></path></svg>
 						{ d.T("标注图片","Annotate") }

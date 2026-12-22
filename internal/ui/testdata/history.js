@@ -33,7 +33,8 @@ async page => {
   await page.locator("#preview .vision-text").waitFor();
   check(await page.locator("#preview button:visible").evaluateAll(buttons=>{
     const tops=buttons.map(b=>b.getBoundingClientRect().top);
-    return tops.length===7 && buttons.some(b=>b.dataset.action==="loupe") && Math.max(...tops)-Math.min(...tops)<1;
+    const expected=["loupe","crop","markup","visionStart","visionEditOpen","copy","paste","visionRemove"];
+    return buttons.map(b=>b.dataset.action).join()===expected.join() && Math.max(...tops)-Math.min(...tops)<1;
   }),"image actions wrapped after description");
   await page.screenshot({path:"vision.png",animations:"disabled"});
   await page.locator('[data-action=visionEditOpen]').click();

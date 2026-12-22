@@ -229,6 +229,113 @@ async page => {
     return output.ok && source.ok && a.length===b.length && a.every((v,i)=>v===b[i]);
   }),"reset copy changed original PNG");
   await send("hidden");
+
+  // 从预览直接进入裁切。反向拉框、移动、拖角和边、逐像素微调，最后用数值指定大小。
+  await page.setViewportSize({width:966,height:595});
+  await send("visible",{openID:73});
+  await send("appearance",false);
+  await row.focus();
+  await page.keyboard.press("Space");
+  await page.locator("#preview [data-action=crop]").click();
+  const crop=page.locator(".crop-surface");
+  const width=page.locator("[name=crop-width]"), height=page.locator("[name=crop-height]");
+  await crop.waitFor();
+  await page.locator("#markup").evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+  check(await width.inputValue()==="240" && await height.inputValue()==="120","crop initial size");
+  await draw(196,96,36,16);
+  check(await width.inputValue()==="160" && await height.inputValue()==="80","reverse crop");
+  await draw(100,50,104,54);
+  await draw(200,100,190,95);
+  await draw(40,45,36,45);
+  check(await width.inputValue()==="154" && await height.inputValue()==="75","crop edge handles");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
+  await page.screenshot({path:"crop.png",animations:"disabled"});
+  await width.fill("0");
+  await button("copy").click();
+  check(await crop.isVisible() && await writes()===3,"invalid crop copied");
+  await width.fill("100");
+  await height.fill("60");
+  await height.press("Enter");
+  check(!await crop.count() && await writes()===3 && await reset.isEnabled() && await button("compare").isDisabled(),
+    "apply crop must not publish or create an annotation");
+  await button("undo").click();
+  await page.locator('[data-mark=redo]:enabled').waitFor();
+  check(await reset.isDisabled(),"undo crop");
+  await button("redo").click();
+  await page.locator('[data-mark=reset]:enabled').waitFor();
+  await button("crop").click();
+  await button("crop-full").click();
+  check(await width.inputValue()==="240","full crop");
+  await page.keyboard.press("Escape");
+  check(!await crop.count() && await canvas.isVisible(),"escape crop closed the editor");
+  await reset.click();
+  check(await reset.isDisabled(),"crop not reset");
+  await button("undo").click();
+  await page.locator('[data-mark=reset]:enabled').waitFor();
+  const checkCrop=async (action,left,top)=>{
+    await page.waitForFunction(a=>sent.some(m=>m.openID===73 && m.action===a),action);
+    return page.evaluate(async({action,left,top})=>{
+      const m=sent.findLast(m=>m.action===action);
+      const {crop,layer,original}=m.markup;
+      const marked=action==="paste";
+      if(original || !!layer!==marked || crop.min.x!==left || crop.min.y!==top ||
+          crop.max.x!==left+100 || crop.max.y!==top+60)throw Error("wrong crop "+JSON.stringify(crop));
+      const data=await fetch("/fixture/markup",{method:"POST",body:JSON.stringify(m)});
+      if(!data.ok)throw Error(await data.text());
+      const bitmap=await createImageBitmap(await data.blob());
+      if(bitmap.width!==100 || bitmap.height!==60)throw Error("resampled crop");
+      const p=document.createElement("canvas").getContext("2d");
+      p.drawImage(bitmap,0,0);
+      for (const [x,y] of [[0,0],[99,59]]) {
+        const pixel=p.getImageData(x,y,1,1).data;
+        if(pixel.join()!==[20+Math.floor((left+x)/2),170-top-y,228,255].join())throw Error("offset crop");
+      }
+      if(marked && !p.getImageData(15,20,3,6).data.some((v,i)=>i%4===0 && v>150))throw Error("shifted annotation");
+      return m.requestID;
+    },{action,left,top});
+  };
+  await button("copy").click();
+  const copied=await checkCrop("copy",37,21);
+  await send("markupResult",{RequestID:copied,Success:false});
+  await button("crop").click();
+  await width.fill("4");
+  await height.fill("4");
+  await draw(39,23,49,33);
+  check(await page.locator(".crop-box").evaluate(el=>{
+    const r=el.getBoundingClientRect(), full=el.parentElement.getBoundingClientRect();
+    return Math.round((r.x-full.x)/full.width*240)===47 && Math.round((r.y-full.y)/full.height*120)===31;
+  }) && await width.inputValue()==="4" && await height.inputValue()==="4","small crop can't move");
+  await button("crop-cancel").click();
+  // 在已裁切的画布上加标注，再移动选区，窄窗下直接粘贴。
+  await button("rect").click();
+  await draw(48,30,168,90);
+  await button("compare").click();
+  check(await page.locator(".compare-base").evaluate(c=>{
+    const p=c.getContext("2d").getImageData(c.width/2,c.height/2,1,1).data;
+    return Math.abs(p[0]-63)<=1 && Math.abs(p[1]-119)<=1 && p[2]===228;
+  }),"comparison ignored crop");
+  await button("loupe").click();
+  await page.locator(".markup-stage .image-loupe").waitFor();
+  await button("crop").click();
+  check(!await page.locator(".image-loupe").count() && await width.inputValue()==="100","lost applied crop");
+  await draw(80,48,84,50);
+  await send("appearance",true);
+  await page.setViewportSize({width:360,height:370});
+  await page.waitForFunction(()=>document.querySelector(".crop-surface").clientWidth<360);
+  await page.screenshot({path:"crop-narrow.png",animations:"disabled"});
+  check(await page.locator(".crop-options,.markup-footer").evaluateAll(els=>els.every(el=>el.scrollWidth<=el.clientWidth)),
+    "crop controls overflow");
+  await button("paste").click();
+  const pasted=await checkCrop("paste",41,23);
+  await send("markupResult",{RequestID:pasted,Success:true});
+  check(!await canvas.count() && !await crop.count(),"retained crop surface");
+  await edit.click();
+  await canvas.waitFor();
+  await button("crop").click();
+  check(await width.inputValue()==="240" && await height.inputValue()==="120","retained crop selection");
+  await send("hidden");
+  check(!await crop.count() && !await page.locator("#markup.cropping").count() && await writes()===5,"hidden left crop draft");
   check(!errors.length,"browser exceptions");
   return "markup checks passed";
 }

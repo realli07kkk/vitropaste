@@ -952,7 +952,7 @@ async function imageAction(b,id,action) {
   }
   stopLoupe();
   markup = new MarkupEditor($("#markup"),image,id,b.dataset.source,() => { markup = null; });
-  markup.open();
+  markup.open(action === "crop");
 }
 async function act(b) {
   const token = openID;
@@ -982,7 +982,7 @@ async function act(b) {
     changeFilters();
     return;
   }
-  if (["markup","loupe","nextImage","previousImage"].includes(action)) return imageAction(b,id,action);
+  if (["markup","crop","loupe","nextImage","previousImage"].includes(action)) return imageAction(b,id,action);
   const mode = b.dataset.mode || $(".menu")?.dataset.tab || currentTab;
   if(b.dataset.confirm && !(await confirmAction(b.dataset.confirm)))return;
   if (menu && (token !== openID || menu.inert || id !== menuID || !b.isConnected)) return;

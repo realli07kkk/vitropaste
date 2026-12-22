@@ -1457,6 +1457,48 @@ details { border-radius: 12px; }
   background: repeating-conic-gradient(var(--control-hover) 0 25%,transparent 0 50%) 0/16px 16px;
   box-shadow: 0 0 0 1px var(--divider);
 }
+.crop-options, .crop-actions, .cropping .markup-options, .cropping .markup-footer .markup-tools,
+.cropping [data-mark=cancel] { display: none; }
+.cropping .crop-options, .cropping .crop-actions {
+  display: flex; align-items: center; gap: 6px; white-space: nowrap;
+}
+.crop-options { justify-content: center; min-height: 32px; color: var(--source-ink); font-size: 12px; }
+.crop-options input {
+  width: 76px; padding: 4px 6px; height: 27px; font-variant-numeric: tabular-nums;
+  text-align: center; color: var(--ink);
+}
+.crop-options input:invalid { border-color: var(--danger); }
+.crop-options button { margin-left: 6px; }
+.crop-actions [data-mark=crop-apply] { background: var(--control-active); color: var(--accent); }
+.crop-surface { position: absolute; inset: 0; overflow: hidden; cursor: crosshair; touch-action: none; }
+.crop-box {
+  position: absolute;
+  box-shadow: 0 0 0 100vmax rgb(0 0 0 / 52%), inset 0 0 0 1px white, inset 0 0 0 2px rgb(0 0 0 / 30%);
+}
+.crop-box::before, .crop-box::after {
+  content: ""; pointer-events: none; position: absolute; inset: 0 33.3333%;
+  border-inline: 1px solid rgb(255 255 255 / 55%);
+}
+.crop-box::after { inset: 33.3333% 0; border: 0; border-block: 1px solid rgb(255 255 255 / 55%); }
+/* 小选区也要留出中间的拖动区域，避免八个手柄互相遮挡。 */
+.crop-box i {
+  position: absolute; width: min(16px, 33%); height: min(16px, 33%);
+  display: flex; align-items: center; justify-content: center;
+}
+.crop-box i::before {
+  content: ""; width: 9px; height: 9px; max-width: 100%; max-height: 100%; background: white;
+  border-radius: 2px; box-shadow: 0 1px 4px rgb(0 0 0 / 55%);
+}
+.crop-box [data-edge^=n] { top: max(-5px, -10%); }
+.crop-box [data-edge^=s] { bottom: max(-5px, -10%); }
+.crop-box [data-edge$=w] { left: max(-5px, -10%); }
+.crop-box [data-edge$=e] { right: max(-5px, -10%); }
+.crop-box :is([data-edge=n],[data-edge=s]) { width: 100%; cursor: ns-resize; }
+.crop-box :is([data-edge=e],[data-edge=w]) { height: 100%; cursor: ew-resize; }
+.crop-box :is([data-edge=n],[data-edge=s])::before { width: 22px; height: 4px; }
+.crop-box :is([data-edge=e],[data-edge=w])::before { width: 4px; height: 22px; }
+.crop-box :is([data-edge=nw],[data-edge=se]) { cursor: nwse-resize; }
+.crop-box :is([data-edge=ne],[data-edge=sw]) { cursor: nesw-resize; }
 .comparing :is(.lower-canvas,.upper-canvas) { clip-path: inset(0 0 0 var(--split)); pointer-events: none; }
 .compare-base, .compare-line, .compare-range {
   position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0;
@@ -1499,7 +1541,8 @@ details { border-radius: 12px; }
   .markup-hint { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @media (max-width: 380px) {
-  .markup-actions button { padding-inline: 8px; }
+  .markup-actions button, .crop-actions button, .crop-options button { padding-inline: 8px; }
+  .crop-options svg { display: none; }
   .markup-tools button, .markup-sizes button { width: 27px; height: 28px; }
   .markup-colors button { width: 23px; }
 }

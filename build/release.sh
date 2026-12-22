@@ -7,7 +7,7 @@ out=${OUT_DIR:-"$repo/dist"}
 work=$(mktemp -d "${TMPDIR:-/tmp}/vitropaste-package.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$out"
-version=1.0.0
+version=1.1.0
 export CGO_ENABLED=0
 flags="-s -w -X github.com/realli07kkk/vitropaste/internal/core/paths.Environment=prod"
 # 每次打包只采集一次，确保通用应用的两个架构和两个 Windows 安装包使用相同信息。

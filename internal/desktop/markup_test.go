@@ -81,6 +81,8 @@ func TestMarkupWrite(t *testing.T) {
 		{Source: m.Markup.Source}, {Source: "other", Original: true},
 		{Source: m.Markup.Source, Original: true, Layer: m.Markup.Layer},
 		{Source: m.Markup.Source, Original: true, Mosaics: m.Markup.Mosaics},
+		{Source: m.Markup.Source, Original: true, Crop: new(image.Rect(0, 0, 1, 1))},
+		{Source: m.Markup.Source, Crop: new(image.Rect(0, 0, 33, 16))},
 	} {
 		wrong := m
 		wrong.Markup = bad
@@ -117,10 +119,29 @@ func TestMarkupWrite(t *testing.T) {
 			t.Fatal("recaptured edited image", err, seen)
 		}
 	}
+	// 单独裁切不传透明图层，仍按成品防重，也不附带原图描述。
+	m.Markup = &shell.ImageMarkup{Source: m.Markup.Source, Crop: new(image.Rect(25, 7, 32, 16))}
+	if caption, err := e.WriteAction(ctx, b, m); err != nil || caption != nil || b.p.Text != (clipboard.TextPayload{}) {
+		t.Fatal("crop write", err, caption)
+	}
+	cropped, err := png.Decode(bytes.NewReader(b.p.PNG))
+	if err != nil || cropped.Bounds() != image.Rect(0, 0, 7, 9) {
+		t.Fatal("crop dimensions", err)
+	}
+	for y := range 9 {
+		for x := range 7 {
+			if color.NRGBAModel.Convert(cropped.At(x, y)) != src.At(25+x, 7+y) {
+				t.Fatalf("crop changed pixel (%d,%d)", x, y)
+			}
+		}
+	}
+	if seen, err := e.Capture(ctx, b); err != nil || seen.ID != "" {
+		t.Fatal("recaptured cropped image", err, seen)
+	}
 	if err = lib.With(func(d *library.Data) error {
 		i, err := d.Store.Item(ctx, m.ID)
-		// 初次入库记一次，粘贴和复制各记一次。
-		if err != nil || i.Content != name || i.UseCount != 3 {
+		// 初次入库、标注粘贴、标注复制、裁切复制各记一次。
+		if err != nil || i.Content != name || i.UseCount != 4 {
 			t.Fatal("changed original", i, err)
 		}
 		path, _ := clipboard.ImagePath(l.Resources(), name, false)
@@ -151,6 +172,35 @@ func TestMarkupWrite(t *testing.T) {
 	}
 }
 
+func TestMarkupCropWithAnnotations(t *testing.T) {
+	src := image.NewNRGBA(image.Rect(0, 0, 32, 16))
+	src.SetNRGBA(4, 4, color.NRGBA{G: 220, A: 255})
+	src.SetNRGBA(25, 7, color.NRGBA{B: 255, A: 255})
+	crop := image.Rect(5, 3, 26, 8)
+	layer := image.NewNRGBA(image.Rectangle{Max: crop.Size()})
+	layer.SetNRGBA(20, 4, color.NRGBA{R: 255, A: 128})
+	out, err := composeMarkup(t.Context(), encodeMarkupPNG(t, src), &shell.ImageMarkup{
+		Crop:    &crop,
+		Layer:   base64.StdEncoding.EncodeToString(encodeMarkupPNG(t, layer)),
+		Mosaics: []image.Rectangle{image.Rect(1, 2, 7, 7)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := png.Decode(bytes.NewReader(out))
+	if err != nil || got.Bounds() != layer.Bounds() {
+		t.Fatal("cropped markup dimensions", err)
+	}
+	// 左上角来自跨越裁切边界的马赛克块。右下角应叠加裁切图层的最后一个像素。
+	for pt, want := range map[image.Point]color.NRGBA{
+		{0, 0}: {G: 220, A: 255}, {2, 0}: {}, {20, 4}: {R: 128, B: 127, A: 255},
+	} {
+		if c := color.NRGBAModel.Convert(got.At(pt.X, pt.Y)); c != want {
+			t.Errorf("at %v got %v, want %v", pt, c, want)
+		}
+	}
+}
+
 func TestMarkupBounds(t *testing.T) {
 	src := encodeMarkupPNG(t, image.NewNRGBA(image.Rect(0, 0, 16, 16)))
 	small := encodeMarkupPNG(t, image.NewNRGBA(image.Rect(0, 0, 16, 15)))
@@ -158,6 +208,13 @@ func TestMarkupBounds(t *testing.T) {
 		{Layer: base64.StdEncoding.EncodeToString(small)},
 		{Layer: base64.StdEncoding.EncodeToString(src), Mosaics: []image.Rectangle{image.Rect(-1, 0, 5, 6)}},
 		{Layer: base64.StdEncoding.EncodeToString(src), Mosaics: []image.Rectangle{image.Rect(0, 0, 0, 0)}},
+		{Crop: new(image.Rect(0, 1, 16, 16)), Layer: base64.StdEncoding.EncodeToString(src)},
+		{Crop: new(image.Rect(-1, 0, 1, 1))},
+		{Crop: new(image.Rect(0, 1, 16, 17))},
+		{Crop: new(image.Rect(5, 0, 5, 1))},
+		{Crop: &image.Rectangle{Min: image.Pt(5, 2), Max: image.Pt(2, 6)}},
+		{Crop: new(image.Rect(1, 1, 7, 7)), Layer: "invalid"},
+		{Crop: new(image.Rect(1, 1, 7, 7)), Mosaics: []image.Rectangle{image.Rect(1, 1, 7, 7)}},
 	} {
 		if out, err := composeMarkup(t.Context(), src, &bad); err == nil || out != nil {
 			t.Fatal("accepted invalid edit")

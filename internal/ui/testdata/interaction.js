@@ -136,7 +136,7 @@ async page => {
     if (kind==="image") {
       await page.locator("[data-action=visionEditOpen]").click();
       await input.fill("敏感草稿");
-    } else check(!await page.locator(".markup-open").count(),"offered annotation for a file");
+    } else check(!await page.locator(".markup-open,[data-action=crop]").count(),"offered image editing for a file");
     check(await page.evaluate(async id=>(await fetch("/fixture/mask?id="+id,{method:"POST"})).ok,id),"promote "+kind);
     await send("historyChanged");
     await page.locator('.record[data-id="'+id+'"][data-masked=true]').waitFor();

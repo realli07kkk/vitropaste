@@ -33,7 +33,7 @@ func prepareMarkup(ctx context.Context, d *library.Data, item storage.Item, m sh
 	// 还原后沿用已校验的原始 PNG。无效图层绝不能自动回退到原图。
 	name := item.Content
 	if m.Markup.Original {
-		if m.Markup.Layer != "" || len(m.Markup.Mosaics) != 0 {
+		if m.Markup.Crop != nil || m.Markup.Layer != "" || len(m.Markup.Mosaics) != 0 {
 			return errMarkup
 		}
 	} else {
@@ -49,26 +49,37 @@ func prepareMarkup(ctx context.Context, d *library.Data, item storage.Item, m sh
 	return nil
 }
 
-var errMarkup = errors.New("标注图层无效或尺寸与原图不符，请重新标注")
+var errMarkup = errors.New("裁切范围或标注图层无效，请重新编辑")
 
 // 上限与 WebView 一致。先验证尺寸再解码，避免压缩后很小的图片耗尽内存。
 func composeMarkup(ctx context.Context, src []byte, edit *shell.ImageMarkup) ([]byte, error) {
-	if len(edit.Layer) == 0 || len(edit.Layer) > base64.StdEncoding.EncodedLen(8<<20) || len(edit.Mosaics) > 128 {
+	if len(edit.Layer) > base64.StdEncoding.EncodedLen(8<<20) || len(edit.Mosaics) > 128 ||
+		(edit.Layer == "" && (edit.Crop == nil || len(edit.Mosaics) != 0)) {
 		return nil, errMarkup
 	}
 	cfg, err := png.DecodeConfig(bytes.NewReader(src))
 	if err != nil || max(cfg.Width, cfg.Height) > 16384 || cfg.Width*cfg.Height > 32<<20 {
 		return nil, errSource
 	}
-	layer, err := base64.StdEncoding.DecodeString(edit.Layer)
-	if err != nil {
-		return nil, errMarkup
-	}
-	size, err := png.DecodeConfig(bytes.NewReader(layer))
-	if err != nil || size.Width != cfg.Width || size.Height != cfg.Height {
-		return nil, errMarkup
-	}
 	bounds := image.Rect(0, 0, cfg.Width, cfg.Height)
+	frame := bounds
+	if edit.Crop != nil {
+		frame = *edit.Crop
+		if frame.Empty() || !frame.In(bounds) {
+			return nil, errMarkup
+		}
+	}
+	var layer []byte
+	if edit.Layer != "" {
+		layer, err = base64.StdEncoding.DecodeString(edit.Layer)
+		if err != nil || len(layer) > 8<<20 {
+			return nil, errMarkup
+		}
+		size, err := png.DecodeConfig(bytes.NewReader(layer))
+		if err != nil || size.Width != frame.Dx() || size.Height != frame.Dy() {
+			return nil, errMarkup
+		}
+	}
 	budget := 4 * cfg.Width * cfg.Height
 	for _, r := range edit.Mosaics {
 		if r.Empty() || !r.In(bounds) {
@@ -86,38 +97,39 @@ func composeMarkup(ctx context.Context, src []byte, edit *shell.ImageMarkup) ([]
 	if err != nil {
 		return nil, errSource
 	}
-	// 原图解码后只用于这次写回。彩色 PNG 直接复用像素缓冲，灰度和索引色才需转为真彩色。
-	var dst draw.Image
-	switch im := base.(type) {
-	case *image.RGBA:
-		dst = im
-	case *image.NRGBA:
-		dst = im
-	case *image.RGBA64:
-		dst = im
-	case *image.NRGBA64:
-		dst = im
-	default:
-		dst = image.NewNRGBA(bounds)
-		draw.Draw(dst, bounds, im, image.Point{}, draw.Src)
+	// 复用解码缓冲。单独裁切保留原有色彩格式，标注时才将灰度和索引色转为真彩色。
+	dst, ok := base.(interface {
+		draw.Image
+		SubImage(image.Rectangle) image.Image
+	})
+	if !ok {
+		return nil, errSource
 	}
-	for _, r := range edit.Mosaics {
-		pixelate(dst, r)
+	if layer != nil {
+		switch base.(type) {
+		case *image.Gray, *image.Gray16, *image.Paletted:
+			dst = image.NewNRGBA(bounds)
+			draw.Draw(dst, bounds, base, image.Point{}, draw.Src)
+		}
+		// 马赛克仍按原图网格采样，透明图层的原点对应裁切框左上角。
+		for _, r := range edit.Mosaics {
+			pixelate(dst, r)
+		}
+		if err = ctx.Err(); err != nil {
+			return nil, err
+		}
+		overlay, err := png.Decode(bytes.NewReader(layer))
+		if err != nil {
+			return nil, errMarkup
+		}
+		draw.Draw(dst, frame, overlay, image.Point{}, draw.Over)
 	}
-	if err = ctx.Err(); err != nil {
-		return nil, err
-	}
-	overlay, err := png.Decode(bytes.NewReader(layer))
-	if err != nil {
-		return nil, errMarkup
-	}
-	draw.Draw(dst, bounds, overlay, image.Point{}, draw.Over)
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
 	var out bytes.Buffer
 	encoder := png.Encoder{CompressionLevel: png.BestSpeed}
-	if err = encoder.Encode(&out, dst); err != nil {
+	if err = encoder.Encode(&out, dst.SubImage(frame)); err != nil {
 		return nil, err
 	}
 	return out.Bytes(), ctx.Err()

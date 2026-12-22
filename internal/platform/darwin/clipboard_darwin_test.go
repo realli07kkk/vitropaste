@@ -148,6 +148,8 @@ func TestPrivatePasteboardMarkup(t *testing.T) {
 		board := &Board{send(class("NSPasteboard"), "pasteboardWithUniqueName")}
 		defer send(board.pb, "releaseGlobally")
 		img := image.NewNRGBA(image.Rect(0, 0, 200, 100))
+		blue := color.NRGBA{B: 255, A: 128}
+		img.SetNRGBA(199, 99, blue)
 		var original, layer bytes.Buffer
 		if err := png.Encode(&original, img); err != nil {
 			t.Fatal(err)
@@ -160,6 +162,7 @@ func TestPrivatePasteboardMarkup(t *testing.T) {
 			t.Fatal(record, err)
 		}
 		red := color.NRGBA{R: 255, A: 255}
+		img.SetNRGBA(199, 99, color.NRGBA{})
 		img.SetNRGBA(129, 57, red)
 		if err := png.Encode(&layer, img); err != nil {
 			t.Fatal(err)
@@ -189,6 +192,23 @@ func TestPrivatePasteboardMarkup(t *testing.T) {
 		}
 		if r, err := engine.Capture(ctx, board); err != nil || r.ID != "" {
 			t.Fatal("重复入库", r, err)
+		}
+		msg.Action = "copy"
+		msg.Markup = &shell.ImageMarkup{Source: msg.Markup.Source, Crop: new(image.Rect(128, 56, 200, 100))}
+		if caption, err := engine.WriteAction(ctx, board, msg); err != nil || caption != nil {
+			t.Fatal("裁切写回失败", caption, err)
+		}
+		got, err = board.Read(settings.Defaults("zh").Clipboard.Capture)
+		if err != nil || got.Kind != clipboard.Image {
+			t.Fatal("裁切读取失败", err)
+		}
+		out, err = png.Decode(bytes.NewReader(got.PNG))
+		if err != nil || out.Bounds() != image.Rect(0, 0, 72, 44) || color.NRGBAModel.Convert(out.At(71, 43)) != blue ||
+			color.NRGBAModel.Convert(out.At(1, 1)) != (color.NRGBA{}) {
+			t.Fatal("裁切未使用原图或边缘像素丢失", err)
+		}
+		if r, err := engine.Capture(ctx, board); err != nil || r.ID != "" {
+			t.Fatal("裁切重复入库", r, err)
 		}
 	})
 }

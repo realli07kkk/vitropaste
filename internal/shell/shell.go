@@ -67,10 +67,11 @@ type Message struct {
 	Markup                             *ImageMarkup
 }
 
-// 标注只传透明图层和原图像素坐标，不从页面接收原图路径。
+// 裁切框和马赛克均使用原图像素坐标。透明图层只覆盖裁切范围，单独裁切时可省略。
 type ImageMarkup struct {
 	Source   string
 	Original bool
+	Crop     *image.Rectangle
 	Layer    string
 	Mosaics  []image.Rectangle
 }
