@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -21,6 +20,7 @@ import (
 	"time"
 
 	"github.com/realli07kkk/vitropaste/internal/atomicfile"
+	"github.com/realli07kkk/vitropaste/internal/platform/systemproxy"
 	"golang.org/x/mod/semver"
 )
 
@@ -55,12 +55,12 @@ func Configured() (Client, error) {
 			return Client{}, errors.New("release verification key is not configured")
 		}
 	}
-	return Client{key, &http.Client{Timeout: 3 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
-		if len(via) > 8 || r.URL.Scheme != "https" {
-			return errors.New("unsafe update redirect")
-		}
-		return nil
-	}}, runtime.GOOS + "-" + runtime.GOARCH}, nil
+	client := &http.Client{
+		Transport:     updateTransport(systemproxy.Lookup),
+		Timeout:       3 * time.Minute,
+		CheckRedirect: checkRedirect,
+	}
+	return Client{key, client, runtime.GOOS + "-" + runtime.GOARCH}, nil
 }
 
 func (c Client) CheckChannels(ctx context.Context, current string, beta, nightly bool) (*Release, error) {
@@ -77,40 +77,46 @@ func (c Client) CheckChannels(ctx context.Context, current string, beta, nightly
 	return c.Check(ctx, current, feeds)
 }
 
-func (c Client) get(ctx context.Context, address string) (io.ReadCloser, error) {
+// 每次切换网络都从头读取响应，不能复用前一次的部分内容。
+func (c Client) get(ctx context.Context, address string, consume func(io.Reader) error) error {
 	u, err := url.Parse(address)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
-		return nil, errors.New("update URL must use HTTPS")
+		return errors.New("update URL must use HTTPS")
 	}
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if u.Host == "api.github.com" {
 		r.Header.Set("Accept", "application/vnd.github+json")
 		r.Header.Set("User-Agent", "VitroPaste")
 	}
-	resp, err := c.HTTP.Do(r)
-	if err != nil {
-		return nil, err
+	s := proxyRequest{req: r}
+	for {
+		retry, err := s.attempt(ctx, c.HTTP, consume)
+		if err == nil || !retry || s.proxy == nil || s.stage == direct {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		s.previous, s.proxy = s.proxy, nil
+		s.stage++
 	}
-	if resp.StatusCode != 200 {
-		resp.Body.Close()
-		return nil, fmt.Errorf("update server returned %d", resp.StatusCode)
-	}
-	return resp.Body, nil
 }
 
 func (c Client) readMetadata(ctx context.Context, address string, limit int64) ([]byte, error) {
-	r, err := c.get(ctx, address)
-	if err != nil {
-		return nil, err
-	}
-	defer r.Close()
-	raw, err := io.ReadAll(io.LimitReader(r, limit+1))
-	if int64(len(raw)) > limit {
-		return nil, errors.New("update metadata too large")
-	}
+	var raw []byte
+	err := c.get(ctx, address, func(r io.Reader) error {
+		data, err := io.ReadAll(io.LimitReader(r, limit+1))
+		if int64(len(data)) > limit {
+			return errors.New("update metadata too large")
+		}
+		if err == nil {
+			raw = data
+		}
+		return err
+	})
 	return raw, err
 }
 
@@ -170,20 +176,17 @@ func (c Client) Download(ctx context.Context, v Release, dir string) (string, er
 		ext = ".exe"
 	}
 	path := filepath.Join(dir, "VitroPaste-"+v.Version+ext)
-	r, err := c.get(ctx, a.URL)
-	if err != nil {
-		return "", err
-	}
-	defer r.Close()
-	err = atomicfile.Write(path, func(w io.Writer) error {
-		hash := sha256.New()
-		if _, err := io.Copy(io.MultiWriter(hash, w), r); err != nil {
-			return err
-		}
-		if !bytes.Equal(want, hash.Sum(nil)) {
-			return errors.New("installer checksum mismatch")
-		}
-		return nil
+	err = c.get(ctx, a.URL, func(r io.Reader) error {
+		return atomicfile.Write(path, func(w io.Writer) error {
+			hash := sha256.New()
+			if _, err := io.Copy(io.MultiWriter(hash, w), r); err != nil {
+				return err
+			}
+			if !bytes.Equal(want, hash.Sum(nil)) {
+				return errors.New("installer checksum mismatch")
+			}
+			return nil
+		})
 	})
 	if err != nil {
 		return "", err

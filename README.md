@@ -84,6 +84,12 @@ CGO_ENABLED=0 go test -run '^$' -bench BenchmarkSearch50k ./internal/storage
 
 应用优先使用 GitHub 提供的 SHA-256 摘要。附件没有摘要时，读取同一 Release 的 `SHA256SUMS` 中对应文件名的校验值。没有有效校验值时不提供下载。下载完成和打开安装器前都会验证摘要。
 
+Windows 和 macOS 在手动或自动检查更新、读取校验文件和下载安装包时，会按目标地址查询系统代理。下载发生重定向时会重新判断。系统负责处理代理例外和自动配置脚本（PAC），脚本地址建议使用 HTTP 或 HTTPS。
+
+匹配 `NO_PROXY` 的地址只尝试直连。其他地址先使用应用进程的 `HTTPS_PROXY`，失败后尝试系统代理，最后尝试直连。未配置、解析失败或重复的代理会跳过。系统指定直连时不再尝试系统代理。这些规则仅用于软件更新。
+
+连接失败、代理长时间无响应、接收中断或收到 HTTP 407、408、5xx 时会切换连接方式。中断的下载从头开始，重新校验通过后才保存安装包。切换不会重置检查或下载的总时限。取消操作、其他客户端错误（如 403、404、429）、签名或摘要校验失败、本地文件写入失败时停止重试。
+
 如需沿用自定义签名源，构建时注入 `VITROPASTE_UPDATE_PUBLIC_KEY`（Base64 Ed25519 公钥）和相应渠道地址 `VITROPASTE_STABLE_URL`、`VITROPASTE_BETA_URL`、`VITROPASTE_NIGHTLY_URL`。HTTPS 清单中的 `payload` 包含 `version`、`notes` 和按 `darwin-arm64` 等目标标识组织的 `assets`（各含 `url`、`sha256`）。`signature` 为对原始 payload JSON 字节签名后的 Base64 值。验证签名后才接受新版，自定义源配置或验证失败时不会切换到 GitHub。
 
 应用图标源文件为 `build/icon.svg`。更新图标时，先将 `build/icon.svg` 栅格化为 1024×1024 透明背景的 `build/icon.png`，再运行 `go run build/icon.go build cmd/vitropaste` 重新生成 `build/icon.ico` 及 Windows 资源对象 `cmd/vitropaste/rsrc_windows_{amd64,arm64}.syso`。

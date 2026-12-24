@@ -75,6 +75,7 @@ func (s *Session) startUpdate(download, manual bool) {
 			status.Message = lang.Text("自定义更新源的签名公钥配置无效。", "Invalid signing key for the custom update feed.")
 			return
 		}
+		defer c.HTTP.CloseIdleConnections()
 		timeout := 20 * time.Second
 		if download {
 			timeout = 3 * time.Minute
